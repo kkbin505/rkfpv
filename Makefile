@@ -31,7 +31,7 @@ LDFLAGS  += -L$(ROCKIT)/lib/lib32 -L$(AIQ)/lib -L$(MPP)/lib -L$(RGA)/lib \
 # uClibc loader does not search (only RkEnv.sh's LD_LIBRARY_PATH adds it)
 LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lpthread -lm -lstdc++
 
-SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c
+SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/alink.c
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
 all: build/rkfpv build/mavbridge build/fpvd
@@ -68,8 +68,12 @@ build-host/mavbridge: src/mavbridge.c | build-host
 build-host/fpvd: src/fpvd.c | build-host
 	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd
+build-host/test_alink: test/test_alink.c src/alink.c | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ $^
+
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_alink
 	./build-host/test_rtp
+	./build-host/test_alink files/txprofiles.conf
 	python3 -I test/test_mavbridge.py build-host/mavbridge
 	test/test_fpv.sh
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv

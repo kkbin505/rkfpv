@@ -30,6 +30,13 @@ void config_defaults(rkfpv_config_t *c)
 	c->pt = 97;
 
 	c->stats_interval = 5;
+
+	c->alink_port = 5800;
+	snprintf(c->alink_profiles, sizeof(c->alink_profiles), "/etc/txprofiles.conf");
+	c->alink_max_bitrate = 0;
+	c->alink_fallback_ms = 1000;
+	c->alink_keyframe = 1;
+	c->wfb_cmd_port = 8000;
 }
 
 static int parse_int(const char *v, int lo, int hi, int *out)
@@ -71,6 +78,10 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		snprintf(c->dst_ip, sizeof(c->dst_ip), "%s", val);
 		return 0;
 	}
+	if (!strcmp(key, "alink_profiles")) {
+		snprintf(c->alink_profiles, sizeof(c->alink_profiles), "%s", val);
+		return 0;
+	}
 	if (!strcmp(key, "iq_dir")) {
 		snprintf(c->iq_dir, sizeof(c->iq_dir), "%s", val);
 		return 0;
@@ -89,6 +100,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("pkt_size", pkt_size, 200, 4000);
 	INT_KEY("pt", pt, 96, 127);
 	INT_KEY("stats", stats_interval, 0, 3600);
+	INT_KEY("alink_port", alink_port, 0, 65535);
+	INT_KEY("alink_max_bitrate", alink_max_bitrate, 0, 50000);
+	INT_KEY("alink_fallback_ms", alink_fallback_ms, 200, 10000);
+	INT_KEY("alink_keyframe", alink_keyframe, 0, 1);
+	INT_KEY("wfb_cmd_port", wfb_cmd_port, 1, 65535);
 	return -1;
 }
 

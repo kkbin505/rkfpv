@@ -69,6 +69,10 @@ ldpc|wfb|broadcast|bool|0|1|0|radio|Radio|LDPC coding
 fec_k|wfb|broadcast|int|1|32|8|fec|Radio|FEC data packets per block
 fec_n|wfb|broadcast|int|2|32|12|fec|Radio|FEC packets per block incl. recovery (> fec_k)
 link_id|wfb|broadcast|int|0|16777215|7669206|link|Radio|Link ID (ground station must match)
+link_control|wfb|wireless|enum|none,alink||none|link|Radio|Adaptive link: alink = MCS / FEC / bitrate follow the ground station's link score (PixelPilot, OpenIPC alink_gs)
+alink_max_bitrate|rkfpv||int|0|50000|0|venc|Radio|Adaptive link: highest bitrate it may pick, kbit/s (0 = bitrate)
+alink_fallback_ms|rkfpv||int|200|10000|1000|venc|Radio|Adaptive link: no report from the ground this long, ms -> most robust profile
+alink_keyframe|rkfpv||bool|0|1|1|venc|Radio|Adaptive link: send a keyframe when the ground station asks
 telemetry_enabled|wfb|telemetry|enum|true,false||true|link|Telemetry|MAVLink telemetry over wfb-ng
 baud|wfb|telemetry|enum|57600,115200,230400,460800,921600||115200|link|Telemetry|Flight-controller UART baud rate
 EOF

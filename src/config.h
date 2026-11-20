@@ -31,6 +31,15 @@ typedef struct {
 	int pt;                 /* RTP payload type: 97 = H.265 as majestic sends it */
 
 	int stats_interval;     /* seconds, 0 = off */
+
+	/* adaptive link (alink.h): wfb_rx -p 160 delivers the ground's tunnel
+	 * packets to alink_port; nothing arrives unless link_control = alink */
+	int alink_port;         /* 0 = off */
+	char alink_profiles[128];
+	int alink_max_bitrate;  /* kbit/s ceiling, 0 = bitrate */
+	int alink_fallback_ms;
+	int alink_keyframe;
+	int wfb_cmd_port;       /* wfb_tx -C: MCS / FEC changes */
 } rkfpv_config_t;
 
 void config_defaults(rkfpv_config_t *c);

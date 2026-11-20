@@ -21,7 +21,7 @@ How OpenIPC changes them:
 | `wireless.width` | 20 | | 20 or 40 MHz (40 = HT40+) | 20 |
 | `wireless.mlink` | 1500 | 3994 | Interface MTU; majestic RTP size = mlink − 100 | n/a → `pkt_size` in rkfpv.conf (1400) |
 | `wireless.wlan_adapter` | — | bl-r8812af1 / bl-m8812eu2 | Adapter profile (used by alink) | n/a |
-| `wireless.link_control` | — | alink | Adaptive link (`alink_drone`) | not implemented |
+| `wireless.link_control` | — | alink | Adaptive link (`alink_drone`) | `link_control: alink` in wfb.yaml; rkfpv speaks the alink_gs / PixelPilot protocol, profiles in `/etc/txprofiles.conf` |
 | `broadcast.mcs_index` | 2 | | Modulation. 0 BPSK½ · 1 QPSK½ · 2 QPSK¾ · 3 16QAM½ · 4 16QAM¾ · 5 64QAM⅔ … (1 stream) | 2 |
 | `broadcast.fec_k` / `fec_n` | 8 / 12 | | FEC: k data + (n−k) recovery packets per block | 8 / 12 |
 | `broadcast.stbc` | 0 | 1 (8812AU/EU) | Space-time block coding (needs 2 TX antennas) | 0 |
@@ -99,4 +99,4 @@ Majestic applies all of these **live**. In rkfpv only mirror and flip exist; eve
 3. **`maxQp`**: stops the encoder from smearing when it hits the bitrate cap.
 4. **ROI QP**: a sharper centre at the same bitrate.
 5. **STBC / LDPC = 1** in `wfb.yaml`: free robustness if the 8812CU and the ground card support it. Test with `wfb_tx_cmd 8000 set_radio -S 1 -L 1`.
-6. **Adaptive link (alink)**: changes MCS / bitrate based on ground RSSI. Bigger project.
+6. **Adaptive link (alink)**: changes MCS / bitrate based on ground RSSI. Done: `link_control = alink` (see README).

@@ -67,6 +67,38 @@ UART3 ← mavbridge ← udp:14550 ← wfb_rx -p 144 ◀──无线── 地面
 
 `mavbridge` 按 MAVLink 帧边界切分，把最多 15 帧、不超过 1000 字节打成一个 UDP 包，最多攒 30 ms 就发。这样丢一个无线包只会丢掉几条完整消息，不会出现半帧数据。遥测的 FEC 用 1/2（每包发两份），不用等攒满一组。
 
+## 自适应链路（adaptive link）
+
+信号变差时自动降低码率和 MCS，信号好了再升回去。地面端用的是 OpenIPC adaptive-link 的协议，所以 **PixelPilot**（Settings → Adaptive link → Enable）和 **OpenIPC 地面站镜像**（如 Radxa Zero3，自带 `alink_gs`）**不用改任何东西**。
+
+打开方式：
+
+```sh
+fpv set link_control alink    # 重启 wfb 后生效；配置工具在 Radio 页
+fpv log rkfpv | grep alink    # 看收到的分数和切换
+```
+
+工作过程：
+1. 地面端每秒约 10 次把链路分数（1000 差 … 2000 好）发到 `10.5.0.10:9999`，经过 wfb 隧道，无线端口 160。
+2. 板子上多起一个 `wfb_rx -p 160`，交给 rkfpv。板子上不跑 `wfb_tun`，rkfpv 自己从隧道包里取出发往 9999 的消息。
+3. rkfpv 按 `/etc/txprofiles.conf` 选一档，实时设置：
+   - MCS 和 FEC：通过 wfb_tx 的控制口；
+   - 码率：直接设编码器，不写配置文件。
+
+规则：
+- 变差立即降档；变好要持续约 3 秒才升档。
+- 降档先降码率再降 MCS，升档反过来，任何时候码率都不超过链路能承载的。
+- 超过 `alink_fallback_ms`（默认 1 s）收不到地面端的消息，就切到 999 那一档（最稳的）。
+- 码率不超过 `alink_max_bitrate`（0 = 用 `bitrate`）。
+- 档位表和 OpenIPC 的 `txprofiles.conf` 格式相同，社区的表可以直接用。gop、power、roi、qpDelta 这几列暂时不生效。
+
+桌面测试（Linux 地面站）：
+
+```sh
+sudo gs/gs_start.sh
+sudo gs/alink_test.sh            # 模拟 alink_gs：1900 → 1400 → 1100 → 断 5 秒 → 1900
+```
+
 ## 改设置：`fpv` 命令和电脑上的配置工具
 
 板子上的 `fpv` 命令统一管理 `/etc/rkfpv.conf` 和 `/etc/wfb.yaml`。通过 `adb shell` 和 `ssh` 用法完全一样：
@@ -149,9 +181,11 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 | `src/isp.c` | AIQ 启动，固定帧率，镜像和翻转 |
 | `src/rtp_h265.c` | H.265 RTP 封包（RFC 7798，单 NAL 包 + FU 分片） |
 | `src/config.c` | key=value 配置解析 |
+| `src/alink.c` | 自适应链路：解析地面端消息和隧道包、档位表、选档（不做 I/O，主机上可测） |
 | `src/mavbridge.c` | 串口 ↔ UDP 的 MAVLink 转发，按帧打包，不依赖其他库 |
 | `src/fpvd.c` | UDP 命令服务，只执行 `fpv` 子命令 |
 | `files/fpv` | 板子上的设置命令（get / set / status …） |
+| `files/txprofiles.conf` | 自适应链路的档位表 |
 | `configurator/` | 电脑上的配置界面 |
 | `test/` | 主机端单元测试；`send_file` 用来和 GStreamer 做端到端测试 |
 

@@ -1,0 +1,369 @@
+#include "alink.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned be16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; }
+static uint32_t be32(const uint8_t *p)
+{
+	return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* ---- wfb_tun batch -> UDP payload ------------------------------------- */
+
+int alink_tun_next(const uint8_t *b, size_t len, size_t *off, uint16_t dport,
+		   const uint8_t **pl, size_t *pll)
+{
+	while (*off < len) {
+		if (*off + 2 > len)
+			return -1;
+		size_t plen = be16(b + *off);
+		const uint8_t *ip = b + *off + 2;
+		if (*off + 2 + plen > len)
+			return -1;
+		*off += 2 + plen;
+
+		if (plen < 20 || ip[0] >> 4 != 4)
+			continue;                       /* not IPv4 */
+		size_t ihl = (size_t)(ip[0] & 15) * 4;
+		size_t tot = be16(ip + 2);
+		if (ihl < 20 || tot < ihl + 8 || tot > plen)
+			continue;
+		if (ip[9] != 17 || (be16(ip + 6) & 0x3fff))
+			continue;                       /* not UDP, or a fragment */
+		const uint8_t *udp = ip + ihl;
+		size_t ulen = be16(udp + 4);
+		if (be16(udp + 2) != dport || ulen < 8 || ihl + ulen > tot)
+			continue;
+		*pl = udp + 8;
+		*pll = ulen - 8;
+		return 1;
+	}
+	return 0;
+}
+
+/* ---- ground message --------------------------------------------------- */
+
+int alink_framed(const uint8_t *p, size_t len)
+{
+	return len > 4 && be32(p) == len - 4;
+}
+
+static char *trim(char *s)
+{
+	while (isspace((unsigned char)*s))
+		s++;
+	char *e = s + strlen(s);
+	while (e > s && isspace((unsigned char)e[-1]))
+		*--e = '\0';
+	return s;
+}
+
+static int to_int(const char *s, long *out)
+{
+	char *end;
+	double d = strtod(s, &end);          /* PixelPilot sends SNR as "24.000000" */
+	if (end == s || *end)
+		return -1;
+	*out = (long)(d < 0 ? d - 0.5 : d + 0.5);
+	return 0;
+}
+
+int alink_parse(const uint8_t *p, size_t len, alink_msg_t *m)
+{
+	char buf[256];
+	memset(m, 0, sizeof(*m));
+	if (len >= 4 && be32(p) == len - 4) {   /* length prefix */
+		p += 4;
+		len -= 4;
+	}
+	if (len == 0 || len >= sizeof(buf))
+		return -1;
+	memcpy(buf, p, len);
+	buf[len] = '\0';
+	if (memchr(buf, '\0', len))
+		return -1;
+
+	char *s = trim(buf);
+	if (!strncmp(s, "special:", 8)) {
+		s += 8;
+		m->type = !strncmp(s, "pause_adaptive", 14) ? ALINK_MSG_PAUSE
+			: !strncmp(s, "resume_adaptive", 15) ? ALINK_MSG_RESUME
+			: ALINK_MSG_OTHER;
+		return 0;
+	}
+
+	char *f[12];
+	int n = 0;
+	for (char *t = s; n < 12; ) {
+		f[n++] = t;
+		char *c = strchr(t, ':');
+		if (!c)
+			break;
+		*c = '\0';
+		t = c + 1;
+	}
+	if (n < 2)
+		return -1;
+	long v[10] = { 0 };
+	v[5] = -101;                         /* rssi unknown */
+	for (int i = 0; i < n && i < 10; i++) {
+		char *t = trim(f[i]);
+		if (!*t)
+			continue;
+		if (to_int(t, &v[i]))
+			return -1;
+	}
+	if (n < 2 || !*trim(f[1]))
+		return -1;
+	m->type = ALINK_MSG_SCORE;
+	m->ts = v[0];
+	m->score = (int)v[1];
+	m->fec_rec = (int)v[3];
+	m->lost = (int)v[4];
+	m->rssi = (int)v[5];
+	m->snr = (int)v[6];
+	m->ants = (int)v[7];
+	m->penalty = (int)v[8];
+	m->fec_change = (int)v[9];
+	if (n > 10) {
+		/* PixelPilot ends every message with "\n", so an empty request is
+		 * ":\n": only a short alphanumeric code counts */
+		char *c = trim(f[10]);
+		size_t cl = strlen(c), i;
+		for (i = 0; i < cl && isalnum((unsigned char)c[i]); i++)
+			;
+		if (cl > 0 && cl < sizeof(m->idr) && i == cl)
+			memcpy(m->idr, c, cl + 1);
+	}
+	return 0;
+}
+
+/* ---- profile table ---------------------------------------------------- */
+
+int alink_capacity_kbps(int mcs, int short_gi, int bw, int fec_k, int fec_n)
+{
+	/* HT single stream PHY rates, kbit/s, long GI */
+	static const int r20[8] = { 6500, 13000, 19500, 26000, 39000, 52000, 58500, 65000 };
+	static const int r40[8] = { 13500, 27000, 40500, 54000, 81000, 108000, 121500, 135000 };
+	if (mcs < 0 || mcs > 7 || fec_k < 1 || fec_n < fec_k)
+		return 0;
+	long r = bw == 40 ? r40[mcs] : r20[mcs];
+	if (short_gi)
+		r = r * 10 / 9;
+	/* half the PHY rate is what wfb-ng gets through in practice (OpenIPC:
+	 * MCS 2 / 20 MHz / FEC 8/12 carries about 6 Mbps) */
+	return (int)(r / 2 * fec_k / fec_n);
+}
+
+static int cmp_lo(const void *a, const void *b)
+{
+	return ((const alink_profile_t *)a)->lo - ((const alink_profile_t *)b)->lo;
+}
+
+int alink_parse_profiles(const char *text, alink_profile_t *p, int max,
+			 char *err, size_t errlen, char *warn, size_t warnlen)
+{
+	int n = 0, lineno = 0;
+	err[0] = '\0';
+	if (warnlen)
+		warn[0] = '\0';
+	while (*text) {
+		char line[256];
+		size_t l = strcspn(text, "\n");
+		snprintf(line, sizeof(line), "%.*s", (int)(l < sizeof(line) ? l : sizeof(line) - 1), text);
+		text += l + (text[l] == '\n');
+		lineno++;
+		char *h = strchr(line, '#');
+		if (h)
+			*h = '\0';
+		char *s = trim(line);
+		if (!*s)
+			continue;
+		if (n == max) {
+			snprintf(err, errlen, "line %d: more than %d profiles", lineno, max);
+			return -1;
+		}
+		alink_profile_t *q = &p[n];
+		char gi[16];
+		float gop;
+		memset(q, 0, sizeof(*q));
+		if (sscanf(s, "%d - %d %15s %d %d %d %d %f %d %15s %d %d",
+			   &q->lo, &q->hi, gi, &q->mcs, &q->fec_k, &q->fec_n,
+			   &q->bitrate, &gop, &q->power, q->roi, &q->bw, &q->qp_delta) != 12) {
+			snprintf(err, errlen, "line %d: expected 12 fields "
+				 "(lo - hi gi mcs fecK fecN bitrate gop power roi bw qpDelta)", lineno);
+			return -1;
+		}
+		q->gop = (int)gop;
+		if (!strcmp(gi, "long"))
+			q->short_gi = 0;
+		else if (!strcmp(gi, "short"))
+			q->short_gi = 1;
+		else {
+			snprintf(err, errlen, "line %d: gi '%s' is not long or short", lineno, gi);
+			return -1;
+		}
+		if (q->lo > q->hi || q->mcs < 0 || q->mcs > 7 || q->fec_k < 1 ||
+		    q->fec_n < q->fec_k || q->fec_n > 32 || q->bitrate < 100 ||
+		    q->bitrate > 50000 || (q->bw != 20 && q->bw != 40)) {
+			snprintf(err, errlen, "line %d: value out of range "
+				 "(mcs 0-7, 1 <= fecK <= fecN <= 32, bitrate 100-50000, bw 20/40)", lineno);
+			return -1;
+		}
+		n++;
+	}
+	if (n == 0) {
+		snprintf(err, errlen, "no profiles");
+		return -1;
+	}
+	qsort(p, n, sizeof(*p), cmp_lo);
+	if (p[0].lo > 999 || p[n - 1].hi < 2000) {
+		snprintf(err, errlen, "profiles must cover 999 (fallback) to 2000");
+		return -1;
+	}
+	for (int i = 1; i < n; i++)
+		if (p[i].lo != p[i - 1].hi + 1) {
+			snprintf(err, errlen, "gap or overlap between %d-%d and %d-%d",
+				 p[i - 1].lo, p[i - 1].hi, p[i].lo, p[i].hi);
+			return -1;
+		}
+	for (int i = 0; i < n; i++) {
+		int cap = alink_capacity_kbps(p[i].mcs, p[i].short_gi, p[i].bw, p[i].fec_k, p[i].fec_n);
+		if (p[i].bitrate > cap) {
+			size_t wl = strlen(warn);
+			if (warnlen > wl)
+				snprintf(warn + wl, warnlen - wl, "%s%d-%d: %d kbps > %d for MCS %d FEC %d/%d, using %d",
+					 wl ? "; " : "", p[i].lo, p[i].hi, p[i].bitrate, cap,
+					 p[i].mcs, p[i].fec_k, p[i].fec_n, cap);
+			p[i].bitrate = cap;
+		}
+	}
+	return n;
+}
+
+int alink_load_profiles(const char *path, alink_profile_t *p, int max,
+			char *err, size_t errlen, char *warn, size_t warnlen)
+{
+	char text[4096];
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		snprintf(err, errlen, "cannot open %s", path);
+		return -1;
+	}
+	size_t n = fread(text, 1, sizeof(text) - 1, f);
+	int big = !feof(f);
+	fclose(f);
+	if (big) {
+		snprintf(err, errlen, "%s is larger than %zu bytes", path, sizeof(text) - 1);
+		return -1;
+	}
+	text[n] = '\0';
+	return alink_parse_profiles(text, p, max, err, errlen, warn, warnlen);
+}
+
+/* ---- controller ------------------------------------------------------- */
+
+int alink_find(const alink_t *a, int score)
+{
+	if (score < a->prof[0].lo)
+		return 0;
+	for (int i = 0; i < a->nprof; i++)
+		if (score <= a->prof[i].hi)
+			return i;
+	return a->nprof - 1;
+}
+
+void alink_reconfigure(alink_t *a, const alink_profile_t *p, int n, int fallback_ms, int keyframe)
+{
+	memcpy(a->prof, p, sizeof(*p) * n);
+	a->nprof = n;
+	a->fallback_ms = fallback_ms;
+	a->keyframe = keyframe;
+	a->cur = -1;             /* the encoder was just reset: apply again */
+	a->up_since_ms = 0;
+}
+
+void alink_init(alink_t *a, const alink_profile_t *p, int n, int fallback_ms, int keyframe)
+{
+	memset(a, 0, sizeof(*a));
+	alink_reconfigure(a, p, n, fallback_ms, keyframe);
+}
+
+static void change(alink_t *a, int to, uint64_t now, alink_action_t *act)
+{
+	act->change = 1;
+	act->from = a->cur;
+	act->to = to;
+	a->cur = to;
+	a->last_change_ms = now;
+	a->up_since_ms = 0;
+}
+
+static int in_fallback(const alink_t *a, uint64_t now)
+{
+	return a->have_msg && now - a->last_msg_ms > (uint64_t)a->fallback_ms;
+}
+
+void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t *act)
+{
+	int was_lost = !a->have_msg || in_fallback(a, now);
+	memset(act, 0, sizeof(*act));
+	a->msgs++;
+	a->last_msg_ms = now;
+	if (m->type == ALINK_MSG_PAUSE) { a->paused = 1; return; }
+	if (m->type == ALINK_MSG_RESUME) { a->paused = 0; return; }
+	if (m->type != ALINK_MSG_SCORE)
+		return;
+
+	if (a->keyframe && m->idr[0] && strcmp(m->idr, a->last_idr) &&
+	    (!a->last_idr_ms || now - a->last_idr_ms >= ALINK_IDR_MIN_MS)) {
+		act->keyframe = 1;
+		memcpy(a->last_idr, m->idr, sizeof(a->last_idr));
+		a->last_idr_ms = now;
+	}
+	if (a->paused)
+		return;
+
+	int s = m->score < 1000 ? 1000 : m->score > 2000 ? 2000 : m->score;
+	a->last_score = s;
+	if (was_lost)
+		a->smoothed = s;
+	else
+		a->smoothed += (s > a->smoothed ? ALINK_SMOOTH_UP : ALINK_SMOOTH_DOWN) * (s - a->smoothed);
+	a->have_msg = 1;
+
+	int to = alink_find(a, (int)(a->smoothed + 0.5));
+	if (a->cur < 0) {                    /* first message, or after SIGHUP */
+		change(a, to, now, act);
+		return;
+	}
+	if (to == a->cur) {
+		a->up_since_ms = 0;
+		return;
+	}
+	if (to < a->cur) {                   /* worse: at once */
+		a->up_since_ms = 0;
+		if (now - a->last_change_ms >= ALINK_MIN_CHANGE_MS)
+			change(a, to, now, act);
+		return;
+	}
+	/* better: only after it has lasted a while (shorter out of fallback) */
+	uint64_t hold = a->prof[a->cur].lo <= 999 ? ALINK_HOLD_FALLBACK_MS : ALINK_HOLD_UP_MS;
+	if (!a->up_since_ms)
+		a->up_since_ms = now;
+	if (now - a->up_since_ms >= hold && now - a->last_change_ms >= ALINK_MIN_CHANGE_MS)
+		change(a, to, now, act);
+}
+
+void alink_tick(alink_t *a, uint64_t now, alink_action_t *act)
+{
+	memset(act, 0, sizeof(*act));
+	if (a->paused || !in_fallback(a, now))
+		return;
+	int fb = alink_find(a, 999);
+	if (a->cur != fb)
+		change(a, fb, now, act);
+}
