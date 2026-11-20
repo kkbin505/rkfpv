@@ -126,6 +126,16 @@ fpv set ldpc 1 > /dev/null
 check "missing yaml key added under section" "broadcast:|  ldpc: 1" \
 	"$(grep -A1 '^broadcast:' "$T/root/etc/wfb.yaml" | tr '\n' '|' | sed 's/|$//')"
 
+# adaptive link
+setup
+check "link_control default" "link_control = none" "$(fpv get link_control)"
+fpv set link_control alink alink_max_bitrate 5000 > /dev/null
+check "set link_control (yaml, wireless)" "  link_control: alink" "$(grep '^  link_control' "$T/root/etc/wfb.yaml")"
+check "set alink_max_bitrate" "alink_max_bitrate = 5000" "$(fpv get alink_max_bitrate)"
+fpv set link_control auto > /dev/null 2>&1 && bad "bad link_control accepted" || ok "bad link_control rejected"
+fpv set alink_fallback_ms 50 > /dev/null 2>&1 && bad "alink_fallback_ms 50 accepted" || ok "alink_fallback_ms below 200 rejected"
+check "alink keys in Radio group" "4" "$(fpv schema --json | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["params"] if p["group"]=="Radio" and (p["key"].startswith("alink_") or p["key"]=="link_control")))')"
+
 # validation: nothing written on any error
 setup
 cp "$T/root/etc/rkfpv.conf" "$T/a"; cp "$T/root/etc/wfb.yaml" "$T/b"
@@ -232,7 +242,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 85 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"

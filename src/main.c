@@ -32,12 +32,21 @@
  *   ISP main path (VI chn 0, e.g. 1920x1080) -> VENC 1 -> DVR (TF card)
  *   ISP self path (VI chn 1, e.g. 1280x720)  -> VENC 0 -> RTP -> wfb-ng
  * If the DVR pipeline cannot be created, the link stream is recorded.
+ *
+ * Adaptive link (alink_* keys, also live on SIGHUP): the ground station's
+ * report arrives on alink_port (see alink.h); rkfpv sets bitrate itself and
+ * MCS / FEC through wfb_tx's command port.
  */
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <getopt.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +62,7 @@
 #include "rk_mpi_venc.h"
 #include "rk_mpi_vi.h"
 
+#include "alink.h"
 #include "config.h"
 #include "dvr.h"
 #include "isp.h"
@@ -529,21 +539,31 @@ static int rc_differs(const enc_params_t *a, const enc_params_t *b)
 	       a->stat_time != b->stat_time || a->fps != b->fps;
 }
 
-/* Applies the rate-control part of a new config without restarting. */
-static void venc_apply_rc(int chn, const enc_params_t *c)
+/* Sets the rate-control part of an encoder's settings without restarting it.
+ * idr = 0: no keyframe (adaptive link: a big IDR on a weak link hurts). */
+static int venc_set_rc(int chn, const enc_params_t *c, int idr)
 {
 	VENC_CHN_ATTR_S a;
 	if (RK_MPI_VENC_GetChnAttr(chn, &a) != RK_SUCCESS) {
-		fprintf(stderr, "reload: GetChnAttr failed\n");
-		return;
+		fprintf(stderr, "venc %d: GetChnAttr failed\n", chn);
+		return -1;
 	}
 	fill_rc(&a.stRcAttr, c);
 	RK_S32 ret = RK_MPI_VENC_SetChnAttr(chn, &a);
 	if (ret != RK_SUCCESS) {
-		fprintf(stderr, "reload: SetChnAttr(%d): %#x\n", chn, ret);
-		return;
+		fprintf(stderr, "venc %d: SetChnAttr: %#x\n", chn, ret);
+		return -1;
 	}
-	RK_MPI_VENC_RequestIDR(chn, RK_TRUE);
+	if (idr)
+		RK_MPI_VENC_RequestIDR(chn, RK_TRUE);
+	return 0;
+}
+
+/* Applies the rate-control part of a new config without restarting. */
+static void venc_apply_rc(int chn, const enc_params_t *c)
+{
+	if (venc_set_rc(chn, c, 1))
+		return;
 	fprintf(stderr, "reload: %s stream %s %d kbps gop=%d applied\n",
 		chn == VENC_CHN ? "link" : "dvr", c->rc == RC_CBR ? "cbr" : "vbr",
 		c->bitrate_kbps, c->gop);
@@ -716,6 +736,230 @@ static void *tap_thread(void *arg)
 	}
 	frametap_destroy(t);
 	return NULL;
+}
+
+/* ---- adaptive link ----------------------------------------------------- */
+
+/* wfb_tx -C command protocol (wfb-ng src/tx_cmd.h) */
+#define WFB_CMD_SET_FEC   1
+#define WFB_CMD_SET_RADIO 2
+#define WFB_CMD_GET_RADIO 4
+
+typedef struct {
+	uint8_t stbc, ldpc, short_gi, bandwidth, mcs_index, vht_mode, vht_nss;
+} __attribute__((packed)) wfb_radio_t;
+
+typedef struct {
+	uint32_t req_id;
+	uint8_t cmd_id;
+	union {
+		struct { uint8_t k, n; } __attribute__((packed)) fec;
+		wfb_radio_t radio;
+	} __attribute__((packed)) u;
+} __attribute__((packed)) wfb_req_t;
+
+typedef struct {
+	uint32_t req_id;
+	uint32_t rc;
+	wfb_radio_t radio;
+} __attribute__((packed)) wfb_resp_t;
+
+typedef struct {
+	int sock;               /* wfb_rx -p 160 -> tunnel batches */
+	int cmd;                /* -> wfb_tx -C */
+	alink_t a;
+	int kbps;               /* bitrate alink set, 0 = config's */
+	int fec_k, fec_n;       /* FEC alink set, 0 = unknown */
+	int mcs, short_gi;      /* radio alink set, -1 = unknown */
+	enc_params_t base;       /* the link encoder's settings, alink changes the bitrate */
+	uint32_t req_id;
+} alink_rt_t;
+
+/* one request / reply with wfb_tx; returns wfb_tx's rc, -1 no reply */
+static int wfb_cmd(alink_rt_t *r, wfb_req_t *q, size_t qlen, wfb_resp_t *resp)
+{
+	char junk[64];
+	while (recv(r->cmd, junk, sizeof(junk), MSG_DONTWAIT) >= 0)
+		;               /* late replies to earlier requests */
+	q->req_id = htonl(++r->req_id);
+	if (send(r->cmd, q, qlen, 0) != (ssize_t)qlen)
+		return -1;
+	for (;;) {          /* SO_RCVTIMEO bounds each wait */
+		ssize_t n = recv(r->cmd, resp, sizeof(*resp), 0);
+		if (n < 8)
+			return -1;
+		if (resp->req_id == q->req_id)
+			return (int)ntohl(resp->rc);
+	}
+}
+
+static int profiles_load(const rkfpv_config_t *c, alink_profile_t *p)
+{
+	char err[160], warn[512];
+	int n = alink_load_profiles(c->alink_profiles, p, ALINK_MAX_PROFILES,
+				    err, sizeof(err), warn, sizeof(warn));
+	if (n < 0)
+		fprintf(stderr, "alink: %s: %s, adaptive link off\n", c->alink_profiles, err);
+	else if (warn[0])
+		fprintf(stderr, "alink: capped: %s\n", warn);
+	return n;
+}
+
+static int alink_open(alink_rt_t *r, const rkfpv_config_t *c)
+{
+	alink_profile_t p[ALINK_MAX_PROFILES];
+	memset(r, 0, sizeof(*r));
+	r->sock = r->cmd = -1;
+	r->mcs = -1;
+	if (!c->alink_port)
+		return -1;
+	int n = profiles_load(c, p);
+	if (n < 0)
+		return -1;
+	alink_init(&r->a, p, n, c->alink_fallback_ms, c->alink_keyframe);
+
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = AF_INET;
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sa.sin_port = htons(c->alink_port);
+	r->sock = socket(AF_INET, SOCK_DGRAM, 0);
+	if (r->sock < 0 || bind(r->sock, (struct sockaddr *)&sa, sizeof(sa))) {
+		fprintf(stderr, "alink: udp %d: %s, adaptive link off\n", c->alink_port, strerror(errno));
+		goto fail;
+	}
+	fcntl(r->sock, F_SETFL, O_NONBLOCK);
+
+	sa.sin_port = htons(c->wfb_cmd_port);
+	struct timeval tv = { 0, 100000 };
+	r->cmd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (r->cmd < 0 || connect(r->cmd, (struct sockaddr *)&sa, sizeof(sa)) ||
+	    setsockopt(r->cmd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv))) {
+		fprintf(stderr, "alink: wfb_tx command socket: %s\n", strerror(errno));
+		goto fail;
+	}
+	fprintf(stderr, "alink: %d profiles from %s, listening on udp %d\n",
+		n, c->alink_profiles, c->alink_port);
+	return 0;
+fail:
+	if (r->sock >= 0) close(r->sock);
+	if (r->cmd >= 0) close(r->cmd);
+	r->sock = r->cmd = -1;
+	return -1;
+}
+
+static void alink_set_kbps(alink_rt_t *r, const rkfpv_config_t *c, int kbps)
+{
+	if (kbps == (r->kbps ? r->kbps : c->bitrate_kbps)) {
+		r->kbps = kbps;
+		return;
+	}
+	enc_params_t e = r->base;        /* the running link encoder, new bitrate */
+	e.bitrate_kbps = kbps;
+	e.max_bitrate_kbps = 0;          /* VBR peak scales with it */
+	if (venc_set_rc(VENC_CHN, &e, 0) == 0)
+		r->kbps = kbps;
+	else
+		fprintf(stderr, "alink: bitrate %d failed\n", kbps);
+}
+
+static void alink_set_fec(alink_rt_t *r, int k, int n)
+{
+	if (k == r->fec_k && n == r->fec_n)
+		return;
+	wfb_req_t q = { .cmd_id = WFB_CMD_SET_FEC, .u.fec = { (uint8_t)k, (uint8_t)n } };
+	wfb_resp_t resp;
+	int rc = wfb_cmd(r, &q, offsetof(wfb_req_t, u) + sizeof(q.u.fec), &resp);
+	if (rc == 0) {
+		r->fec_k = k;
+		r->fec_n = n;
+	} else {
+		r->fec_k = 0;
+		fprintf(stderr, "alink: set FEC %d/%d: %s\n", k, n, rc < 0 ? "no reply from wfb_tx" : strerror(rc));
+	}
+}
+
+static void alink_set_radio(alink_rt_t *r, int mcs, int short_gi)
+{
+	if (mcs == r->mcs && short_gi == r->short_gi)
+		return;
+	/* keep stbc / ldpc / bandwidth as wfb.sh started wfb_tx */
+	wfb_req_t q = { .cmd_id = WFB_CMD_GET_RADIO };
+	wfb_resp_t resp;
+	int rc = wfb_cmd(r, &q, offsetof(wfb_req_t, u), &resp);
+	if (rc == 0) {
+		q.cmd_id = WFB_CMD_SET_RADIO;
+		q.u.radio = resp.radio;
+		q.u.radio.mcs_index = (uint8_t)mcs;
+		q.u.radio.short_gi = (uint8_t)short_gi;
+		rc = wfb_cmd(r, &q, offsetof(wfb_req_t, u) + sizeof(q.u.radio), &resp);
+	}
+	if (rc == 0) {
+		r->mcs = mcs;
+		r->short_gi = short_gi;
+	} else {
+		r->mcs = -1;
+		fprintf(stderr, "alink: set MCS %d: %s\n", mcs, rc < 0 ? "no reply from wfb_tx" : strerror(rc));
+	}
+}
+
+static void alink_act(alink_rt_t *r, const rkfpv_config_t *c, const alink_action_t *act)
+{
+	if (act->keyframe) {
+		RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
+		fprintf(stderr, "alink: keyframe requested by the ground station\n");
+	}
+	if (!act->change)
+		return;
+	const alink_profile_t *p = &r->a.prof[act->to];
+	int cap = c->alink_max_bitrate ? c->alink_max_bitrate : c->bitrate_kbps;
+	int kbps = p->bitrate < cap ? p->bitrate : cap;
+	/* the bitrate never exceeds what the link carries in between: lower it
+	 * before slowing the radio, raise it after speeding the radio up */
+	int down = kbps < (r->kbps ? r->kbps : c->bitrate_kbps);
+	if (down)
+		alink_set_kbps(r, c, kbps);
+	alink_set_fec(r, p->fec_k, p->fec_n);
+	alink_set_radio(r, p->mcs, p->short_gi);
+	if (!down)
+		alink_set_kbps(r, c, kbps);
+	fprintf(stderr, "alink: score %d -> %d-%d: mcs %d %s gi, fec %d/%d, %d kbps%s\n",
+		r->a.last_score, p->lo, p->hi, p->mcs, p->short_gi ? "short" : "long",
+		p->fec_k, p->fec_n, kbps, p->lo <= 999 ? " (no reports from the ground: fallback)" : "");
+}
+
+static void alink_poll(alink_rt_t *r, const rkfpv_config_t *c)
+{
+	uint8_t buf[4096];
+	alink_action_t act;
+	uint64_t now = now_us() / 1000;
+	ssize_t n;
+	while ((n = recv(r->sock, buf, sizeof(buf), MSG_DONTWAIT)) >= 0) {
+		const uint8_t *pl;
+		size_t pll, off = 0;
+		alink_msg_t m;
+		int k;
+		if (alink_framed(buf, (size_t)n)) {     /* sent straight to alink_port */
+			if (alink_parse(buf, (size_t)n, &m) == 0) {
+				alink_on_msg(&r->a, &m, now, &act);
+				alink_act(r, c, &act);
+			}
+			continue;
+		}
+		/* a wfb_tun batch; empty datagrams are the tunnel's keepalive */
+		while ((k = alink_tun_next(buf, (size_t)n, &off, ALINK_PORT, &pl, &pll)) == 1)
+			if (alink_parse(pl, pll, &m) == 0) {
+				alink_on_msg(&r->a, &m, now, &act);
+				alink_act(r, c, &act);
+			}
+		/* not a batch either: unframed text (a test sender) */
+		if (k < 0 && off == 0 && alink_parse(buf, (size_t)n, &m) == 0) {
+			alink_on_msg(&r->a, &m, now, &act);
+			alink_act(r, c, &act);
+		}
+	}
+	alink_tick(&r->a, now, &act);
+	alink_act(r, c, &act);
 }
 
 /* ---- main -------------------------------------------------------------- */
@@ -917,6 +1161,9 @@ int main(int argc, char **argv)
 	}
 	bound = 1;
 
+	alink_rt_t al;
+	int al_on = alink_open(&al, &cfg) == 0;
+
 	VENC_STREAM_S st;
 	memset(&st, 0, sizeof(st));
 		st.pstPack = calloc(MAX_PACKS, sizeof(VENC_PACK_S));
@@ -1076,6 +1323,23 @@ int main(int argc, char **argv)
 				cfg.max_bitrate_kbps = n.max_bitrate_kbps;
 				cfg.gop = n.gop;
 				cfg.stat_time = n.stat_time;
+				cfg.alink_max_bitrate = n.alink_max_bitrate;
+				cfg.alink_fallback_ms = n.alink_fallback_ms;
+				cfg.alink_keyframe = n.alink_keyframe;
+				snprintf(cfg.alink_profiles, sizeof(cfg.alink_profiles), "%s", n.alink_profiles);
+				if (al_on) {
+					/* the encoder is back at the config's bitrate;
+					 * alink applies its profile again on the next report */
+					alink_profile_t p[ALINK_MAX_PROFILES];
+					int np = profiles_load(&cfg, p);
+					if (np > 0)
+						alink_reconfigure(&al.a, p, np, cfg.alink_fallback_ms, cfg.alink_keyframe);
+					else
+						alink_reconfigure(&al.a, al.a.prof, al.a.nprof, cfg.alink_fallback_ms, cfg.alink_keyframe);
+					al.kbps = 0;
+					al.fec_k = 0;
+					al.mcs = -1;
+				}
 				memcpy(cfg.osd_pos, n.osd_pos, sizeof cfg.osd_pos);   /* next OSD redraw */
 				dvr_reconfig(dvr, n.dvr_segment, n.dvr_min_free, n.dvr_overwrite, n.dvr_ts);
 				if (dvr && n.dvr_trigger != cfg.dvr_trigger) {
@@ -1189,6 +1453,10 @@ int main(int argc, char **argv)
 		}
 
 		preview_poll(&pv);
+		if (al_on) {
+			al.base = lp;          /* the running link encoder (reload may change it) */
+			alink_poll(&al, &cfg);
+		}
 		if (preview_take_idr_request(&pv))
 			RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
 
@@ -1360,12 +1628,21 @@ int main(int argc, char **argv)
 				(rtp.pkts_sent - pkts0) / s,
 				(unsigned long long)rtp.send_errors, ae,
 				pv.cfd >= 0 ? "on" : "off", tr, dr, ds);
+			if (al_on && al.a.have_msg && al.a.cur >= 0)
+				fprintf(stderr, "alink: score %d, %d-%d, mcs %d, %d kbps, %lu reports, last %llu ms ago\n",
+					al.a.last_score, al.a.prof[al.a.cur].lo, al.a.prof[al.a.cur].hi,
+					al.mcs, al.kbps ? al.kbps : cfg.bitrate_kbps, al.a.msgs,
+					(unsigned long long)(t / 1000 - al.a.last_msg_ms));
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;
 		}
 	}
 	free(st.pstPack);
+	if (al_on) {
+		close(al.sock);
+		close(al.cmd);
+	}
 	ret = stalled ? EXIT_STALL : 0;
 	fprintf(stderr, "rkfpv: stopping (%s)\n", stalled ? "no frames" : "signal");
 	if (stalled)

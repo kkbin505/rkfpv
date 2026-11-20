@@ -93,7 +93,7 @@ install -m 755 "$WFB/wfb_tx" "$WFB/wfb_rx" "$OV/usr/bin/"
 install -d "$OV/lib/udev/rules.d"
 printf '# disabled by rkfpv: S99fpv mounts the recording card at /mnt/dvr (luckfox/mkoverlay.sh)\n' > "$OV/lib/udev/rules.d/61-sd-cards-auto-mount.rules"
 install -m 755 "$HERE/files/S21appinit" "$HERE/files/S99fpv" "$OV/etc/init.d/"
-install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd" "$HERE/files/iptables.conf" "$OV/etc/"
+install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd" "$HERE/files/iptables.conf" "$HERE/files/txprofiles.conf" "$OV/etc/"
 # pristine copies for `fpv reset`
 install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
