@@ -904,6 +904,7 @@ int main(int argc, char **argv)
 				cfg.max_bitrate_kbps = n.max_bitrate_kbps;
 				cfg.gop = n.gop;
 				cfg.stat_time = n.stat_time;
+				memcpy(cfg.osd_pos, n.osd_pos, sizeof cfg.osd_pos);   /* next OSD redraw */
 				dvr_reconfig(dvr, n.dvr_segment, n.dvr_min_free, n.dvr_overwrite, n.dvr_ts);
 				if (dvr && n.dvr_trigger != cfg.dvr_trigger) {
 					/* always -> arm: record only while armed from now on */
@@ -1074,7 +1075,7 @@ int main(int argc, char **argv)
 				fps_t0 = now_ms;
 			}
 			osd_view_t v = { &telem, rec, 0, 0, 0, now_ms, temp_ok, temp_c,
-					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10 };
+					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos };
 			uint64_t d1 = draw_osd(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;
