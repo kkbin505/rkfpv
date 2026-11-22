@@ -256,7 +256,7 @@ setup
 check "osd_layout default" "osd_layout = mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500" "$(fpv get osd_layout)"
 fpv set osd_layout "timer:0:10:20,lq:1:0:1000" > /dev/null && ok "osd_layout partial set" || bad "osd_layout partial set"
 check "osd_layout written" "osd_layout = timer:0:10:20,lq:1:0:1000" "$(grep '^osd_layout' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//')"
-for v in "timer:2:1:1" "timer:1:1001:1" "nope:1:1:1" "timer:1:1" "timer:1:1:1;x" "TIMER:1:1:1" "timer:1:01:1x"; do
+for v in "timer:1:10:20,,lq:1:0:1000" ",timer:1:10:20" "timer:1:10:20," "timer:2:1:1" "timer:1:1001:1" "nope:1:1:1" "timer:1:1" "timer:1:1:1;x" "TIMER:1:1:1" "timer:1:01:1x"; do
 	fpv set osd_layout "$v" > /dev/null 2>&1 && bad "osd_layout '$v' accepted" || ok "osd_layout '$v' rejected"
 done
 check "rejects leave the file" "osd_layout = timer:0:10:20,lq:1:0:1000" "$(grep '^osd_layout' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//')"

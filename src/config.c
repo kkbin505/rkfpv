@@ -15,14 +15,14 @@ const char *const osd_elem_name[OSD_N] = {
 /* longest text of each element, in characters (keep in sync with the
  * configurator's OSD tab) */
 const int osd_elem_chars[OSD_N] = {
-	10,     /* NO FC DATA / flight mode */
+	12,     /* GUIDED NOGPS: longest flight mode */
 	8,      /* DISARMED */
 	9,      /* CARD FULL */
 	7,      /* T 00:00 */
 	8,      /* CPU 100C */
-	15,     /* 16.4V 12.3A 78% */
+	17,     /* 25.2V 123.4A 100% */
 	9,      /* 12345 mAh */
-	15,     /* 2304x1296 60fps */
+	16,     /* 2304x1296 120fps */
 	15,     /* UL -100dBm 100% */
 	7,      /* LQ 100% */
 	1,      /* crosshair */
@@ -332,7 +332,7 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 	if (!f)
 		return 0;
 
-	char line[256];
+	char line[512];         /* longer than any value fpv accepts (osd_layout: 400) */
 	int lineno = 0, rc = 0;
 	while (fgets(line, sizeof(line), f)) {
 		lineno++;
