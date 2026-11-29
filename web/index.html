@@ -219,12 +219,13 @@ sudo udevadm control --reload-rules</pre>
           <button id="dvrAll" data-i18n="dvr.all"></button>
           <button id="dvrOpen" class="ghost" data-i18n="dvr.open"></button>
           <span class="spacer"></span>
+          <button id="dvrDelSel" class="ghost danger" disabled></button>
           <button id="dvrDelAll" class="ghost danger" data-i18n="dvr.delAll"></button>
           <button id="dvrFormat" class="ghost danger" data-i18n="dvr.format" hidden></button>
         </div>
         <p id="dvrHint" class="sub"></p>
         <table class="diff files">
-          <thead><tr><th data-i18n="dvr.col.file"></th><th data-i18n="dvr.col.size"></th><th></th></tr></thead>
+          <thead><tr><th class="dvrsel"><input type="checkbox" id="dvrSelAll" data-i18n-title="dvr.selAll"></th><th data-i18n="dvr.col.file"></th><th data-i18n="dvr.col.size"></th><th></th></tr></thead>
           <tbody id="dvrFiles"></tbody>
         </table>
       </div>

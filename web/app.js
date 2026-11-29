@@ -668,22 +668,75 @@ async function toggleDvr() {
 }
 
 let dvrFiles = [];
+// ticked recordings (names); cleared on every reload of the list
+const dvrSel = new Set();
+let dvrSelLast = -1;     // index of the last clicked box, for shift-click ranges
+
+function dvrSelectable() { return dvrFiles.filter((f) => !f.recording); }
+
+function updateDelSel() {
+  const b = $("#dvrDelSel");
+  b.textContent = t("dvr.delSel", { n: dvrSel.size });
+  b.disabled = dvrSel.size === 0;
+  const all = $("#dvrSelAll"), n = dvrSelectable().length;
+  all.disabled = n === 0;
+  all.checked = n > 0 && dvrSel.size === n;
+  all.indeterminate = dvrSel.size > 0 && dvrSel.size < n;
+}
+
+function setDvrSel(name, on) {
+  on ? dvrSel.add(name) : dvrSel.delete(name);
+  const cb = $(`#dvrFiles input[data-name="${CSS.escape(name)}"]`);
+  if (cb) cb.checked = on;
+}
+
+// several at once: fpv checks every name of a call before it deletes any;
+// chunks of 20 stay under fpvd's / the hotspot server's 32 arguments
+async function deleteSelected() {
+  const names = [...dvrSel];
+  if (!names.length) return;
+  const bytes = dvrFiles.filter((f) => dvrSel.has(f.name)).reduce((s, f) => s + (+f.size || 0), 0);
+  if (!confirm(t("dvr.delSelConfirm", { n: names.length, mb: fmtMB(bytes) }))) return;
+  let done = 0;
+  for (let i = 0; i < names.length; i += 20) {
+    const r = await fpv("dvr", "delete", ...names.slice(i, i + 20));
+    if (!r.ok) { toast(r.error, "err"); break; }
+    done += r.deleted;
+  }
+  if (done) toast(t("dvr.deleted", { n: done }), "ok");
+  loadDvrFiles();
+}
+
 async function loadDvrFiles() {
   const tb = $("#dvrFiles");
   const r = await fpv("dvr", "list");
   tb.innerHTML = "";
-  if (!r.ok) { $("#dvrHint").textContent = r.error; dvrFiles = []; return; }
+  dvrSel.clear();
+  dvrSelLast = -1;
+  if (!r.ok) { $("#dvrHint").textContent = r.error; dvrFiles = []; updateDelSel(); return; }
   dvrFiles = r.files;
   const direct = board.kind === "hotspot";
   const adb = direct || board.kind === "usb" || ["adb", "hotspot"].includes(conn().transport);
   $("#dvrHint").textContent = t(!r.files.length ? "dvr.none" : direct ? "dvr.hintHotspot"
     : board.kind === "usb" ? "dvr.hintUsb" : adb ? "dvr.hintLocal" : "dvr.hintNeed");
-  for (const f of r.files) {
+  r.files.forEach((f, idx) => {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="mono"></td><td></td><td></td>`;
+    tr.innerHTML = `<td class="dvrsel"><input type="checkbox"></td><td class="mono"></td><td></td><td></td>`;
+    const sel = tr.querySelector("input");
+    sel.dataset.name = f.name;
+    sel.disabled = f.recording;
+    sel.onclick = (e) => {
+      // shift-click: the whole range from the last clicked box gets this state
+      if (e.shiftKey && dvrSelLast >= 0) {
+        const [a, b] = [Math.min(dvrSelLast, idx), Math.max(dvrSelLast, idx)];
+        for (const g of dvrFiles.slice(a, b + 1)) if (!g.recording) setDvrSel(g.name, sel.checked);
+      } else setDvrSel(f.name, sel.checked);
+      dvrSelLast = idx;
+      updateDelSel();
+    };
     const bbl = f.name.endsWith(".bbl");   // flight controller blackbox log (bblog), for Gyroflow
-    tr.children[0].textContent = f.name + (bbl ? "  " + t("dvr.blackbox") : "") + (f.recording ? "  " + t("dvr.recording") : "");
-    tr.children[1].textContent = fmtMB(f.size);
+    tr.children[1].textContent = f.name + (bbl ? "  " + t("dvr.blackbox") : "") + (f.recording ? "  " + t("dvr.recording") : "");
+    tr.children[2].textContent = fmtMB(f.size);
     const dl = document.createElement("button");
     dl.textContent = t("btn.download");
     dl.disabled = !adb || f.recording;
@@ -704,9 +757,10 @@ async function loadDvrFiles() {
       const d = await fpv("dvr", "delete", f.name);
       d.ok ? loadDvrFiles() : toast(d.error, "err");
     };
-    tr.children[2].append(play, dl, del);
+    tr.children[3].append(play, dl, del);
     tb.appendChild(tr);
-  }
+  });
+  updateDelSel();
 }
 
 async function pull(name, btn, folder = null) {
@@ -1036,6 +1090,13 @@ $("#iqFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = "
 $("#dvrRefresh").onclick = () => { refreshDvr(); loadDvrFiles(); };
 $("#dvrAll").onclick = pullAll;
 $("#dvrOpen").onclick = async () => { const r = await post("/api/dvr/open", {}); if (!r.ok) toast(r.error, "err"); };
+$("#dvrDelSel").onclick = deleteSelected;
+$("#dvrSelAll").onclick = () => {
+  const on = $("#dvrSelAll").checked;
+  for (const f of dvrSelectable()) setDvrSel(f.name, on);
+  dvrSelLast = -1;
+  updateDelSel();
+};
 $("#dvrDelAll").onclick = async () => {
   if (!confirm(t("dvr.delAllConfirm"))) return;
   const r = await fpv("dvr", "delete-all");
