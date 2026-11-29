@@ -117,10 +117,11 @@ dvr|rkfpv||bool|0|1|0|boot|DVR|DVR on/off. Off (default) = nothing allocated, sa
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card
 dvr_overwrite|rkfpv||bool|0|1|1|venc|DVR|When full: 1 = delete the oldest recordings, 0 = stop recording
-dvr_size|rkfpv||enum|link,1920x1080,1280x720,2304x1296||link|video|DVR|Recording resolution. link = record the radio stream (no extra RAM); a size = second encoder on the ISP main path (needs much more RAM/CMA)
+dvr_size|rkfpv||enum|link,1920x1080,1280x720,2304x1296,1152x648||link|video|DVR|Recording resolution. link = record the radio stream (no extra RAM); a size = second encoder on the ISP main path (needs much more RAM/CMA)
 dvr_bitrate|rkfpv||int|1000|20000|8000|venc|DVR|Recording bitrate, kbit/s (the radio stream is set on the Video tab)
 dvr_rc|rkfpv||enum|vbr,cbr||vbr|venc|DVR|Recording rate control: vbr spends bits where the scene needs them
 dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 holds one GOP in RAM (bitrate x GOP): keep about 1 s
+dvr_fps|rkfpv||int|0|120|0|video|DVR|Recording frame rate (own encoder only). 0 = same as the video; lower (e.g. 30 from 60 fps binned) = fewer frames, more bits each. Not above the sensor fps; the size cannot be larger than the sensor mode
 dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a power cut), ts = MPEG-TS; from the next file
 EOF
 }
