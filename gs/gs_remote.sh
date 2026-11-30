@@ -8,8 +8,8 @@
 # The uplink input is an abstract unix socket, so only programs on this PC
 # can send commands; wfb-ng encrypts the radio side with the link keys.
 HERE=$(cd "$(dirname "$0")" && pwd)
-TX=$HERE/build/wfb/wfb_tx
-RX=$HERE/build/wfb/wfb_rx
+TX=$(readlink -f "$HERE/build/wfb/wfb_tx")	# real path: /proc/<pid>/exe shows that one
+RX=$(readlink -f "$HERE/build/wfb/wfb_rx")	# real path: /proc/<pid>/exe shows that one
 KEY=${1:-$HERE/../../openipc/keys/gs.key}
 LINK_ID=7669206
 TXPID=$HERE/build/remote_tx.pid

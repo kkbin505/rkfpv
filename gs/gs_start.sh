@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CH=${1:-161}
 KEY=${2:-$HERE/../../openipc/keys/gs.key}
 KO=$HERE/build/svp8812/88XXau_wfb.ko
-RX=$HERE/build/wfb/wfb_rx
+RX=$(readlink -f "$HERE/build/wfb/wfb_rx")	# real path: /proc/<pid>/exe shows that one
 LOG=$HERE/build/wfb_rx.log
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
