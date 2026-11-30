@@ -356,9 +356,11 @@ hotspot_off() {
 USB_IF=usb0
 
 usb_net_start() {
+	# ask ip, not /sys/class/net: after the host round trip that link
+	# points at the old gadget device and is dangling (usb0 still works)
 	i=0
-	while [ ! -e "/sys/class/net/$USB_IF" ] && [ $i -lt 10 ]; do usleep 300000; i=$((i + 1)); done
-	if [ ! -e "/sys/class/net/$USB_IF" ]; then
+	while ! ip link show "$USB_IF" > /dev/null 2>&1 && [ $i -lt 10 ]; do usleep 300000; i=$((i + 1)); done
+	if ! ip link show "$USB_IF" > /dev/null 2>&1; then
 		log "usb: no $USB_IF (RNDIS off in the gadget?), no web configurator on the cable"
 		return 1
 	fi
@@ -382,8 +384,21 @@ usb_net_stop() {
 	rm -f /var/run/dnsmasq-usb.pid
 }
 
+# Mini: the SDK writes root as an ext4 just big enough for its files (~2 MB
+# free) and its own grow step (S20linkmount) never runs: it compares
+# `mountpoint -n /` (/dev/root) with the partition's real path. Grow it to
+# the partition here; a no-op once done. In the background, no boot delay.
+# Pro: root is on NAND (not ext4), nothing to do.
+root_grow() {
+	dev=$(readlink -f /dev/block/by-name/rootfs 2>/dev/null)
+	[ -b "$dev" ] && grep -q '^/dev/root / ext4 ' /proc/mounts || return 0
+	command -v resize2fs > /dev/null || return 0
+	resize2fs "$dev" > /dev/null 2>&1 &
+}
+
 start() {
 	rotate_logs
+	root_grow
 	limit_dirty_memory
 	dvr_mount
 	start_fpvd

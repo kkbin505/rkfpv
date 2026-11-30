@@ -128,6 +128,8 @@ No WiFi card at boot (or `/userdata/fpv.off`) → `back_to_device`, then `usb_ne
 | GS shows no video | RTP PT 96 | PT 97 (what majestic uses for H.265) |
 | Upside-down image | camera mount | `mirror = 1`, `flip = 1` |
 | Serial EIO | flaky CP210x | replug; udev rule `MODE=0666` |
+| Debug mode: "no usb0" although usb0 is up | after the host round trip `/sys/class/net/usb0` points at the old gadget device (dangling link) | test with `ip link show usb0` |
+| Mini: root 100% full, `adb push` deletes the target ("No space left") | SDK writes root as an ext4 only ~2 MB bigger than its files; its grow step in `S20linkmount` compares `/dev/root` with `/dev/mmcblk1p6` and never runs | `S99fpv` `root_grow`: `resize2fs` in the background at boot (no-op once grown) |
 
 Serial console: `/dev/ttyUSB0`, 115200, login `root` / `luckfox`.
 
