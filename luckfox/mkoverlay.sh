@@ -42,7 +42,9 @@ need() { [ -e "$1" ] || { echo "missing: $1" >&2; exit 1; }; }
 # S99luckfoxconfigload / S99luckfoxcustomoverlay: bash scripts that dump the
 # device tree to text in /tmp (RAM) and run dtc while rkfpv is starting; the
 # board hung there at boot. Pins come from our DTS, so they have nothing to do.
-TRIM_SERVICES="S49ntp S50telnet S41dhcpcd S99python S99hciinit S60micinit S99_auto_reboot S80dnsmasq S99luckfoxconfigload S99luckfoxcustomoverlay"
+# S99usb0config: puts 172.32.0.93 on usb0 and restarts the gadget on unplug;
+# S99fpv gives usb0 10.0.0.1 with DHCP instead (debug mode).
+TRIM_SERVICES="S49ntp S50telnet S41dhcpcd S99python S99hciinit S60micinit S99_auto_reboot S80dnsmasq S99luckfoxconfigload S99luckfoxcustomoverlay S99usb0config"
 TRIM_MODULES="rknpu snd-soc-rv1106 motor rve imx415 os04a10 sc4336 sc530ai gc2053 sc200ai sc401ai sc450ai techpoint mis5001 mia1321"
 if [ "${KEEP_NPU:-0}" = 1 ]; then
 	TRIM_MODULES=$(echo " $TRIM_MODULES " | sed 's/ rknpu / /; s/^ //; s/ $//')
@@ -79,6 +81,9 @@ install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
 install -m 600 "$KEY" "$OV/etc/drone.key"
 install -m 644 "$HERE"/luckfox/out/*.ko "$OV/oem/usr/ko/"
+# the web configurator, served by dvrhttpd at http://10.0.0.1/ (USB cable,
+# hotspot): the UI that matches this firmware, also without internet
+python3 "$HERE/configurator/build_site.py" --board "$OV/usr/share/fpv/web"
 
 # ---- RAM: the Mini has 64 MB, 24 MB of it CMA for video, ~2 MB free in FPV.
 # Stock services an air unit does not need (no internet, usb0 has a static

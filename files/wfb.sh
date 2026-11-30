@@ -7,6 +7,7 @@
 
 wfb_key=/etc/drone.key
 wfb_cfg=/etc/wfb.yaml
+wfb_defaults=/etc/fpv/defaults/wfb.yaml
 wfb_dev=wlan0
 ko_dir=/oem/usr/ko
 
@@ -21,6 +22,14 @@ wfb_yaml() {
 		value=$(eval echo "$value")
 		[ -n "$value" ] && export "$key=$value"
 	done < "$1"
+}
+
+# shipped defaults first, then the user's file: a key missing from
+# /etc/wfb.yaml (hand edit, cut-short write) gets its default, like
+# `fpv get` shows it, instead of an empty wfb_tx argument
+wfb_config() {
+	wfb_yaml "$wfb_defaults"
+	wfb_yaml "$wfb_cfg"
 }
 
 # USB IDs -> driver. 88XXau as OpenIPC; the 88x2cu / 8812eu lists are the
@@ -162,7 +171,7 @@ start_osd_telemetry() {
 }
 
 start() {
-	wfb_yaml "$wfb_cfg"
+	wfb_config
 	: "${video_port:=5600}"
 	load_modules || exit 1
 	load_interface || exit 1
@@ -207,11 +216,11 @@ case "$1" in
 		load_modules ;;
 	txpower)
 		# re-apply TX power from wfb.yaml while the link runs (fpv set)
-		wfb_yaml "$wfb_cfg"
+		wfb_config
 		loaded_driver || { log "txpower: no adapter driver loaded"; exit 1; }
 		set_txpower ;;
 	osd-telemetry)
-		wfb_yaml "$wfb_cfg"
+		wfb_config
 		start_osd_telemetry ;;
 	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|osd-telemetry}"; exit 1 ;;
 esac

@@ -1,8 +1,11 @@
 // Live preview: the board's link stream (u32 big-endian length + H.265
 // Annex-B access unit) decoded with WebCodecs on the GPU and drawn on one
 // canvas. WebCodecs needs a secure context: http://127.0.0.1 (the PC
-// configurator) and the hosted HTTPS page both are.
+// configurator) and the hosted HTTPS page both are. The page the board
+// serves itself (http://10.0.0.1/) is not: there the same stream goes
+// through MSE and a hidden <video> (mp4mux.js) and is drawn on the canvas.
 import * as board from "./board.js";
+import { MsePlayer, mseHevcSupported } from "./mp4mux.js";
 import { t } from "./i18n.js";
 
 const HEVC_CODECS = ["hev1.1.6.L123.B0", "hvc1.1.6.L123.B0", "hev1.1.6.L153.B0", "hev1.1.6.L93.B0", "hvc1.1.6.L93.B0"];
@@ -59,6 +62,8 @@ export class Preview {
     this.onInfo = onInfo;
     this.on = false;
     this.codec = "";
+    this.useMse = false;
+    this.mse = null;
     this.dec = null;
     this.ctl = null;
     this.waitKey = true;
@@ -71,7 +76,8 @@ export class Preview {
   async start() {
     if (this.on) return { ok: true };
     this.codec = await pickHevc();
-    if (!this.codec) this.onMsg(t("preview.noHevc"), board.caps.ffplay);
+    this.useMse = !this.codec && mseHevcSupported();
+    if (!this.codec && !this.useMse) this.onMsg(t("preview.noHevc"), board.caps.ffplay);
     else this.onMsg(t("preview.starting"));
     const r = await board.previewStart();
     if (!r.ok) { this.onMsg(r.error); return r; }
@@ -79,7 +85,7 @@ export class Preview {
     this.waitKey = true;
     this.t0 = performance.now();
     this.timer = setInterval(() => this._stats(), 1000);
-    if (this.codec) this._read();
+    if (this.codec || this.useMse) this._read();
     return r;
   }
 
@@ -107,6 +113,28 @@ export class Preview {
 
   _closeDecoder() {
     if (this.dec) { try { this.dec.close(); } catch (e) { /* closed */ } this.dec = null; }
+    if (this.mse) { this.mse.close(); this.mse = null; }
+  }
+
+  _draw(v) {
+    const cv = this.canvas;
+    if (!v.videoWidth) return;
+    if (cv.width !== v.videoWidth || cv.height !== v.videoHeight) {
+      cv.width = v.videoWidth; cv.height = v.videoHeight;
+    }
+    this.g.drawImage(v, 0, 0);
+    this.shown++;
+  }
+
+  _feedMse(au, key) {
+    if (!this.mse) {
+      if (!key) return;
+      this.mse = new MsePlayer({
+        onFrame: (v) => this._draw(v),
+        onError: (e) => this.onMsg(t("preview.decoderError", { e }), board.caps.ffplay),
+      });
+    }
+    if (!this.mse.push(au, key)) this.skipped++;
   }
 
   _newDecoder() {
@@ -134,6 +162,7 @@ export class Preview {
     this.frames++;
     this.bytes += au.length;
     const key = isKey(au);
+    if (this.useMse) return this._feedMse(au, key);
     if (!this.dec) {
       if (!key) return;
       this.dec = this._newDecoder();
@@ -179,7 +208,9 @@ export class Preview {
     if (s <= 0) return;
     this.onInfo(this.frames
       ? `${(this.shown / s).toFixed(1)} fps · ${Math.round(this.bytes * 8 / s / 1000)} kbps` +
-        (this.dec ? ` · queue ${this.dec.decodeQueueSize}` : "") + (this.skipped ? ` · skipped ${this.skipped}` : "")
+        (this.dec ? ` · queue ${this.dec.decodeQueueSize}` : "") +
+        (this.mse ? ` · MSE ${Math.round(this.mse.delay() * 1000)} ms` : "") +
+        (this.skipped ? ` · skipped ${this.skipped}` : "")
       : "");
     this.frames = this.bytes = this.shown = this.skipped = 0;
     this.t0 = performance.now();

@@ -28,8 +28,8 @@ def check(name, cond, detail=""):
         print("FAIL", name, detail)
 
 
-def req(method, path, headers=None, raw_path=False, body=None):
-    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+def req(method, path, headers=None, raw_path=False, body=None, port=None):
+    c = http.client.HTTPConnection("127.0.0.1", port or PORT, timeout=10)
     c.putrequest(method, path, skip_accept_encoding=True, skip_host="Host" in (headers or {}))
     for k, v in (headers or {}).items():
         c.putheader(k, v)
@@ -40,6 +40,59 @@ def req(method, path, headers=None, raw_path=False, body=None):
     body = r.read()
     c.close()
     return r.status, dict(r.getheaders()), body
+
+
+def web_tests(d, outside, status, bbstatus, fake_fpv):
+    """-w: the board serves the web configurator itself (USB cable / hotspot)"""
+    w = f"{outside}/web"
+    os.makedirs(f"{w}/i18n")
+    os.makedirs(f"{w}/vendor/@scope/pkg/esm")
+    files = {"index.html": b"<!doctype html>rkfpv-ui", "app.js": b"export const a = 1;",
+             "i18n/en.json": b"{}", "vendor/@scope/pkg/esm/index.js": b"export {};",
+             "style.css": b"body{}", "manifest.webmanifest": b"{}", ".hidden.js": b"secret",
+             "notes.txt": b"keep", "sub.js": b"x"}
+    for name, data in files.items():
+        with open(f"{w}/{name}", "wb") as f:
+            f.write(data)
+    os.symlink(f"{outside}/secret", f"{w}/link.js")
+    port = PORT + 1
+    p = subprocess.Popen([BIN, "-b", "127.0.0.1", "-p", str(port), "-d", d, "-s", status, "-B", bbstatus,
+                          "-o", ORIGIN, "-f", fake_fpv, "-w", w], stderr=subprocess.PIPE)
+    time.sleep(0.4)
+    try:
+        st, h, b = req("GET", "/", port=port)
+        check("web: / is the UI's index.html",
+              st == 200 and b == files["index.html"] and h["Content-Type"].startswith("text/html") and
+              h.get("Cache-Control") == "no-cache", (st, b[:40]))
+        st, h, b = req("GET", "/recordings", port=port)
+        check("web: recordings page moved to /recordings", st == 200 and b"rkfpv" in b and b"/api/list" in b, st)
+        for path, ctype in [("/app.js", "text/javascript"), ("/i18n/en.json", "application/json"),
+                            ("/vendor/@scope/pkg/esm/index.js", "text/javascript"), ("/style.css", "text/css"),
+                            ("/manifest.webmanifest", "application/manifest+json"), ("/app.js?v=12", "text/javascript")]:
+            st, h, b = req("GET", path, port=port)
+            check(f"web: {path} served as {ctype}",
+                  st == 200 and h["Content-Type"].startswith(ctype) and b == files[path.split("?")[0][1:]],
+                  (st, h.get("Content-Type")))
+        st, h, b = req("HEAD", "/app.js", port=port)
+        check("web: HEAD", st == 200 and b == b"" and h["Content-Length"] == str(len(files["app.js"])), st)
+        for bad in ["/../web/app.js", "/i18n/../app.js", "/%2e%2e/web/app.js", "/.hidden.js", "/notes.txt",
+                    "/link.js", "/i18n", "/i18n/", "//app.js", "/nope.js", "/app.js/", "/api/nothing.json"]:
+            st, h, b = req("GET", bad, port=port)
+            check(f"web: refused {bad}", st == 404 and b"secret" not in b and b"keep" not in b, st)
+        st, h, b = req("POST", "/app.js", {"X-FPV-Confirm": "1"}, body=b"x", port=port)
+        check("web: POST to a file refused", st == 404, st)
+        st, h, b = req("GET", "/generate_204", {"Host": "connectivitycheck.gstatic.com"}, port=port)
+        check("web: captive portal -> /recordings",
+              st == 302 and h.get("Location") == f"http://127.0.0.1:{port}/recordings", h.get("Location"))
+        st, h, b = req("POST", "/api/fpv", {"X-FPV-Confirm": "1"}, body=b"status", port=port)
+        check("web: same-origin fpv call works", st == 200 and json.loads(b).get("ok") is True, b)
+        st, h, b = req("GET", "/api/list", port=port)
+        check("web: list still served", st == 200 and json.loads(b)["ok"], st)
+    finally:
+        p.terminate()
+        _, err = p.communicate(timeout=5)
+    check("web: no sanitizer report", b"ERROR: AddressSanitizer" not in err and b"runtime error" not in err,
+          err[-400:])
 
 
 def main():
@@ -232,6 +285,7 @@ def main():
         _, err = p.communicate(timeout=5)
         check("no sanitizer report", b"ERROR: AddressSanitizer" not in err and b"runtime error" not in err,
               err[-400:])
+        web_tests(d, outside, status, bbstatus, fake_fpv)
     finally:
         shutil.rmtree(d)
         shutil.rmtree(outside)

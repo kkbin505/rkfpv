@@ -383,8 +383,13 @@ cmd_set() {
 	# 2. edit copies, then move both into place
 	trk=$(mktemp "$RKFPV_CONF.XXXXXX") || die "cannot write $RKFPV_CONF"
 	twf=$(mktemp "$WFB_CONF.XXXXXX") || { rm -f "$trk"; die "cannot write $WFB_CONF"; }
-	cp "$RKFPV_CONF" "$trk" 2>/dev/null
-	cp "$WFB_CONF" "$twf" 2>/dev/null
+	# a full disk must never leave a cut-short config behind (wfb_tx then
+	# starts with an empty channel): check every copy and every edit, and
+	# keep the old files when one fails
+	fail() { rm -f "$trk" "$twf" "$trk.new" "$twf.new"; die "cannot write $1 (disk full?)"; }
+	copy_ok() { [ ! -f "$1" ] || { cp "$1" "$2" 2>/dev/null && cmp -s "$1" "$2"; }; }
+	copy_ok "$RKFPV_CONF" "$trk" || fail "$RKFPV_CONF"
+	copy_ok "$WFB_CONF" "$twf" || fail "$WFB_CONF"
 	applies=
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
@@ -393,7 +398,9 @@ $(param_line "$k")
 EOF
 		[ "$file" = wfb ] && [ "$v" = auto ] && v=""
 		[ "$file" = rkfpv ] && t=$trk || t=$twf
-		write_value "$t" "$file" "$section" "$k" "$v" > "$t.new" && mv "$t.new" "$t"
+		# an edit only changes or adds lines: fewer lines = the write was cut
+		write_value "$t" "$file" "$section" "$k" "$v" > "$t.new" &&
+			[ "$(wc -l < "$t.new")" -ge "$(wc -l < "$t")" ] && mv "$t.new" "$t" || fail "$t"
 		applies="$applies $apply"
 		i=$((i + 2))
 	done

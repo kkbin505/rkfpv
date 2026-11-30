@@ -340,5 +340,20 @@ check "status mode in hotspot mode" "hotspot" "$(fpv status --json | python3 -c 
 sed -i 's/^preview_port = .*/preview_port = 0/' "$T/root/etc/rkfpv.conf"
 fpv preview on > /dev/null 2>&1 && bad "preview_port 0 refused" || ok "preview_port 0 refused"
 
+# full disk: cp writes part of the file and fails (ENOSPC), or claims
+# success with a short copy. set must refuse and keep both configs whole.
+setup
+mkdir -p "$T/bin"
+for mode in fail short; do
+	printf '#!/bin/sh\nhead -c 100 "$1" > "$2"\n[ %s = short ]\n' "$mode" > "$T/bin/cp"
+	chmod +x "$T/bin/cp"
+	r=$(PATH=$T/bin:$PATH fpv set hotspot_ssid test-net 2>&1)
+	case "$r" in *"disk full"*) ok "full disk ($mode): set refused" ;; *) bad "full disk ($mode): set said '$r'" ;; esac
+	cmp -s "$HERE/files/wfb.yaml" "$T/root/etc/wfb.yaml" && ok "full disk ($mode): wfb.yaml untouched" || bad "full disk ($mode): wfb.yaml changed"
+	cmp -s "$HERE/files/rkfpv.conf" "$T/root/etc/rkfpv.conf" && ok "full disk ($mode): rkfpv.conf untouched" || bad "full disk ($mode): rkfpv.conf changed"
+	check "full disk ($mode): no temp files left" "" "$(ls "$T/root/etc" | grep -e '\.new$' -e 'conf\.' -e 'yaml\.')"
+done
+rm -f "${T:?}/bin/cp"
+
 echo "$((n - fail))/$n passed"
 [ $fail -eq 0 ]

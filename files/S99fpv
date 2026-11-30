@@ -4,7 +4,8 @@
 # USB is a single OTG port. At boot it is switched to host for up to 3 s:
 #   - a supported WiFi card shows up      -> stay host, start FPV
 #   - nothing (e.g. a PC on the cable)    -> back to device so ADB / RNDIS
-#     work; FPV link is not started (debug mode)
+#     work; FPV link is not started (debug mode). The PC gets an address
+#     by DHCP and the configurator is at http://10.0.0.1/ (usb_net_start)
 # Override: touch /userdata/fpv.force (always FPV) or /userdata/fpv.off (never).
 
 # Rockchip env: LD_LIBRARY_PATH for /oem/usr/lib, PATH for /oem/usr/bin
@@ -118,6 +119,17 @@ adapter_present() {
 	/usr/bin/wfb.sh detect 3 > /dev/null
 }
 
+# Windows binds its own RNDIS driver (no .inf) when the gadget says so in a
+# Microsoft OS descriptor. The stock script sets the signature but only
+# turns it on for MTP. Written while the gadget is unbound.
+rndis_os_desc() {
+	i=$1/functions/rndis.gs0/os_desc/interface.rndis
+	[ -d "$i" ] && [ -e "$1/os_desc/use" ] || return 0
+	echo RNDIS > "$i/compatible_id"
+	echo 5162001 > "$i/sub_compatible_id"
+	echo 1 > "$1/os_desc/use"
+}
+
 back_to_device() {
 	echo device > "$USB_ROLE"
 	# adbd's FunctionFS endpoints go stale across the host round trip (the
@@ -126,6 +138,7 @@ back_to_device() {
 	G=/sys/kernel/config/usb_gadget/rockchip
 	[ -d "$G" ] || return 0
 	echo none > "$G/UDC" 2>/dev/null
+	rndis_os_desc "$G"
 	killall -q adbd
 	usleep 500000
 	start-stop-daemon -S -b -x /usr/bin/adbd
@@ -191,6 +204,10 @@ limit_dirty_memory() {
 # for this one origin only; a fork hosting its own page puts its origin in
 # /etc/fpv/web_origin (one line, e.g. https://someone.github.io).
 HS_ADDR=10.0.0.1
+# the web configurator's own files (configurator/build_site.py --board):
+# http://10.0.0.1/ on the USB cable and on the hotspot, works offline
+WEB_DIR=/usr/share/fpv/web
+web_arg() { [ -f "$WEB_DIR/index.html" ] && echo "-w $WEB_DIR"; }
 WEB_ORIGIN=https://kkbin505.github.io
 [ -s /etc/fpv/web_origin ] && WEB_ORIGIN=$(head -n 1 /etc/fpv/web_origin | tr -d ' \r')
 MODE_STATUS=/tmp/mode.status
@@ -297,7 +314,7 @@ hotspot_on() {
 		--dhcp-range=10.0.0.10,10.0.0.50,255.255.255.0,12h \
 		--dhcp-leasefile=/tmp/dnsmasq-fpv.leases --pid-file=/var/run/dnsmasq-fpv.pid
 	start-stop-daemon -S -q -b -m -p /var/run/dvrhttpd.pid -x /usr/bin/dvrhttpd -- \
-		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN"
+		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
 	set_mode hotspot
 	log "hotspot: '$ssid' channel $ch, http://$HS_ADDR/ for recordings"
 }
@@ -329,8 +346,59 @@ hotspot_off() {
 	set_mode fpv
 }
 
+# ---- USB cable (debug mode) ----------------------------------------------
+# Plug and play on a PC: the RNDIS adapter gets the hotspot's address
+# 10.0.0.1 (the two never run at once: the one USB port is either the PC
+# cable or the WiFi card), dnsmasq hands the PC an address, and dvrhttpd
+# serves the configurator, the recordings and the preview there. DHCP
+# only: no gateway and no DNS server, so the PC keeps its own internet.
+# adbd is not touched: adb keeps working next to it.
+USB_IF=usb0
+
+usb_net_start() {
+	# ask ip, not /sys/class/net: after the host round trip that link
+	# points at the old gadget device and is dangling (usb0 still works)
+	i=0
+	while ! ip link show "$USB_IF" > /dev/null 2>&1 && [ $i -lt 10 ]; do usleep 300000; i=$((i + 1)); done
+	if ! ip link show "$USB_IF" > /dev/null 2>&1; then
+		log "usb: no $USB_IF (RNDIS off in the gadget?), no web configurator on the cable"
+		return 1
+	fi
+	ip addr flush dev "$USB_IF" 2>/dev/null
+	ip addr add "$HS_ADDR/24" dev "$USB_IF"
+	ip link set "$USB_IF" up
+	dnsmasq --conf-file=/dev/null --interface="$USB_IF" --bind-interfaces --port=0 \
+		--no-resolv --no-hosts --dhcp-authoritative \
+		--dhcp-range=10.0.0.10,10.0.0.50,255.255.255.0,1h \
+		--dhcp-option=3 --dhcp-option=6 \
+		--dhcp-leasefile=/tmp/dnsmasq-usb.leases --pid-file=/var/run/dnsmasq-usb.pid
+	start-stop-daemon -S -q -b -m -p /var/run/dvrhttpd-usb.pid -x /usr/bin/dvrhttpd -- \
+		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
+	log "usb: http://$HS_ADDR/ on the cable (DHCP for the PC)"
+}
+
+usb_net_stop() {
+	start-stop-daemon -K -q -p /var/run/dvrhttpd-usb.pid
+	rm -f /var/run/dvrhttpd-usb.pid
+	[ -f /var/run/dnsmasq-usb.pid ] && kill "$(cat /var/run/dnsmasq-usb.pid)" 2>/dev/null
+	rm -f /var/run/dnsmasq-usb.pid
+}
+
+# Mini: the SDK writes root as an ext4 just big enough for its files (~2 MB
+# free) and its own grow step (S20linkmount) never runs: it compares
+# `mountpoint -n /` (/dev/root) with the partition's real path. Grow it to
+# the partition here; a no-op once done. In the background, no boot delay.
+# Pro: root is on NAND (not ext4), nothing to do.
+root_grow() {
+	dev=$(readlink -f /dev/block/by-name/rootfs 2>/dev/null)
+	[ -b "$dev" ] && grep -q '^/dev/root / ext4 ' /proc/mounts || return 0
+	command -v resize2fs > /dev/null || return 0
+	resize2fs "$dev" > /dev/null 2>&1 &
+}
+
 start() {
 	rotate_logs
+	root_grow
 	limit_dirty_memory
 	dvr_mount
 	start_fpvd
@@ -346,6 +414,7 @@ start() {
 		   [ "$(cat "$USB_ROLE")" != device ]; then
 			back_to_device
 		fi
+		usb_net_start
 		return 0
 	fi
 	if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ]; then
@@ -354,6 +423,7 @@ start() {
 			log "no WiFi adapter on USB: debug mode (ADB/RNDIS), FPV not started"
 			set_mode debug
 			back_to_device
+			usb_net_start
 			return 0
 		fi
 		log "USB switched to host"
@@ -396,6 +466,7 @@ preview_off() {
 }
 
 stop() {
+	usb_net_stop
 	hotspot_stop_services
 	stop_video                      # rkfpv closes the current recording
 	/usr/bin/wfb.sh stop
