@@ -72,13 +72,16 @@ load_modules() {
 
 # TX power. Each adapter has its own key (txpower_8812au / _8812cu /
 # _8812eu), OpenIPC scale 1-63 (~0.5 dB per step); the old shared `txpower`
-# key is still read as a fallback. Unset -> OpenIPC's default for the card.
+# key is still read as a fallback. Unset -> a default per card, measured on the
+# bench: 8812CU tops out at level 40 (20 dBm) and the 8812AU fades from heat
+# at 63, so 40 / 55 (OpenIPC uses 20 for both). 8812EU stays
+# at 40 (20 dBm): 54 (27 dBm) only with a heatsink, airflow and a BEC.
 #   88XXau (OpenIPC fork): negative mBm = raw power index -> level x -100
 #   88x2cu / 8812eu:       target power in mBm           -> level x 50 (level/2 dBm)
 set_txpower() {
 	case "$driver" in
-		88XXau) key=txpower_8812au; def=20 ;;
-		88x2cu) key=txpower_8812cu; def=20 ;;
+		88XXau) key=txpower_8812au; def=55 ;;
+		88x2cu) key=txpower_8812cu; def=40 ;;
 		8812eu) key=txpower_8812eu; def=40 ;;
 		*) log "txpower: unknown driver '$driver'"; return 1 ;;
 	esac

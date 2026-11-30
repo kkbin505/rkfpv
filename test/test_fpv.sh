@@ -74,12 +74,12 @@ txp() { # txp <driver> [yaml lines...]  -> mBm wfb.sh would pass to iw
 EOS
 		wfb_dev=wlan0; driver=$1; wfb_yaml "$2"; set_txpower' x "$drv" "$T/w.yaml"
 }
-check "8812au default 20 -> index"   -2000 "$(txp 88XXau)"
-check "8812cu default 20 -> 10 dBm"   1000 "$(txp 88x2cu)"
+check "8812au default 55 -> index"   -5500 "$(txp 88XXau)"
+check "8812cu default 40 -> 20 dBm"   2000 "$(txp 88x2cu)"
 check "8812eu default 40 -> 20 dBm"   2000 "$(txp 8812eu)"
 check "8812au own key"               -6300 "$(txp 88XXau 'txpower_8812au: 63' 'txpower_8812eu: 10')"
 check "8812eu own key, not au's"       500 "$(txp 8812eu 'txpower_8812au: 63' 'txpower_8812eu: 10')"
-check "8812cu ignores commented key"  1000 "$(txp 88x2cu '# txpower_8812cu: 50')"
+check "8812cu ignores commented key"  2000 "$(txp 88x2cu '# txpower_8812cu: 50')"
 check "legacy txpower fallback"       1500 "$(txp 88x2cu 'txpower: 30')"
 check "own key beats legacy"          2500 "$(txp 88x2cu 'txpower: 30' 'txpower_8812cu: 50')"
 

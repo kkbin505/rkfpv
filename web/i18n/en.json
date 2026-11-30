@@ -150,7 +150,7 @@
  "form.inUse": "in use",
  "form.default": " (default {d}{range})",
  "radio.txTitle": "TX power",
- "radio.txNote.html": "Each card keeps its own level (OpenIPC scale 1–63, about 0.5 dB per step), so swapping cards never over-drives the new one. <b>8812AU</b>: raw power index. <b>8812CU / 8822CU / 8812EU</b>: level ÷ 2 = dBm. <i>auto</i> = the card's default (20 / 20 / 40).<br>Never transmit without an antenna. High levels, especially on the 8812EU, need a solid 5 V supply and cooling: a brown-out reboots the board mid-flight.",
+ "radio.txNote.html": "Each card keeps its own level (OpenIPC scale 1–63, about 0.5 dB per step), so swapping cards never over-drives the new one. <b>8812AU</b>: raw power index. <b>8812CU / 8822CU / 8812EU</b>: level ÷ 2 = dBm. <i>auto</i> = the card's default (55 / 40 / 40).<br>Never transmit without an antenna. High levels, especially on the 8812EU, need a solid 5 V supply and cooling: a brown-out reboots the board mid-flight.",
  "radio.linkNote.html": "Settings tagged <span class='tag link'>link</span> must be changed on the ground station too, otherwise the link is lost.",
  "save.fix": "fix {keys}",
  "save.unsaved1": "1 unsaved change:",
