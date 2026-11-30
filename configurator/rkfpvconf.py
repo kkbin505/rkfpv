@@ -134,7 +134,7 @@ class Ssh(Transport):
 
 class Fpvd(Transport):
     """UDP to the board's fpvd (src/fpvd.c): `fpv` commands only, no shell.
-    Works over any IP path: USB RNDIS (172.32.0.93) now, the wfb tunnel
+    Works over any IP path: USB RNDIS (10.0.0.1, DHCP for the PC) now, the wfb tunnel
     (10.5.0.10) later. Lost datagrams are handled by resending the request
     with the same id; fpvd answers a repeated id from its cache."""
 
@@ -144,7 +144,7 @@ class Fpvd(Transport):
 
     def __init__(self, host):
         h, _, p = host.partition(":")
-        self.addr = (h or "172.32.0.93", int(p) if p else self.PORT)
+        self.addr = (h or "10.0.0.1", int(p) if p else self.PORT)
 
     def fpv(self, args):
         for a in args:
@@ -195,7 +195,7 @@ def transport_for(req):
         host = req.get("host") or "10.5.0.10"
         return Ssh(host)
     if kind == "fpvd":
-        return Fpvd(req.get("host") or "172.32.0.93")
+        return Fpvd(req.get("host") or "10.0.0.1")
     if kind == "hotspot":
         return Fpvd(req.get("host") or "10.0.0.1")
     raise TransportError(f"unknown transport {kind}")

@@ -105,6 +105,17 @@ sets monitor mode, starts `wfb_tx -u 5600`, telemetry `wfb_tx -p 16` / `wfb_rx -
 
 Back to ADB from FPV mode: `echo device > /sys/class/usb_role/*/role`.
 
+### 7.1 USB cable: plug and play (debug mode)
+
+No WiFi card at boot (or `/userdata/fpv.off`) → `back_to_device`, then `usb_net_start`:
+
+- RNDIS MS OS descriptor written while the gadget is unbound (`compatible_id RNDIS`, `sub_compatible_id 5162001`, `os_desc/use 1`): Windows 10/11 binds its own RNDIS driver, no .inf.
+- usb0 = **10.0.0.1/24** (same as the hotspot; the two never run at once). The stock 172.32.0.70 is flushed; `S99usb0config` (172.32.0.93, gadget restart on unplug) is stubbed by `mkoverlay.sh`.
+- dnsmasq, DHCP only: 10.0.0.10–.50, `--port=0` (no DNS), no router / DNS options, so the PC's own internet is untouched.
+- `dvrhttpd -w /usr/share/fpv/web` on 10.0.0.1:80: the configurator (`build_site.py --board`), `/api/fpv`, `/live`, recordings. adbd keeps running.
+- Live view on that page: no WebCodecs on plain http, so H.265 → fMP4 → MSE (`web/mp4mux.js`).
+- macOS has no RNDIS driver: NCM later. A home network on 10.0.0.x clashes (the page says so).
+
 ## 8. Debugging that was needed
 
 | Symptom | Cause | Fix |
@@ -184,7 +195,7 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
   - wlan0 managed, 10.0.0.1/24
   - hostapd (WPA2, settings from `wfb.yaml` `hotspot:`)
   - dnsmasq DHCP 10.0.0.10–.50
-  - `dvrhttpd` on port 80
+  - `dvrhttpd` on port 80 (with `-w`: the full configurator at `/`, the light recordings page at `/recordings` for the captive-portal popup)
 - hotspot-off restarts wfb and rkfpv.
 - Tests: `test_switch.py` (fake ADC file), `test_dvrhttpd.py`, fpv str-type cases.
 

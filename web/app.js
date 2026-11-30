@@ -989,7 +989,7 @@ function liveFullscreen() {
   }).catch(() => {});
 }
 
-const DEFAULT_HOST = { fpvd: "172.32.0.93", ssh: "10.5.0.10", hotspot: "10.0.0.1" };
+const DEFAULT_HOST = { fpvd: "10.0.0.1", ssh: "10.5.0.10", hotspot: "10.0.0.1" };
 $("#transport").onchange = () => {
   const tr = $("#transport").value;
   if (board.hosted) return hostedTransport(tr);
@@ -1106,8 +1106,15 @@ if (board.hosted) {
   let tr = board.kind;
   try { tr = localStorage.getItem("rkfpv.transport") || tr; } catch (e) { /* private mode */ }
   if (tr === "usb" && !board.usbSupported()) tr = "hotspot";
+  if (board.onBoard) {
+    // served by the board itself: this board, nothing to pick
+    tr = "hotspot";
+    $("#transport").hidden = true;
+    $("#host").value = location.host;
+  }
   $("#transport").value = tr;
   hostedTransport(tr);
+  if (board.onBoard) $("#host").hidden = true;
   // unplugged, or the board rebooted
   board.onUsbGone(() => {
     if (!state.connected) return;
@@ -1122,7 +1129,7 @@ if (board.hosted) {
     if (pv.on) board.previewStop();
     if (board.kind === "usb") board.usbDisconnect();
   });
-  // offline copy for use on the hotspot (no internet there)
+  // offline copy for use without internet (hotspot, or the USB cable)
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
@@ -1156,7 +1163,7 @@ showTab("status");
 // ?connect[&tab=Video]: connect on load (bookmarkable; the first ADB device locally)
 const qs = new URLSearchParams(location.search);
 loadDevices().then(() => {
-  if (!qs.has("connect")) return;
+  if (!qs.has("connect") && !board.onBoard) return;
   if (qs.get("tab")) state.tab = qs.get("tab");
   connect();
 });
