@@ -179,11 +179,13 @@ dvr_mount() {
 	log "dvr: $dev mounted on $DVR_DIR ($(df -h "$DVR_DIR" | awk 'END { print $(NF-2) }') free)"
 }
 
-# command service for the configurator: runs in debug and FPV mode
-# (reachable over USB RNDIS now, over the wfb tunnel later: issue #1)
+# command service for the configurator: runs in debug and FPV mode, over
+# USB RNDIS / the hotspot on 7000, and from the ground station over wfb-ng
+# on 127.0.0.1:7003 (wfb.sh start_remote; replies to 7004, the downlink)
 start_fpvd() {
 	[ -x /usr/bin/fpvd ] || return 0
-	start-stop-daemon -S -q -b -m -p /var/run/fpvd.pid -x /usr/bin/fpvd -- -p 7000
+	start-stop-daemon -S -q -b -m -p /var/run/fpvd.pid -x /usr/bin/fpvd -- -p 7000 \
+		-r 7003:127.0.0.1:7004
 }
 
 # High-bitrate recording on a 64 MB board: by default the kernel lets ~20%

@@ -161,6 +161,21 @@ start_mavbridge() {
 		-o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local)
 }
 
+# fpv commands from the ground station (gs/fpv_air.py) without a tunnel:
+#   wfb_rx -p 145 -> udp 127.0.0.1:7003 -> fpvd -r 7003:127.0.0.1:7004
+#   fpvd reply -> udp 7004 -> wfb_tx -p 17
+# Same MCS / small FEC as the telemetry link; fpvd resends nothing itself,
+# the ground client repeats a request id until every chunk has arrived.
+start_remote() {
+	[ "${remote_enabled:-true}" = "true" ] || return 0
+	: "${tun_index:=1}"
+	log "remote: fpv commands on radio ports 145 (up) / 17 (down)"
+	wfb_rx -K "$wfb_key" -i "$link_id" -p 145 -R 131072 -c 127.0.0.1 -u 7003 \
+		"$wfb_dev" > /dev/null 2>&1 &
+	wfb_tx -K "$wfb_key" -M "$tun_index" -B "$width" -k 1 -n 2 \
+		-S "$stbc" -L "$ldpc" -i "$link_id" -p 17 -u 7004 "$wfb_dev" > /dev/null 2>&1 &
+}
+
 # preview on a PC (debug mode, no radio): only the FC copy for rkfpv's OSD
 start_osd_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
@@ -181,6 +196,7 @@ start() {
 		-S "$stbc" -L "$ldpc" -i "$link_id" -u "$video_port" \
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
 	start_telemetry
+	start_remote
 }
 
 stop() {
