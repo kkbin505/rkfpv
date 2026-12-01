@@ -28,6 +28,12 @@ telemetry:
   # rate (Hz) while they do not arrive: ArduPilot / PX4 send them only when
   # a ground station asks. Kept in the FC's RAM only. 0 = off.
   mav_request_hz: 2
+  # What the flight controller speaks on the UART: mavlink (ArduPilot, PX4,
+  # INAV, Betaflight's MAVLink telemetry) or msp (Betaflight, UART set to MSP).
+  fc_protocol: mavlink
+  # Hotspot mode with fc_protocol msp: Betaflight Configurator (desktop app)
+  # connects to tcp://10.0.0.1:5761 to set up the FC over WiFi. 0 = off.
+  msp_tcp_port: 5761
 remote:
   # fpv commands from the ground station over the link (gs/fpv_air.py):
   # uplink radio port 145 -> fpvd, replies on 17. Encrypted with the link

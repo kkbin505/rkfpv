@@ -74,6 +74,18 @@ UART3 ← mavbridge ← udp:14550 ← wfb_rx -p 144 ◀──无线── 地面
 - 消息来了就不再要，地面站自己设的频率优先；
 - 连要 5 次没有就放弃，直到飞控重启；Betaflight / INAV 本来就主动发，不受影响。
 
+## Betaflight（MSP，mspbridge）
+
+Betaflight 的飞控用 MSP 协议。板子设成 `fpv set fc_protocol msp`，飞控 Ports 页里把接板子 UART3 的那个串口设成 **MSP**（115200），不要选遥测：
+
+- `mspbridge` 每秒 5 次向飞控要解锁状态、飞行模式、电压、电流、mAh、RSSI 和电池容量，转成 OSD 认识的那几条 MAVLink 消息，OSD 上显示的东西和 ArduPilot / INAV 一样（剩余 % 按 mAh / 电池容量算，飞控里没填容量就不显示）；
+- 同样的消息也从无线端口 16 发到地面，地面站能看到电压和解锁状态；
+- 飞行模式的名字按 Betaflight 自己 MAVLink 遥测的叫法：ACRO、STABILIZE（自稳 / 半自稳）、RTL（GPS 返航）。
+
+**开热点时用 Betaflight 地面站调飞控：** 电脑连上板子的热点，Betaflight Configurator（桌面版）端口选手动，填 `tcp://10.0.0.1:5761`，就能像插 USB 一样改参数、用 CLI。同一时间只能连一个；连着的时候 OSD 不更新电池数据，断开后恢复。网页版 app.betaflight.com 不能连 TCP，只能用桌面版。`msp_tcp_port` 设成 0 就关掉。
+
+没有飞控也能测：`test/msp_hil.sh` 在板子上用 `mspsim` 模拟 Betaflight，数据真的经过 UART3 和 UART4（两种接法见脚本开头），三种波特率各跑一遍。
+
 ## 改设置：`fpv` 命令和电脑上的配置工具
 
 板子上的 `fpv` 命令统一管理 `/etc/rkfpv.conf` 和 `/etc/wfb.yaml`。通过 `adb shell` 和 `ssh` 用法完全一样：
@@ -130,6 +142,7 @@ bitrate、max_bitrate、gop、rc、stat_time 不用重启就能生效（同时�
 ```
 build/rkfpv      -> /usr/bin/rkfpv
 build/mavbridge  -> /usr/bin/mavbridge
+build/mspbridge  -> /usr/bin/mspbridge
 files/wfb.sh     -> /usr/bin/wfb.sh
 files/wfb.yaml   -> /etc/wfb.yaml        （信道、link_id 要和地面端一致）
 files/rkfpv.conf -> /etc/rkfpv.conf
@@ -161,6 +174,7 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 | `src/rtp_h265.c` | H.265 RTP 封包（RFC 7798，单 NAL 包 + FU 分片） |
 | `src/config.c` | key=value 配置解析 |
 | `src/mavbridge.c` | 串口 ↔ UDP 的 MAVLink 转发，按帧打包，不依赖其他库 |
+| `src/mspbridge.c` | Betaflight：MSP 轮询转成 MAVLink 给 OSD 和地面；热点模式下给 Betaflight 地面站做 TCP 转发 |
 | `src/fpvd.c` | UDP 命令服务，只执行 `fpv` 子命令 |
 | `src/frametap.c` / `frametap.h` | 帧接口：画面灰度小图放进共享内存，给其他程序读 |
 | `src/osd_ext.c` | 其他程序通过 UDP 往 OSD 上画框和文字 |

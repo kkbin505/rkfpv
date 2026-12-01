@@ -1,5 +1,5 @@
 /*
- * Raw UART setup shared by bblog and bbsend (header only, no SDK).
+ * Raw UART setup shared by bblog, bbsend and mspbridge (header only, no SDK).
  * isatty() false (a pty or FIFO in the host tests): used as a byte stream.
  */
 #ifndef SERIAL_H
@@ -13,6 +13,7 @@
 static inline speed_t serial_baud(int b)
 {
 	switch (b) {
+	case 57600: return B57600;
 	case 115200: return B115200;
 	case 230400: return B230400;
 	case 460800: return B460800;

@@ -51,6 +51,7 @@ if [ "${KEEP_NPU:-0}" = 1 ]; then
 fi
 need "$HERE/build/rkfpv"
 need "$HERE/build/mavbridge"
+need "$HERE/build/mspbridge"
 need "$HERE/build/fpvd"
 need "$HERE/build/dvrhttpd"
 need "$HERE/build/bblog"
@@ -70,7 +71,7 @@ IFS=$IFS_OLD
 rm -rf "$OV"
 install -d "$OV/usr/bin" "$OV/etc/init.d" "$OV/etc/fpv/plugins.d" "$OV/oem/usr/ko" "$OV/mnt/dvr"
 
-install -m 755 "$HERE/build/rkfpv" "$HERE/build/mavbridge" "$HERE/build/fpvd" "$HERE/build/dvrhttpd" "$HERE/build/bblog" "$HERE/build/bbsend" "$HERE/build/ftdump" "$OV/usr/bin/"
+install -m 755 "$HERE/build/rkfpv" "$HERE/build/mavbridge" "$HERE/build/mspbridge" "$HERE/build/fpvd" "$HERE/build/dvrhttpd" "$HERE/build/bblog" "$HERE/build/bbsend" "$HERE/build/ftdump" "$OV/usr/bin/"
 install -m 755 "$HERE/files/wfb.sh" "$HERE/files/fpv" "$HERE/files/fpv-plugins" "$OV/usr/bin/"
 install -m 755 "$WFB/wfb_tx" "$WFB/wfb_rx" "$OV/usr/bin/"
 [ -e "$WFB/wfb_tx_cmd" ] && install -m 755 "$WFB/wfb_tx_cmd" "$OV/usr/bin/"

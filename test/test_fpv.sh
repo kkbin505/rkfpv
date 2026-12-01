@@ -135,7 +135,7 @@ for c in "get" "get bitrate" "schema" "status" "set bitrate 3000" "log rkfpv" "m
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 69 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 71 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -193,6 +193,38 @@ fpv set mav_local_port 70000 > /dev/null 2>&1 && bad "mav_local_port 70000 accep
 fpv set mav_local_port 0 > /dev/null
 check "mav_request_hz default 2" "2" "$(fpv get mav_request_hz | sed 's/^[^=]*= *//')"
 fpv set mav_request_hz 21 > /dev/null 2>&1 && bad "mav_request_hz 21 accepted" || ok "mav_request_hz out of range rejected"
+
+# fc_protocol: which bridge wfb.sh starts on the FC's UART (start-stop-daemon stubbed)
+mkdir -p "$T/stub"
+printf '#!/bin/sh\nwhile [ "$1" != -x ]; do shift; done; p=$2; shift 3; echo "${p##*/} $*"\n' > "$T/stub/start-stop-daemon"
+printf '#!/bin/sh\n' > "$T/stub/killall"
+chmod 755 "$T/stub/start-stop-daemon" "$T/stub/killall"
+bridges() { # bridges <yaml> <function> -> "program args" per start
+	PATH="$T/stub:$PATH" $SH -c '
+		. /dev/stdin <<"EOS"
+'"$(sed -n -e '/^wfb_yaml()/,/^}/p' -e '/^mav_local()/,/^}/p' -e '/^start_fc_bridge()/,/^}/p' \
+	-e '/^start_msp_forward()/,/^}/p' "$HERE/files/wfb.sh")"'
+EOS
+		wfb_yaml "$1"; : "${serial:=ttyS3}" "${baud:=115200}"; $2' x "$1" "$2"
+}
+check "fc_protocol default mavlink" "mavlink" "$(fpv get fc_protocol | sed 's/^[^=]*= *//')"
+check "msp_tcp_port default 5761" "5761" "$(fpv get msp_tcp_port | sed 's/^[^=]*= *//')"
+check "mavlink: mavbridge" "mavbridge -d /dev/ttyS3 -b 115200 -o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 -q 2" \
+	"$(bridges "$T/root/etc/wfb.yaml" start_fc_bridge)"
+check "mavlink: no Configurator forward in hotspot mode" "" "$(bridges "$T/root/etc/wfb.yaml" start_msp_forward)"
+fpv set fc_protocol msp baud 230400 > /dev/null
+check "msp: mspbridge" "mspbridge -d /dev/ttyS3 -b 230400 -o 127.0.0.1:14551 -c 127.0.0.1:14560" \
+	"$(bridges "$T/root/etc/wfb.yaml" start_fc_bridge)"
+check "msp: hotspot forward on tcp 5761, prints the port" \
+	"mspbridge -d /dev/ttyS3 -b 230400 -o 127.0.0.1:14551 -c 127.0.0.1:14560 -l 5761|5761" \
+	"$(bridges "$T/root/etc/wfb.yaml" start_msp_forward | tr '\n' '|' | sed 's/|$//')"
+fpv set msp_tcp_port 0 > /dev/null
+check "msp_tcp_port 0: no forward" "" "$(bridges "$T/root/etc/wfb.yaml" start_msp_forward)"
+fpv set fc_protocol betaflight > /dev/null 2>&1 && bad "fc_protocol betaflight accepted" || ok "fc_protocol unknown value rejected"
+fpv set msp_tcp_port 70000 > /dev/null 2>&1 && bad "msp_tcp_port 70000 accepted" || ok "msp_tcp_port out of range rejected"
+grep -v -e fc_protocol -e msp_tcp_port "$T/root/etc/wfb.yaml" > "$T/old.yaml"
+check "yaml from before the keys: mavbridge" "mavbridge" "$(bridges "$T/old.yaml" start_fc_bridge | cut -d' ' -f1)"
+fpv set fc_protocol mavlink msp_tcp_port 5761 baud 115200 > /dev/null
 fpv blackbox selftest -r x > /dev/null 2>&1 && bad "selftest bad rate accepted" || ok "selftest bad rate rejected"
 check "selftest without UART4" "no /dev/ttyS4" \
 	"$(fpv blackbox selftest 2>&1 | sed -n 's/.*\(no \/dev\/ttyS4\).*/\1/p')"
