@@ -85,6 +85,7 @@ typedef struct {
 	rc_mode_t dvr_rc;
 	int dvr_bitrate_kbps;
 	int dvr_gop;
+	int dvr_fps;             /* recording frame rate, 0 = fps */
 
 	isp_settings_t isp;
 

@@ -109,6 +109,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_rc = RC_VBR;     /* quality where the scene needs it; the card has room */
 	c->dvr_bitrate_kbps = 8000;
 	c->dvr_gop = 30;        /* 1 s: fMP4 fragment and seek granularity */
+	c->dvr_fps = 0;         /* 0: same as fps */
 
 	/* iq = whatever the active IQ file sets (a custom IQ may set its own) */
 	c->isp.brightness = c->isp.contrast = c->isp.saturation = c->isp.hue = ISP_IQ;
@@ -264,6 +265,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_buffer_kb", dvr_buffer_kb, 256, 16384);
 	INT_KEY("dvr_bitrate", dvr_bitrate_kbps, 500, 50000);
 	INT_KEY("dvr_gop", dvr_gop, 1, 600);
+	INT_KEY("dvr_fps", dvr_fps, 0, 120);
 	return -1;
 }
 
@@ -317,7 +319,7 @@ void config_print(const rkfpv_config_t *c)
 		"rkfpv: h265 %s %d kbps (max %d) gop=%d stat=%ds slice=%d ir=%d\n"
 		"rkfpv: rtp -> %s:%d pkt_size=%d pt=%d preview=%d\n"
 		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB\n"
-		"rkfpv: dvr stream %s %dx%d %s %d kbps gop=%d\n",
+		"rkfpv: dvr stream %s %dx%d %s %d kbps gop=%d fps=%d (0 = fps)\n",
 		c->width, c->height, c->fps, c->sensor_w, c->sensor_h, c->vi_chn,
 		c->iq_dir[0] ? c->iq_dir : "(none)", c->mirror, c->flip,
 		c->rc == RC_CBR ? "cbr" : "vbr", c->bitrate_kbps,
@@ -326,5 +328,5 @@ void config_print(const rkfpv_config_t *c)
 		c->dvr, c->dvr_dir, c->dvr_segment, c->dvr_min_free, c->dvr_overwrite,
 		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb,
 		c->dvr_width ? "own" : "= link", c->dvr_width, c->dvr_height,
-		c->dvr_rc == RC_CBR ? "cbr" : "vbr", c->dvr_bitrate_kbps, c->dvr_gop);
+		c->dvr_rc == RC_CBR ? "cbr" : "vbr", c->dvr_bitrate_kbps, c->dvr_gop, c->dvr_fps);
 }
