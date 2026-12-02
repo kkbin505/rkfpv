@@ -239,7 +239,8 @@ async function refreshStatus() {
 
   $("#stBoard").textContent = s.temp_c ? `${s.temp_c} °C` : "–";
   const mem = s.mem_avail_kb ? t("status.memFree", { mb: (s.mem_avail_kb / 1024).toFixed(1) }) : "";
-  $("#stBoardSub").textContent = `${mem}\n` + t("status.up", { t: fmtUptime(s.uptime_s) });
+  $("#stBoardSub").textContent = `${mem}\n` + t("status.up", { t: fmtUptime(s.uptime_s) }) +
+    (s.version ? "\n" + t("status.version", { v: s.version }) : "");
 
   $$("#bootMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === s.override));
 }

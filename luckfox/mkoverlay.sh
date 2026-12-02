@@ -4,7 +4,10 @@
 # Run after `make` here and after luckfox/build-deps.sh.
 #
 #   DRONE_KEY=/path/to/drone.key [BOARD=mini|pro] [EXTRA_OVERLAY=dir[:dir...]] \
-#       luckfox/mkoverlay.sh [SDK]
+#       [RKFPV_VERSION=v0.1.0-alpha.1] luckfox/mkoverlay.sh [SDK]
+#
+#   RKFPV_VERSION: version string in the image (`fpv version`). Default:
+#                  `git describe` of this repo (luckfox/version.sh).
 #
 #   EXTRA_OVERLAY: directories laid over the image root after rkfpv's own
 #                  files, e.g. add-on programs and their
@@ -80,6 +83,10 @@ install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd
 install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
 install -m 600 "$KEY" "$OV/etc/drone.key"
+# firmware version for `fpv version` / `fpv status` (RKFPV_VERSION=... for a release)
+{ "$HERE/luckfox/version.sh" "$SDK"; echo "board=$BOARD"; } > "$OV/etc/fpv/version"
+chmod 644 "$OV/etc/fpv/version"
+sed 's/^/  /' "$OV/etc/fpv/version"
 install -m 644 "$HERE"/luckfox/out/*.ko "$OV/oem/usr/ko/"
 # the web configurator, served by dvrhttpd at http://10.0.0.1/ (USB cable,
 # hotspot): the UI that matches this firmware, also without internet
