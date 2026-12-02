@@ -812,7 +812,7 @@ blackbox_status() {
 	fi
 }
 
-# UART4 loopback (TX GPIO1_C4 wired to RX GPIO1_C5): bbsend plays the flight
+# UART4 loopback (TX GPIO1_C5 wired to RX GPIO1_C4): bbsend plays the flight
 # controller, bblog saves; the files must be identical to what was sent
 blackbox_selftest() {
 	rate=60
@@ -866,7 +866,7 @@ blackbox_selftest() {
 	else
 		echo "$res" | awk 'NF >= 3 { printf "%-8s %-4s  %s KB/s  %s\n", $1, $2, $3, substr($0, index($0, $4)) }' | sed 's/  ?$//'
 		if [ $fail = 0 ]; then echo "selftest: all $pass baud rates byte for byte OK"
-		elif [ $pass = 0 ]; then echo "selftest: nothing passed: is UART4 TX (GPIO1_C4) wired to RX (GPIO1_C5)?"
+		elif [ $pass = 0 ]; then echo "selftest: nothing passed: is UART4 TX (GPIO1_C5) wired to RX (GPIO1_C4)?"
 		else echo "selftest: use the highest baud rate that passed for blackbox_baud"; fi
 	fi
 	[ $fail = 0 ]
