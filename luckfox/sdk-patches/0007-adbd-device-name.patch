@@ -1,0 +1,14 @@
+adbd: report the device as rkfpv instead of Android placeholder names (adb devices -l showed model:Nexus_4).
+
+diff --git a/sysdrv/tools/board/android-tools/android-tools-patches/android-tools.patch.sh b/sysdrv/tools/board/android-tools/android-tools-patches/android-tools.patch.sh
+index 2cb01e635..99776ce51 100755
+--- a/sysdrv/tools/board/android-tools/android-tools-patches/android-tools.patch.sh
++++ b/sysdrv/tools/board/android-tools/android-tools-patches/android-tools.patch.sh
+@@ -17,3 +17,7 @@ patch -p1 < 0014-Specify-login-shell-in-standard-way.patch
+ patch -p1 < 0015-make-adb-tcp-function-default-enbale.patch
+ patch -p1 < 0015-support-rsa-key-authentication.patch
+ patch -p1 < 0016-fix-static-link-dl-lll_unlock_wait_private.patch
++
++# rkfpv: adbd reports these instead of Android properties (adb devices -l
++# showed "model:Nexus_4"). Name the board after what it runs.
++sed -i 's/"occam",/"rkfpv",/; s/"Nexus 4",/"rkfpv",/; s/"mako",/"rv1103",/' core/adbd/adb.c
