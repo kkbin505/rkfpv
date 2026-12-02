@@ -26,6 +26,7 @@
 # The SDK builds one board at a time: `./build.sh lunch` must match BOARD.
 #
 # The wfb-ng key is never kept in this repo. Default: ../openipc/keys/drone.key
+# (OpenIPC's public default pair, which release images use; docs/keys.md).
 set -e
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,6 +84,13 @@ install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd
 install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
 install -m 600 "$KEY" "$OV/etc/drone.key"
+# say which key went in: an image with a personal key must not be published
+OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd	# OpenIPC's default drone.key (docs/keys.md)
+if [ "$(md5sum < "$KEY" | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; then
+	echo "wfb key: OpenIPC default ($KEY)"
+else
+	echo "wfb key: YOUR OWN key ($KEY): do not publish this image (docs/keys.md)"
+fi
 # firmware version for `fpv version` / `fpv status` (RKFPV_VERSION=... for a release)
 { "$HERE/luckfox/version.sh" "$SDK"; echo "board=$BOARD"; } > "$OV/etc/fpv/version"
 chmod 644 "$OV/etc/fpv/version"
