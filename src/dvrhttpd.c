@@ -95,7 +95,7 @@ static void on_signal(int s) { (void)s; g_quit = 1; }
 
 static int valid_name(const char *n)
 {
-	/* rec_<digits>_<digits>.mp4|ts|bbl */
+	/* rec_<digits>_<digits>.mp4|ts|bbl|sync */
 	size_t len = strlen(n);
 	if (len > 64 || strncmp(n, "rec_", 4))
 		return 0;
@@ -108,7 +108,7 @@ static int valid_name(const char *n)
 		return 0;
 	while (isdigit((unsigned char)*p))
 		p++;
-	return !strcmp(p, ".mp4") || !strcmp(p, ".ts") || !strcmp(p, ".bbl");
+	return !strcmp(p, ".mp4") || !strcmp(p, ".ts") || !strcmp(p, ".bbl") || !strcmp(p, ".sync");
 }
 
 /* file= of a status file whose state= is `state`, "" if not */
@@ -323,7 +323,8 @@ static void serve_file(int fd, const char *name, const char *range, int head, in
 	}
 	long long len = size ? to - from + 1 : 0;
 	const char *ct = strstr(name, ".ts") ? "video/mp2t" :
-			 strstr(name, ".bbl") ? "application/octet-stream" : "video/mp4";
+			 strstr(name, ".bbl") ? "application/octet-stream" :
+			 strstr(name, ".sync") ? "text/plain; charset=utf-8" : "video/mp4";
 	char h[1280];
 	int hl;
 	if (partial)

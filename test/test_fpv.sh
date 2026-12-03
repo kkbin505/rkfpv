@@ -135,7 +135,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 69 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 71 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -189,6 +189,11 @@ fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null
 check "blackbox settings written" "dvr_osd = 0|blackbox = 1|blackbox_baud = 2000000" \
 	"$(grep -E '^(dvr_osd|blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
 fpv set blackbox_baud 115200 > /dev/null 2>&1 && bad "blackbox_baud 115200 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set dvr_trigger arm dvr_arm_tail 10 > /dev/null
+check "arm trigger settings written" "dvr_trigger = arm|dvr_arm_tail = 10" \
+	"$(grep -E '^(dvr_trigger|dvr_arm_tail) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
+fpv set dvr_trigger land > /dev/null 2>&1 && bad "dvr_trigger land accepted" || ok "bad dvr_trigger rejected"
+fpv set dvr_arm_tail 61 > /dev/null 2>&1 && bad "dvr_arm_tail 61 accepted" || ok "dvr_arm_tail above 60 rejected"
 check "blackbox status: enabled, not running" "True 2000000 stopped" \
 	"$(fpv blackbox status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["enabled"], d["baud"], d["state"])')"
 check "fpv status has blackbox" "stopped" \

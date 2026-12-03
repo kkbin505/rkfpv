@@ -4,7 +4,11 @@
 ptys stand in for the UART. Part 1 feeds bblog directly (split markers,
 pairing with the recording, append, timeout, no DVR). Part 2 is the same
 loopback as `fpv blackbox selftest` on the board: bbsend -> bblog, the
-saved logs must equal what was sent, byte for byte.
+saved logs must equal what was sent, byte for byte. Part 3 is the arm
+handshake with rkfpv (-P): this script plays rkfpv (its pid in the pid
+file, SIGRTMIN / SIGRTMIN+1 handlers, a new file in dvr.status) and checks
+the .bbl naming, that no byte is lost while bblog waits, and the .sync
+offset against the time the first frame was really written.
 
 usage: test_bblog.py <host bblog> <host bbsend>
 """
@@ -178,12 +182,142 @@ def part2(bblog, bbsend, d):
         os.close(fd)
 
 
+def uvb(v):
+    out = bytearray()
+    while v >= 0x80:
+        out.append((v & 0x7f) | 0x80)
+        v >>= 7
+    out.append(v)
+    return bytes(out)
+
+
+def mono_us():
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
+
+
+def part3(bblog, d):
+    import signal
+    master, slave = pty.openpty()
+    tty.setraw(master)
+    tty.setraw(slave)
+    dvr = os.path.join(d, "dvr3.status")
+    st = os.path.join(d, "bblog3.status")
+    pidf = os.path.join(d, "rkfpv.pid")
+    out = os.path.join(d, "card3")
+    os.mkdir(out)
+    with open(pidf, "w") as f:
+        f.write(f"{os.getpid()}\n")
+
+    def set_rec(name, start):
+        tmp = dvr + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(f"state=recording file={name} bytes=1 drops=0 free_mb=100 start_us={start}\n")
+        os.rename(tmp, dvr)
+
+    set_rec("rec_0007_00.mp4", 1)
+    events = []
+    plan = {"seg": 0, "delay": 0.05, "respond": True, "start": {}}
+
+    def on_arm(sig, frm):
+        events.append("arm")
+        if not plan["respond"]:
+            return
+        plan["seg"] += 1
+        seg, start = plan["seg"], mono_us() - 30000     # video began 30 ms before
+        plan["start"][seg] = start
+        threading.Timer(plan["delay"], set_rec, (f"rec_0007_{seg:02d}.mp4", start)).start()
+
+    def on_disarm(sig, frm):
+        events.append("disarm")
+
+    old_a = signal.signal(signal.SIGRTMIN, on_arm)
+    old_d = signal.signal(signal.SIGRTMIN + 1, on_disarm)
+    p = subprocess.Popen([bblog, "-d", os.ttyname(slave), "-b", "1500000", "-o", out,
+                          "-s", dvr, "-S", st, "-P", pidf, "-t", "400"], stderr=subprocess.PIPE)
+    rng = random.Random(9)
+
+    def flight(fc_time, frame_first, gap):
+        """header, then the first I frame (time noted when written), data, end"""
+        head = HDR + b"H Data version:2\nH I interval:32\n"
+        iframe = b"I" + uvb(0) + uvb(fc_time) + b"\x02\x04\x06"
+        body = bytes(rng.choice(b"P\x01\x02\x03abc") for _ in range(4000))
+        if frame_first:
+            os.write(master, head + iframe)
+            t = mono_us()
+        else:
+            os.write(master, head)
+            time.sleep(gap)
+            os.write(master, iframe)
+            t = mono_us()
+        time.sleep(0.05)
+        send(master, body, rng)
+        os.write(master, END)
+        return head + iframe + body + END, t
+
+    def sync_line(path, n):
+        lines = (read(path) or b"").decode().splitlines()
+        if len(lines) < n:
+            return {}
+        return dict(kv.split("=", 1) for kv in lines[n - 1].split())
+
+    try:
+        time.sleep(0.3)
+        # 1: the new file shows before the first frame arrives
+        data, t_frame = flight(123456789, False, 0.2)
+        f1 = os.path.join(out, "rec_0007_01.bbl")
+        check("arm: rkfpv signalled", wait_for(lambda: events[:1] == ["arm"]), str(events))
+        check("arm: log named after the new file, every byte", wait_for(lambda: read(f1) == data),
+              f"(got {len(read(f1) or b'')} bytes, want {len(data)})")
+        check("disarm signalled at the end marker", wait_for(lambda: events == ["arm", "disarm"]), str(events))
+        s1 = os.path.join(out, "rec_0007_01.sync")
+        wait_for(lambda: sync_line(s1, 1))
+        y = sync_line(s1, 1)
+        want = (t_frame - plan["start"][1]) / 1000.0
+        got = float(y.get("offset_ms", "nan"))
+        check("sync: first frame's FC time and iteration", y.get("fc_time_us") == "123456789"
+              and y.get("loop_iteration") == "0" and y.get("log") == "1", str(y))
+        check("sync: offset within 5 ms of the real write time", abs(got - want) < 5.0,
+              f"(offset_ms {got}, written at {want:.1f})")
+        check("status shows the offset", wait_for(lambda: "offset_ms" in status(st)), str(status(st)))
+
+        # 2: the first frame arrives while bblog still waits (rkfpv slow)
+        plan["delay"] = 0.4
+        data2, t2 = flight(987654321, True, 0)
+        f2 = os.path.join(out, "rec_0007_02.bbl")
+        check("slow new file: no byte lost while waiting", wait_for(lambda: read(f2) == data2),
+              f"(got {len(read(f2) or b'')}, want {len(data2)})")
+        y = sync_line(os.path.join(out, "rec_0007_02.sync"), 1)
+        want = (t2 - plan["start"][2]) / 1000.0
+        check("slow new file: offset still from the real arrival",
+              abs(float(y.get("offset_ms", "nan")) - want) < 5.0, f"{y} want {want:.1f}")
+
+        # 3: rkfpv never answers: after 2 s the log goes to the file recording now
+        plan["respond"] = False
+        data3, _ = flight(5, True, 0)
+        check("no new file in 2 s: appended to the current recording",
+              wait_for(lambda: read(f2) == data2 + data3, 5),
+              f"(got {len(read(f2) or b'')}, want {len(data2 + data3)})")
+        check("second log of the file: log=2 in its .sync",
+              wait_for(lambda: sync_line(os.path.join(out, "rec_0007_02.sync"), 2).get("log") == "2"))
+    finally:
+        p.terminate()
+        _, err = p.communicate(timeout=3)
+        signal.signal(signal.SIGRTMIN, old_a)
+        signal.signal(signal.SIGRTMIN + 1, old_d)
+        os.close(master)
+        os.close(slave)
+    check("bblog -P exits cleanly", p.returncode == 0, err.decode()[-800:])
+    if fails:
+        print(err.decode()[-2000:])
+
+
 def main():
     bblog, bbsend = sys.argv[1], sys.argv[2]
     d = tempfile.mkdtemp(prefix="bblog")
     try:
         part1(bblog, d)
         part2(bblog, bbsend, d)
+        part3(bblog, d)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if fails:
