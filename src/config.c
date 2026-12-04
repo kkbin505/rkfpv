@@ -186,6 +186,8 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		if (!strcmp(val, "vbr")) { c->dvr_rc = RC_VBR; return 0; }
 		return -1;
 	}
+	INT_KEY("dvr_usb", dvr_usb, 0, 1);
+	INT_KEY("dvr_idle", dvr_idle, 0, 1);
 	if (!strcmp(key, "dvr_trigger")) {
 		if (!strcmp(val, "always")) { c->dvr_trigger = 0; return 0; }
 		if (!strcmp(val, "arm")) { c->dvr_trigger = 1; return 0; }

@@ -800,7 +800,9 @@ int main(int argc, char **argv)
 		if (!dvr)
 			fprintf(stderr, "dvr: cannot start (out of memory?)\n");
 		else {
-			if (cfg.dvr && !cfg.dvr_trigger)
+			if (cfg.dvr_idle)
+				fprintf(stderr, "dvr: board on a PC: not recording (dvr_usb = 0), 'fpv dvr start' records\n");
+			else if (cfg.dvr && !cfg.dvr_trigger)
 				dvr_start(dvr);
 			else if (cfg.dvr_trigger)
 				fprintf(stderr, "dvr: dvr_trigger = arm, waiting for the flight controller to arm\n");
@@ -907,7 +909,7 @@ int main(int argc, char **argv)
 					/* always -> arm: record only while armed from now on */
 					if (n.dvr_trigger && !armed)
 						dvr_stop(dvr);
-					else if (!n.dvr_trigger && !dvr_recording(dvr))
+					else if (!n.dvr_trigger && !dvr_recording(dvr) && !cfg.dvr_idle)
 						dvr_start(dvr);
 					dvr_stop_at = 0;
 				}
@@ -932,7 +934,9 @@ int main(int argc, char **argv)
 			armed = 1;
 			dvr_stop_at = 0;
 			if (dvr) {
-				dvr_arm(dvr, cfg.dvr_trigger);
+				/* on a PC (dvr_idle) an arm splits a recording started by
+				 * hand, but does not start one */
+				dvr_arm(dvr, cfg.dvr_trigger && !cfg.dvr_idle);
 				fprintf(stderr, "dvr: armed: %s\n", dvr_recording(dvr) ?
 					"new file from the next keyframe" : "DVR stopped, nothing recorded");
 			}

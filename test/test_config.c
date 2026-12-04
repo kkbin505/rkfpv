@@ -35,6 +35,10 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "blackbox_baud", "3000000") == 0;
 	bad |= config_set(&d, "blackbox_osd", "0") || d.blackbox_osd != 0;
 	bad |= config_set(&d, "blackbox_osd", "2") == 0;
+	bad |= d.dvr_usb != 0 || d.dvr_idle != 0;                   /* defaults */
+	bad |= config_set(&d, "dvr_usb", "1") || d.dvr_usb != 1;
+	bad |= config_set(&d, "dvr_idle", "1") || d.dvr_idle != 1;
+	bad |= config_set(&d, "dvr_idle", "2") == 0;
 	bad |= d.isp.metering != METER_BOTTOM_STRONG || d.isp.hlc != 50;   /* defaults */
 	bad |= config_set(&d, "isp_metering", "bottom_strong") || d.isp.metering != METER_BOTTOM_STRONG;
 	bad |= config_set(&d, "isp_metering", "iq") || d.isp.metering != ISP_IQ;

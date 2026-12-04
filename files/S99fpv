@@ -42,13 +42,17 @@ rotate_logs() {
 
 start_video() {
 	# hotspot mode (live view for the web configurator): never record,
-	# also after a `fpv restart video`
+	# also after a `fpv restart video`.
+	# debug mode (board on a PC, preview): don't record unless dvr_usb = 1;
+	# the DVR is still ready, so `fpv dvr start` records for a bench test
 	extra=
-	[ "$(cat /tmp/mode.status 2>/dev/null)" = hotspot ] && extra="-s dvr=0"
+	mode=$(cat /tmp/mode.status 2>/dev/null)
+	[ "$mode" = hotspot ] && extra="-s dvr=0"
+	[ "$mode" = debug ] && [ "$(fpv_val dvr_usb)" != 1 ] && extra="-s dvr_idle=1"
 	# -b would send rkfpv's output to /dev/null; keep it in a log instead
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c \
 		"exec /usr/bin/rkfpv -c /etc/rkfpv.conf $extra >> $LOGDIR/rkfpv.log 2>&1"
-	[ -n "$extra" ] || start_blackbox
+	[ "$mode" = hotspot ] || start_blackbox
 	start_plugins
 }
 

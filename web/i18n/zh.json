@@ -362,6 +362,7 @@
  "param.frame_tap_fps": "Frame tap：每秒画面数",
  "param.frame_tap_scale": "Frame tap 尺寸：1 原尺寸，2 一半（720p 得到 640x360），4 四分之一（320x180，给 Mini 用）",
  "param.dvr": "录像开关。关（默认）= 不分配任何资源，省内存。开 = FPV 启动就录；开着时可以开始/停止",
+ "param.dvr_usb": "板子插在电脑上（调试模式、预览）时也录像。关（默认）：台架上不自动录，DVR 页的开始按钮（fpv dvr start）仍然可以手动录",
  "param.dvr_trigger": "什么时候录像。always = FPV 一启动就录，分段保存；arm = 只从解锁录到上锁后 dvr_arm_tail 秒（解锁信号来自黑匣子；blackbox = 0 时来自 MAVLink/MSP 遥测）。开了黑匣子时，两种方式下每次解锁都会开一个新文件，一次飞行的录像和它的 .bbl 从同一时刻开始",
  "param.dvr_arm_tail": "dvr_trigger = arm 时，上锁后再录这么多秒（降落、炸机）",
  "param.dvr_segment": "每个文件的秒数；下一个文件从下一个关键帧开始",
