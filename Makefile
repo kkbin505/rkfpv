@@ -39,8 +39,12 @@ OBJS     := $(SRCS:src/%.c=build/%.o)
 
 all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
 
+# -MMD -MP: each object also depends on the headers it includes, so a
+# changed struct (config.h) rebuilds every file that uses it
 build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+-include $(OBJS:.o=.d)
 
 build/rkfpv: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
