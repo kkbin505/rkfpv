@@ -28,6 +28,11 @@ telemetry:
   # rate (Hz) while they do not arrive: ArduPilot / PX4 send them only when
   # a ground station asks. Kept in the FC's RAM only. 0 = off.
   mav_request_hz: 2
+remote:
+  # fpv commands from the ground station over the link (gs/fpv_air.py):
+  # uplink radio port 145 -> fpvd, replies on 17. Encrypted with the link
+  # keys; mode, hotspot, reset, preview and plugins are refused over the air.
+  remote_enabled: true
 hotspot:
   # WiFi access point when the hotspot switch (GPIO to GND) is closed.
   # ssid / pass are generated on first boot; change them with fpv set.

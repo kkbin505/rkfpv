@@ -134,17 +134,19 @@ class Ssh(Transport):
 
 class Fpvd(Transport):
     """UDP to the board's fpvd (src/fpvd.c): `fpv` commands only, no shell.
-    Works over any IP path: USB RNDIS (10.0.0.1, DHCP for the PC) now, the wfb tunnel
-    (10.5.0.10) later. Lost datagrams are handled by resending the request
-    with the same id; fpvd answers a repeated id from its cache."""
+    Works over any IP path: USB RNDIS or the hotspot (both 10.0.0.1), or
+    the wfb-ng link itself (FpvdWfb). Lost datagrams are handled by
+    resending the request with the same id; fpvd answers a repeated id
+    from its cache."""
 
     PORT = 7000
     TRIES = 4
     TRY_TIMEOUT = 4.0     # one try covers a slow `fpv schema` on the board
 
-    def __init__(self, host):
+    def __init__(self, host, listen=None):
         h, _, p = host.partition(":")
         self.addr = (h or "10.0.0.1", int(p) if p else self.PORT)
+        self.listen = listen      # replies arrive here instead of the sender port
 
     def fpv(self, args):
         for a in args:
@@ -156,8 +158,15 @@ class Fpvd(Transport):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         parts, total = {}, None
         try:
+            if self.listen:
+                try:
+                    s.bind(self.listen)
+                except OSError as e:
+                    raise TransportError(
+                        f"cannot listen on {self.listen[0]}:{self.listen[1]} for replies "
+                        f"({e}); is another fpv_air / configurator using the link?")
             for _ in range(self.TRIES):
-                s.sendto(req, self.addr)
+                self._send(s, req)
                 deadline = time.time() + self.TRY_TIMEOUT
                 while time.time() < deadline:
                     s.settimeout(max(0.05, deadline - time.time()))
@@ -180,11 +189,41 @@ class Fpvd(Transport):
             s.close()
         raise TransportError(f"no answer from fpvd at {self.addr[0]}:{self.addr[1]}")
 
+    def _send(self, s, req):
+        s.sendto(req, self.addr)
+
     def shell(self, cmdline, timeout=TIMEOUT):
         raise TransportError("fpvd runs fpv commands only (no shell)")
 
     def push(self, local, remote):
         raise TransportError("installing files needs ADB")
+
+
+class FpvdWfb(Fpvd):
+    """fpvd over the wfb-ng link, no tunnel. gs/gs_remote.sh runs
+      wfb_tx -p 145 -U rkfpv_cmd   requests in: abstract unix socket, so only
+                                   programs on this PC can reach the drone
+      wfb_rx -p 17 -u 7002         replies out: udp 127.0.0.1:7002
+    The air unit refuses mode, hotspot, reset, preview and plugins on this
+    path. Only one client at a time can hold port 7002."""
+
+    TRIES = 6
+    TRY_TIMEOUT = 3.0
+    UP = "\0rkfpv_cmd"
+    DOWN = 7002
+
+    def __init__(self):
+        super().__init__("127.0.0.1", listen=("127.0.0.1", self.DOWN))
+        self.addr = ("wfb link", "radio port 145")     # for error messages
+
+    def _send(self, s, req):
+        u = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            u.sendto(req, self.UP)
+        except OSError as e:
+            raise TransportError(f"ground station uplink not running ({e}); start gs/gs_remote.sh")
+        finally:
+            u.close()
 
 
 def transport_for(req):
@@ -198,6 +237,8 @@ def transport_for(req):
         return Fpvd(req.get("host") or "10.0.0.1")
     if kind == "hotspot":
         return Fpvd(req.get("host") or "10.0.0.1")
+    if kind == "wfb":
+        return FpvdWfb()
     raise TransportError(f"unknown transport {kind}")
 
 

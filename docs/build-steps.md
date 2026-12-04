@@ -153,6 +153,31 @@ gs/view.sh                           # GStreamer viewer, run as normal user (not
 sudo pkill wfb_rx; sudo rmmod 88XXau_wfb   # stop (au; for cu only pkill)
 ```
 
+### Settings over the link (no tunnel)
+
+`fpv` commands reach the air unit over wfb-ng itself, so the ground station
+can change settings while the WiFi card occupies the board's USB port:
+
+```
+gs/fpv_air.py -> unix @rkfpv_cmd -> wfb_tx -p 145 ==air==> wfb_rx -p 145 -> fpvd (127.0.0.1:7003)
+gs/fpv_air.py <- udp 127.0.0.1:7002 <- wfb_rx -p 17 <==air== wfb_tx -p 17 <- fpvd reply (7004)
+```
+
+```sh
+sudo gs/gs_remote.sh                 # after gs_start.sh: GS wfb_tx -p 145 + wfb_rx -p 17
+gs/fpv_air.py status                 # any fpv command, JSON reply
+gs/fpv_air.py set txpower_8812cu 40
+gs/txsweep.py                        # TX power sweep: RSSI per level, ceiling, heat fade
+sudo gs/gs_remote.sh stop
+```
+
+- Air side: `wfb.sh start_remote` (`remote_enabled`, default true), fpvd `-r 7003:127.0.0.1:7004`.
+- Encrypted with the link keys; the GS input is an abstract unix socket, so only programs on that PC can send.
+- Over the air fpvd refuses `mode`, `hotspot`, `reset`, `preview` and `plugins` (they take the link down with no way back).
+- Radio ports follow OpenIPC's convention (high bit = uplink) and stay clear of video 0, MAVLink 16/144 and the tunnel 32/160.
+- `txsweep.py` steps the level (0.5 dB per level on every card), restores the original level at the end or on Ctrl-C, and stops if the link collapses (brown-out).
+- The GS card must be able to inject: the 8812AU on the svpcom driver does; check the 8812CU on rtw88 before relying on it.
+
 Viewer pipeline: `udpsrc :5600 (payload=97) → rtpjitterbuffer latency=30 → rtph265depay → h265parse → avdec_h265 → xvimagesink sync=false`.
 
 Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
