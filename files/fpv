@@ -148,6 +148,7 @@ dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a 
 dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)
 blackbox|rkfpv||bool|0|1|0|video|DVR|Save the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL) as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow
 blackbox_baud|rkfpv||enum|1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
+blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink / MSP on UART3 also feeds the OSD
 EOF
 }
 
@@ -827,10 +828,11 @@ blackbox_status() {
 	[ "$en" = 1 ] && st=stopped
 	running bblog && st=$(bb_field state)
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s","offset_ms":"%s"}\n' \
+		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s","offset_ms":"%s","frames":"%s","corrupt":"%s","volts":"%s","amps":"%s","mah":"%s","rssi":"%s"}\n' \
 			"$([ "$en" = 1 ] && echo true || echo false)" "$baud" "$st" "$(bb_field file)" \
 			"$(bb_field log_bytes)" "$(bb_field bytes)" "$(bb_field logs)" "$(bb_field dropped)" \
-			"$(bb_field errors)" "$(bb_field why)" "$(bb_field offset_ms)"
+			"$(bb_field errors)" "$(bb_field why)" "$(bb_field offset_ms)" "$(bb_field frames)" \
+			"$(bb_field corrupt)" "$(bb_field volts)" "$(bb_field amps)" "$(bb_field mah)" "$(bb_field rssi)"
 	else
 		echo "blackbox: $st (blackbox = ${en:-0}, $BB_DEV @ $baud)"
 		if running bblog; then
@@ -839,6 +841,8 @@ blackbox_status() {
 			echo "logs:     $(bb_field logs), $(bb_field bytes) bytes, $(bb_field dropped) dropped outside logs, $(bb_field errors) errors"
 			off=$(bb_field offset_ms)
 			[ -n "$off" ] && echo "sync:     last log starts $off ms into its video (.sync)"
+			fr=$(bb_field frames)
+			[ -n "$fr" ] && echo "decoded:  $fr frames, $(bb_field corrupt) corrupt; volts $(bb_field volts) amps $(bb_field amps) mah $(bb_field mah) rssi $(bb_field rssi) (empty: not in the log)"
 		fi
 	fi
 }

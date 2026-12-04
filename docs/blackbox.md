@@ -124,6 +124,16 @@ test/bb_hil.sh
 3. **检查：** 解锁后 `fpv blackbox status` 显示 `logging`；上锁后卡上出现和录像同名的 `.bbl`，可以先在 Blackbox Explorer 里打开看看。
 4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，`.sync` 里的 `offset_ms` 作为初始偏移，再用光流自动对齐时间。Gyroflow 还需要这颗镜头的标定文件，可以用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
 
+## 用黑匣子给 OSD 提供遥测（blackbox_osd）
+飞控只有两个串口（一个接 ELRS、一个接黑匣子）时，没有空余串口接 MAVLink，OSD 只显示 `NO FC DATA`。`blackbox_osd = 1`（默认开）时，bblog 一边保存日志，一边解码它，把里面的电池电压、电流、mAh、RSSI 和飞行模式每秒 5 次发给 OSD。不需要多接线。
+
+- **Betaflight：** Blackbox 页勾选记录 **Battery** 和 **RSSI**（CLI：`set blackbox_disable_bat = OFF`、`set blackbox_disable_rssi = OFF`），然后 `save`。没勾选的值 OSD 上不显示；飞行模式和解锁状态不需要额外设置。
+- **只在解锁时有数据：** `blackbox_mode = NORMAL` 时飞控只在解锁时发日志，所以上锁后 OSD 回到 `NO FC DATA`。日志在跑就当作已解锁，飞行计时也从这里开始。
+- **飞行模式：** 和 Betaflight 自己的 MAVLink 一样显示：ANGLE / HORIZON 显示 `STABILIZE`，其他显示 `ACRO`，GPS 救援显示 `RTL`。
+- **mAh** 是 bblog 用电流积分算出来的，每次解锁从 0 开始，不是飞控里的值。
+- **检查：** 解锁后 `fpv blackbox status` 里的 `decoded:` 一行显示解码的帧数、损坏帧数和当前电压等。`corrupt` 应该是 0 或很小。
+- UART3 上同时接了 MAVLink / MSP 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
+
 ## 命令
 ```sh
 fpv blackbox status        # 状态、当前文件、日志数、丢弃字节、错误

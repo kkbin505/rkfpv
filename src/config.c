@@ -47,6 +47,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_arm_tail = 5;
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */
 	c->blackbox_baud = 1500000;
+	c->blackbox_osd = 1;
 
 	/* iq = whatever the active IQ file sets (a custom IQ may set its own) */
 	c->isp.brightness = c->isp.contrast = c->isp.saturation = c->isp.hue = ISP_IQ;
@@ -235,6 +236,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_arm_tail", dvr_arm_tail, 0, 60);
 	INT_KEY("blackbox", blackbox, 0, 1);
 	INT_KEY("blackbox_baud", blackbox_baud, 115200, 2000000);
+	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
 	return -1;
 }
 

@@ -79,6 +79,7 @@ typedef struct {
 	int dvr_arm_tail;       /* s */
 	int blackbox;           /* bblog: FC blackbox on UART4 (read by S99fpv) */
 	int blackbox_baud;
+	int blackbox_osd;       /* bblog -T: OSD telemetry decoded from the log */
 
 	isp_settings_t isp;
 

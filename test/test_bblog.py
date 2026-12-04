@@ -311,6 +311,109 @@ def part3(bblog, d):
         print(err.decode()[-2000:])
 
 
+def mav_crc(data, extra):
+    crc = 0xFFFF
+    for b in bytes(data) + bytes([extra]):
+        t = b ^ (crc & 0xFF)
+        t = (t ^ (t << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF
+    return crc
+
+
+CRC_EXTRA = {0: 50, 1: 124, 65: 118, 147: 154}
+
+
+def mav_frames(pkt):
+    """MAVLink v1 frames in a datagram: (msgid, compid, payload, crc_ok)"""
+    out, i = [], 0
+    while i + 8 <= len(pkt) and pkt[i] == 0xFE:
+        n = pkt[i + 1]
+        fr = pkt[i:i + 8 + n]
+        msgid = fr[5]
+        crc = fr[6 + n] | fr[7 + n] << 8
+        out.append((msgid, fr[4], fr[6:6 + n], msgid in CRC_EXTRA and crc == mav_crc(fr[1:6 + n], CRC_EXTRA[msgid])))
+        i += 8 + n
+    return out
+
+
+def part4(bblog, d):
+    """-T: the log is decoded, OSD telemetry goes out as MAVLink."""
+    import importlib.util
+    import socket
+    import struct
+    spec = importlib.util.spec_from_file_location("bbenc", os.path.join(os.path.dirname(__file__), "test_bbdec.py"))
+    bbenc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bbenc)
+
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(0.05)
+    port = rx.getsockname()[1]
+    out = os.path.join(d, "p4")
+    os.makedirs(out)
+    master, slave = pty.openpty()
+    tty.setraw(master)
+    p = subprocess.Popen([bblog, "-d", os.ttyname(slave), "-b", "1500000", "-o", out, "-s", "-",
+                          "-S", "", "-T", str(port), "-t", "500"], stderr=subprocess.PIPE)
+    got = []
+
+    def drain(sec):
+        t = time.time() + sec
+        while time.time() < t:
+            try:
+                got.append((time.time(), rx.recv(4096)))
+            except socket.timeout:
+                pass
+    try:
+        time.sleep(0.3)
+        data, exp = bbenc.make_log(random.Random(21), frames=1500)
+        rng = random.Random(5)
+        i, t_end = 0, None
+        while i < len(data):                     # ~2 s of flight
+            k = rng.randint(200, 600)
+            os.write(master, data[i:i + k])
+            i += k
+            drain(0.03)
+        t_end = time.time()
+        drain(1.0)
+        frames = [(t, f) for t, pkt in got for f in mav_frames(pkt)]
+        check("-T: MAVLink frames received", len(frames) > 10, f"{len(frames)}")
+        check("-T: every frame from component 1 with a good CRC", frames and all(f[1] == 1 and f[3] for _, f in frames))
+        hb = [(t, f) for t, f in frames if f[0] == 0]
+        armed = [t for t, f in hb if f[2][6] & 0x80]
+        check("-T: armed heartbeats while the log runs, about 5 per second",
+              len(armed) >= 6 and all(t <= t_end + 0.2 for t in armed), f"{len(armed)}")
+        check("-T: a disarmed heartbeat after the log end", hb and not hb[-1][1][2][6] & 0x80 and hb[-1][0] >= t_end - 0.1)
+        # each value sent is a frame of the log at that moment (the last tick
+        # comes before the last frame, so compare with the whole log)
+        rows = [l.split(",")[1:] for l in exp if l[0] in "IP"]
+        pairs = {(int(r[12]) * 10, int(r[13])) for r in rows}
+        rssis = {int(r[14]) * 254 // 1023 for r in rows}
+        sysst = [struct.unpack_from("<Hh", f[2], 14) for _, f in frames if f[0] == 1]
+        check("-T: SYS_STATUS volts (mV) / amps (cA) are the log's values",
+              len(sysst) > 3 and all(v in pairs for v in sysst), f"{[v for v in sysst if v not in pairs][:3]}")
+        check("-T: SYS_STATUS follows the log (values change)", len(set(sysst)) > 2, f"{set(sysst)}")
+        rc = [f[2][41] for _, f in frames if f[0] == 65]
+        check("-T: RC_CHANNELS rssi = the log's rssi scaled to 0..254",
+              len(rc) > 3 and all(r in rssis for r in rc), f"{[r for r in rc if r not in rssis][:3]}")
+        bat = [struct.unpack_from("<i", f[2], 0)[0] for _, f in frames if f[0] == 147]
+        check("-T: BATTERY_STATUS mAh counts up", len(bat) > 2 and bat[-1] >= bat[0] and bat[-1] > 0, f"{bat[:1]}..{bat[-1:]}")
+
+        # a log bbdec cannot decode (no field definitions): no telemetry at all
+        got.clear()
+        send(master, make_log(3000, 9), random.Random(9))
+        drain(1.2)
+        check("-T: undecodable log sends nothing", not got, f"{len(got)} datagrams")
+    finally:
+        p.terminate()
+        _, err = p.communicate(timeout=3)
+        os.close(master)
+        os.close(slave)
+        rx.close()
+    check("bblog -T exits cleanly", p.returncode == 0, err.decode()[-800:])
+    check("bblog -T logged the decode result", b"decoded: " in err and b"no OSD telemetry from it" in err, err.decode()[-600:])
+
+
 def main():
     bblog, bbsend = sys.argv[1], sys.argv[2]
     d = tempfile.mkdtemp(prefix="bblog")
@@ -318,6 +421,7 @@ def main():
         part1(bblog, d)
         part2(bblog, bbsend, d)
         part3(bblog, d)
+        part4(bblog, d)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if fails:
