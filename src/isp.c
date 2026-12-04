@@ -14,6 +14,7 @@
 #include "rk_aiq_user_api2_sysctl.h"
 #include "rk_aiq_user_api2_ae.h"
 #include "rk_aiq_user_api2_imgproc.h"
+#include "rk_aiq_user_api2_adrc.h"
 
 static rk_aiq_sys_ctx_t *g_ctx;
 static char g_sensor[64];
@@ -26,7 +27,16 @@ static struct {
 	Uapi_ExpSwAttrV2_t exp;
 	opMode_t wb;
 	unsigned int sharp, bright, contrast, sat, hue;
+	int have_lin;           /* linear AE attr: Evbias, strategy, overexposure ctrl */
+	Uapi_LinExpAttrV2_t lin;
+	int drc_api;            /* 0 none, 1 v12 lite (RV1106), 2 v12 */
+	int drc_en, have_drc_gain, have_drc_hilit;
+	float drc_gain, drc_alpha, drc_clip, drc_hilit;
 } g_base;
+
+/* DRC attributes are large (curves): kept static, not on the stack */
+static drcAttrV12Lite_t g_drc_lite;
+static drcAttrV12_t g_drc_v12;
 
 static isp_settings_t g_applied;
 static int g_have_applied;
@@ -50,7 +60,28 @@ static void read_baseline(void)
 			 !rk_aiq_uapi2_getContrast(g_ctx, &g_base.contrast) &&
 			 !rk_aiq_uapi2_getSaturation(g_ctx, &g_base.sat) &&
 			 !rk_aiq_uapi2_getHue(g_ctx, &g_base.hue);
+	g_base.have_lin = !rk_aiq_user_api2_ae_getLinExpAttr(g_ctx, &g_base.lin);
+	if (!rk_aiq_user_api2_adrc_v12_lite_GetAttrib(g_ctx, &g_drc_lite)) {
+		g_base.drc_api = 1;
+		g_base.drc_en = g_drc_lite.stAuto.DrcTuningPara.Enable;
+	} else if (!rk_aiq_user_api2_adrc_v12_GetAttrib(g_ctx, &g_drc_v12)) {
+		g_base.drc_api = 2;
+		g_base.drc_en = g_drc_v12.stAuto.DrcTuningPara.Enable;
+	}
+	g_base.have_drc_gain = !rk_aiq_uapi2_getDrcGain(g_ctx, &g_base.drc_gain, &g_base.drc_alpha,
+							&g_base.drc_clip);
+	g_base.have_drc_hilit = !rk_aiq_uapi2_getDrcHiLit(g_ctx, &g_base.drc_hilit);
 	/* logged so units and IQ defaults can be checked on the board */
+	if (g_base.have_lin)
+		fprintf(stderr, "isp: IQ AE evbias %.1f%% strategy %s, overexposure ctrl %s bias %.1f%%\n",
+			g_base.lin.Params.Evbias,
+			g_base.lin.Params.StrategyMode == AECV2_STRATEGY_MODE_HIGHLIGHT ? "highlight" : "lowlight",
+			g_base.lin.Params.OverExpCtrl.Enable ? "on" : "off", g_base.lin.Params.OverExpCtrl.StrBias);
+	fprintf(stderr, "isp: IQ DRC %s (%s), gain %s %.2f alpha %.2f clip %.1f, hilit %.2f\n",
+		g_base.drc_en ? "on" : "off",
+		g_base.drc_api == 1 ? "v12 lite" : g_base.drc_api == 2 ? "v12" : "no API",
+		g_base.have_drc_gain ? "" : "(not read)", g_base.drc_gain, g_base.drc_alpha,
+		g_base.drc_clip, g_base.drc_hilit);
 	if (g_base.have_time)
 		fprintf(stderr, "isp: IQ exposure time %.5f..%.5f s\n", g_base.time.min, g_base.time.max);
 	if (g_base.have_gain)
@@ -232,6 +263,91 @@ static void apply_exposure(const isp_settings_t *s, const isp_settings_t *p)
 	}
 }
 
+/* Outdoor exposure: AE target bias, AE strategy, overexposure control (one
+ * get-modify-set of the linear AE attributes), DRC (local tone mapping) and
+ * gamma. First-guess mappings from the 1..100 settings, all in this block:
+ *   isp_oe_ctrl n -> OverExpCtrl.StrBias = (n - 50) * 2 %  (50 = IQ tuning)
+ *   isp_drc n     -> DRC gain 1 + 3n/100 (1..4), highlight strength n/100
+ *   isp_gamma n   -> rk_aiq_uapi2_setGammaCoef(n, 0)
+ * To be tuned from field footage (docs/imaging.md, "Outdoor test"). */
+static int drc_set_enable(int on)
+{
+	if (g_base.drc_api == 1) {
+		if (rk_aiq_user_api2_adrc_v12_lite_GetAttrib(g_ctx, &g_drc_lite))
+			return -1;
+		g_drc_lite.opMode = DRC_OPMODE_AUTO;
+		g_drc_lite.stAuto.DrcTuningPara.Enable = on;
+		return rk_aiq_user_api2_adrc_v12_lite_SetAttrib(g_ctx, &g_drc_lite) ? -1 : 0;
+	}
+	if (g_base.drc_api == 2) {
+		if (rk_aiq_user_api2_adrc_v12_GetAttrib(g_ctx, &g_drc_v12))
+			return -1;
+		g_drc_v12.opMode = DRC_OPMODE_AUTO;
+		g_drc_v12.stAuto.DrcTuningPara.Enable = on;
+		return rk_aiq_user_api2_adrc_v12_SetAttrib(g_ctx, &g_drc_v12) ? -1 : 0;
+	}
+	return -1;
+}
+
+static void apply_outdoor(const isp_settings_t *s, const isp_settings_t *p)
+{
+	if ((changed(s->ev, p->ev) || changed(s->ae_strategy, p->ae_strategy) ||
+	     changed(s->oe_ctrl, p->oe_ctrl)) && g_base.have_lin) {
+		Uapi_LinExpAttrV2_t l;
+		if (rk_aiq_user_api2_ae_getLinExpAttr(g_ctx, &l) == XCAM_RETURN_NO_ERROR) {
+			CalibDb_LinearAE_AttrV2_t *a = &l.Params;
+			const CalibDb_LinearAE_AttrV2_t *b = &g_base.lin.Params;
+			a->Evbias = s->ev == ISP_IQ ? b->Evbias : (float)s->ev;
+			a->StrategyMode = s->ae_strategy == ISP_IQ ? b->StrategyMode
+					: s->ae_strategy == AE_STRAT_HIGHLIGHT ? AECV2_STRATEGY_MODE_HIGHLIGHT
+					: AECV2_STRATEGY_MODE_LOWLIGHT;
+			if (s->oe_ctrl == ISP_IQ) {
+				a->OverExpCtrl.Enable = b->OverExpCtrl.Enable;
+				a->OverExpCtrl.StrBias = b->OverExpCtrl.StrBias;
+			} else {
+				a->OverExpCtrl.Enable = s->oe_ctrl > 0;
+				a->OverExpCtrl.StrBias = s->oe_ctrl > 0 ? (s->oe_ctrl - 50) * 2.0f : 0.0f;
+			}
+			CHK(rk_aiq_user_api2_ae_setLinExpAttr(g_ctx, l),
+			    "AE evbias %.0f%%, strategy %s, overexposure ctrl %s bias %.0f%%",
+			    a->Evbias, a->StrategyMode == AECV2_STRATEGY_MODE_HIGHLIGHT ? "highlight" : "lowlight",
+			    a->OverExpCtrl.Enable ? "on" : "off", a->OverExpCtrl.StrBias);
+		}
+	}
+
+	if (changed(s->drc, p->drc)) {
+		int on = s->drc == ISP_IQ ? g_base.drc_en : s->drc > 0;
+		if (!g_base.drc_api)
+			fprintf(stderr, "isp: DRC not supported on this ISP (no DRC API answered)\n");
+		else {
+			XCamReturn r = drc_set_enable(on) ? XCAM_RETURN_ERROR_FAILED : XCAM_RETURN_NO_ERROR;
+			CHK(r, "DRC %s%s", on ? "on" : "off", s->drc == ISP_IQ ? " (iq)" : "");
+			if (s->drc > 0) {
+				CHK(rk_aiq_uapi2_setDrcGain(g_ctx, 1.0f + 3.0f * s->drc / 100.0f,
+							    g_base.have_drc_gain ? g_base.drc_alpha : 0.2f,
+							    g_base.have_drc_gain ? g_base.drc_clip : 16.0f),
+				    "DRC gain %.2f", 1.0f + 3.0f * s->drc / 100.0f);
+				CHK(rk_aiq_uapi2_setDrcHiLit(g_ctx, s->drc / 100.0f), "DRC highlight %.2f",
+				    s->drc / 100.0f);
+			} else if (s->drc == ISP_IQ) {
+				if (g_base.have_drc_gain)
+					CHK(rk_aiq_uapi2_setDrcGain(g_ctx, g_base.drc_gain, g_base.drc_alpha,
+								    g_base.drc_clip), "DRC gain %.2f (iq)", g_base.drc_gain);
+				if (g_base.have_drc_hilit)
+					CHK(rk_aiq_uapi2_setDrcHiLit(g_ctx, g_base.drc_hilit), "DRC highlight %.2f (iq)",
+					    g_base.drc_hilit);
+			}
+		}
+	}
+
+	if (changed(s->gamma, p->gamma)) {
+		if (s->gamma == ISP_IQ)
+			fprintf(stderr, "isp: gamma back to iq takes effect after 'fpv restart video'\n");
+		else
+			CHK(rk_aiq_uapi2_setGammaCoef(g_ctx, (float)s->gamma, 0.0f), "gamma coef %d", s->gamma);
+	}
+}
+
 static void apply_nr(const isp_settings_t *s, const isp_settings_t *p)
 {
 	if (!changed(s->nr_spatial, p->nr_spatial) && !changed(s->nr_temporal, p->nr_temporal) &&
@@ -275,6 +391,7 @@ void isp_apply(const isp_settings_t *s)
 	}
 
 	apply_exposure(s, p);
+	apply_outdoor(s, p);
 	apply_nr(s, p);
 
 	if (changed(s->dehaze, p->dehaze)) {

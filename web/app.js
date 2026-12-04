@@ -295,7 +295,7 @@ function control(p, value, slider = false) {
     num.max = p.max;
     const validate = () => {
       const v = num.value;
-      const bad = v === "" || !/^\d+$/.test(v) || +v < p.min || +v > p.max;
+      const bad = v === "" || !/^-?\d+$/.test(v) || +v < p.min || +v > p.max;
       num.classList.toggle("invalid", bad);
       return !bad;
     };
@@ -313,7 +313,7 @@ function control(p, value, slider = false) {
       sel.onchange = () => {
         num.disabled = sel.value !== "";
         if (sel.value) { num.classList.remove("invalid"); onChange(sel.value); }
-        else { if (!num.value) num.value = p.min; validate() && onChange(num.value); }
+        else { if (!num.value) num.value = p.min <= 0 && p.max >= 0 ? 0 : p.min; validate() && onChange(num.value); }
       };
       num.oninput = () => validate() ? onChange(num.value) : (state.edits[p.key] = null, updateSaveBar());
     } else {
