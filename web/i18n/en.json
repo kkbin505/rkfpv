@@ -214,6 +214,7 @@
  "dvr.hintLocal": "Files are saved on this PC in the folder 'Open folder' shows.",
  "dvr.hintNeed": "Downloading needs the ADB (USB) or WiFi hotspot connection.",
  "dvr.blackbox": "blackbox",
+ "dvr.sync": "blackbox sync (offset for Gyroflow)",
  "dvr.recording": "● recording",
  "dvr.play": "Play",
  "btn.delete": "Delete",
