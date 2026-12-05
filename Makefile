@@ -39,8 +39,12 @@ OBJS     := $(SRCS:src/%.c=build/%.o)
 
 all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
 
+# -MMD -MP: each object also depends on the headers it includes, so a
+# changed struct (config.h) rebuilds every file that uses it
 build/%.o: src/%.c | build
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+-include $(OBJS:.o=.d)
 
 build/rkfpv: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -50,8 +54,8 @@ build/mavbridge: src/mavbridge.c | build
 	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
 
 # Betaflight serial blackbox logger + its loopback test sender (no SDK libs)
-build/bblog: src/bblog.c src/serial.h | build
-	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
+build/bblog: src/bblog.c src/bbdec.c src/bbdec.h src/serial.h | build
+	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/bblog.c src/bbdec.c
 
 build/bbsend: src/bbsend.c src/serial.h | build
 	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
@@ -92,8 +96,11 @@ build-host/test_dvr: test/test_dvr.c src/dvr.c src/dvr.h | build-host
 build-host/test_config: test/test_config.c src/config.c src/config.h | build-host
 	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ test/test_config.c src/config.c
 
-build-host/bblog: src/bblog.c src/serial.h | build-host
-	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
+build-host/bblog: src/bblog.c src/bbdec.c src/bbdec.h src/serial.h | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/bblog.c src/bbdec.c
+
+build-host/test_bbdec: test/test_bbdec.c src/bbdec.c src/bbdec.h | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_bbdec.c src/bbdec.c
 
 build-host/bbsend: src/bbsend.c src/serial.h | build-host
 	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
@@ -127,7 +134,7 @@ build-host/test_preview: test/test_preview.c src/preview.c src/preview.h | build
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview 2>/dev/null | tail -1
@@ -141,6 +148,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv
 	python3 -I test/test_switch.py build-host/fpvd | tail -1
 	python3 -I test/test_dvrhttpd.py build-host/dvrhttpd | tail -1
+	python3 -I test/test_bbdec.py build-host/test_bbdec | tail -1
 	python3 -I test/test_bblog.py build-host/bblog build-host/bbsend | tail -1
 	test/test_bbsim.sh build-host/bbsim build-host/bblog > build-host/bbsim.log || { cat build-host/bbsim.log; exit 1; }; tail -1 build-host/bbsim.log
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log

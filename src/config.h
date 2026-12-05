@@ -77,8 +77,12 @@ typedef struct {
 	int dvr_osd;            /* 1: OSD in the recording (own encoder only) */
 	int dvr_trigger;        /* 0 always, 1 arm: record from arm to dvr_arm_tail after disarm */
 	int dvr_arm_tail;       /* s */
+	int dvr_usb;            /* 1: record also when the board is on a PC (read by S99fpv) */
+	int dvr_idle;           /* S99fpv -s dvr_idle=1 (on a PC, dvr_usb = 0): DVR ready, not
+				 * started, arm does not start it; `fpv dvr start` does */
 	int blackbox;           /* bblog: FC blackbox on UART4 (read by S99fpv) */
 	int blackbox_baud;
+	int blackbox_osd;       /* bblog -T: OSD telemetry decoded from the log */
 
 	isp_settings_t isp;
 

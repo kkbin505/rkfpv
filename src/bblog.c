@@ -39,9 +39,19 @@
  * Data is flushed and fsync'ed every 2 s and at the end of every log, so a
  * power cut loses at most ~2 s.
  *
+ * With -T port, the log is also decoded (bbdec.c) and its battery voltage,
+ * current, mAh, RSSI and flight mode go out five times a second as MAVLink
+ * (HEARTBEAT, SYS_STATUS, BATTERY_STATUS, RC_CHANNELS) to 127.0.0.1:port,
+ * where rkfpv's OSD reads the FC's telemetry: an FC with no UART left for
+ * MAVLink still gets an OSD. A running log means armed (blackbox_mode =
+ * NORMAL); at the log's end a disarmed HEARTBEAT goes out, then nothing
+ * (the FC sends nothing while disarmed). Values the log does not contain
+ * (Betaflight: blackbox fields Battery, RSSI) are not sent.
+ *
  *   bblog [-d /dev/ttyS4] [-b 1500000] [-o /mnt/dvr] [-s /tmp/dvr.status]
- *         [-S /tmp/bblog.status] [-t 2000] [-n 0]
+ *         [-S /tmp/bblog.status] [-t 2000] [-n 0] [-P pidfile] [-T port]
  */
+#include <arpa/inet.h>
 #include <errno.h>
 #include <getopt.h>
 #include <poll.h>
@@ -51,8 +61,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
+#include "bbdec.h"
 #include "serial.h"
 
 #define HDR "H Product:Blackbox flight data recorder"
@@ -120,7 +132,15 @@ typedef struct {
 	uint64_t log_bytes, total_bytes, dropped, logs, errors;
 	uint64_t last_rx, last_sync;
 	int seq;                /* -s -: next log_NNN */
+	/* -T: OSD telemetry decoded from the log */
+	int tfd;
+	struct sockaddr_in tdst;
+	uint8_t mav_seq;
+	uint64_t last_telem;
+	int dec_warned;
 } bb_t;
+
+static bbdec_t g_dec;           /* the log being received */
 
 /* rec_SSSS_GG.<ext> being recorded -> rec_SSSS_GG.bbl; 0 if none.
  * file / start_us (may be NULL): the recording's name and first frame. */
@@ -192,9 +212,21 @@ static void write_status(bb_t *b)
 	if (!f)
 		return;
 	const char *st = !b->logging ? "idle" : b->pending ? "starting" : b->f ? "logging" : "not-saved";
-	char off[32] = "";
+	char off[160] = "";
+	int o = 0;
 	if (b->have_offset)
-		snprintf(off, sizeof off, " offset_ms=%.1f", b->last_offset_ms);
+		o += snprintf(off + o, sizeof off - (size_t)o, " offset_ms=%.1f", b->last_offset_ms);
+	if (b->tfd >= 0 && b->logging) {
+		float v;
+		int r;
+		o += snprintf(off + o, sizeof off - (size_t)o, " frames=%lu corrupt=%lu", g_dec.frames, g_dec.corrupt);
+		if (bbd_volts(&g_dec, &v))
+			o += snprintf(off + o, sizeof off - (size_t)o, " volts=%.2f", v);
+		if (bbd_amps(&g_dec, &v))
+			o += snprintf(off + o, sizeof off - (size_t)o, " amps=%.2f mah=%.0f", v, g_dec.mah);
+		if (bbd_rssi(&g_dec, &r))
+			o += snprintf(off + o, sizeof off - (size_t)o, " rssi=%d", r);
+	}
 	fprintf(f, "state=%s file=%s log_bytes=%llu bytes=%llu logs=%llu dropped=%llu errors=%llu%s%s%s\n",
 		st, b->name[0] ? b->name : "-", (unsigned long long)b->log_bytes,
 		(unsigned long long)b->total_bytes, (unsigned long long)b->logs,
@@ -332,6 +364,97 @@ static void sp_feed(bb_t *b, const uint8_t *w, size_t i, size_t n)
 		write_sync(b);
 }
 
+/* ---- -T: MAVLink v1 to rkfpv's telemetry port -------------------------- */
+
+static uint16_t crc_acc(uint8_t c, uint16_t crc)
+{
+	uint8_t t = c ^ (uint8_t)(crc & 0xff);
+	t ^= (uint8_t)(t << 4);
+	return (uint16_t)((crc >> 8) ^ ((uint16_t)t << 8) ^ ((uint16_t)t << 3) ^ (t >> 4));
+}
+
+static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) { put16(p, (uint16_t)v); put16(p + 2, (uint16_t)(v >> 16)); }
+
+/* appends one frame from system 1, component 1 (the flight controller) */
+static size_t mav_pack(bb_t *b, uint8_t *out, uint8_t id, uint8_t crc_extra, const uint8_t *pl, uint8_t len)
+{
+	out[0] = 0xFE;
+	out[1] = len;
+	out[2] = b->mav_seq++;
+	out[3] = 1;
+	out[4] = 1;
+	out[5] = id;
+	memcpy(out + 6, pl, len);
+	uint16_t crc = 0xFFFF;
+	for (size_t i = 1; i < 6u + len; i++)
+		crc = crc_acc(out[i], crc);
+	crc = crc_acc(crc_extra, crc);
+	put16(out + 6 + len, crc);
+	return 8u + len;
+}
+
+/* Betaflight flightModeFlags -> the ArduCopter mode numbers Betaflight's
+ * own MAVLink telemetry reports (ANGLE / HORIZON: STABILIZE, else ACRO,
+ * GPS rescue: RTL), so the OSD names them the same way */
+static uint32_t bf_mode(uint32_t f)
+{
+	if (f & (1u << 11))
+		return 6;
+	return (f & 3u) ? 0 : 1;
+}
+
+static int16_t centi(float x) { return (int16_t)(x * 100.0f + (x < 0 ? -0.5f : 0.5f)); }
+
+static void send_telem(bb_t *b, int armed)
+{
+	if (b->tfd < 0)
+		return;
+	uint8_t buf[256], pl[64];
+	size_t n = 0;
+	uint32_t modes = 0;
+	bbd_modes(&g_dec, &modes);
+
+	memset(pl, 0, sizeof pl);                       /* HEARTBEAT */
+	put32(pl, bf_mode(modes));
+	pl[4] = 2;                                      /* MAV_TYPE_QUADROTOR */
+	pl[5] = 0;                                      /* MAV_AUTOPILOT_GENERIC (as Betaflight) */
+	pl[6] = (uint8_t)(1 | (armed ? 0x80 : 0));      /* custom mode, armed */
+	pl[7] = armed ? 4 : 3;                          /* ACTIVE / STANDBY */
+	pl[8] = 3;
+	n += mav_pack(b, buf + n, 0, 50, pl, 9);
+
+	float v = 0, a = 0;
+	int hv = bbd_volts(&g_dec, &v), ha = bbd_amps(&g_dec, &a), r;
+	if (armed && (hv || ha)) {                      /* SYS_STATUS */
+		memset(pl, 0, sizeof pl);
+		put16(pl + 14, hv ? (uint16_t)(v * 1000.0f + 0.5f) : 0xFFFF);
+		put16(pl + 16, (uint16_t)(ha ? centi(a) : -1));
+		pl[30] = (uint8_t)-1;                   /* remaining: unknown */
+		n += mav_pack(b, buf + n, 1, 124, pl, 31);
+	}
+	if (armed && ha) {                              /* BATTERY_STATUS: mAh */
+		memset(pl, 0, sizeof pl);
+		put32(pl, (uint32_t)(int32_t)(g_dec.mah + 0.5));
+		put32(pl + 4, (uint32_t)-1);
+		for (int i = 0; i < 10; i++)
+			put16(pl + 10 + 2 * i, 0xFFFF);
+		put16(pl + 30, (uint16_t)centi(a));
+		pl[35] = (uint8_t)-1;
+		n += mav_pack(b, buf + n, 147, 154, pl, 36);
+	}
+	if (armed && bbd_rssi(&g_dec, &r)) {            /* RC_CHANNELS: rssi only */
+		memset(pl, 0, sizeof pl);
+		for (int i = 0; i < 18; i++)
+			put16(pl + 4 + 2 * i, 0xFFFF);
+		int m = r < 0 ? 0 : r > 1023 ? 1023 : r;
+		pl[41] = (uint8_t)(m * 254 / 1023);
+		n += mav_pack(b, buf + n, 65, 118, pl, 42);
+	}
+	sendto(b->tfd, buf, n, 0, (struct sockaddr *)&b->tdst, sizeof b->tdst);
+	b->last_telem = now_ms();
+}
+
 static void log_end(bb_t *b, const char *how)
 {
 	if (!b->logging)
@@ -360,6 +483,13 @@ static void log_end(bb_t *b, const char *how)
 			(unsigned long long)b->logs, how, b->why, (unsigned long long)b->log_bytes);
 	b->logging = 0;
 	b->want_nul = 0;
+	if (b->tfd >= 0) {
+		if (g_dec.frames)
+			send_telem(b, 0);       /* disarmed: the OSD's flight timer stops */
+		fprintf(stderr, "bblog: log %llu decoded: %lu frames, %lu corrupt%s%s\n",
+			(unsigned long long)b->logs, g_dec.frames, g_dec.corrupt,
+			g_dec.unsupported ? ", stopped: " : "", g_dec.unsupported ? g_dec.why : "");
+	}
 	signal_rkfpv(b, SIGRTMIN + 1, "disarm");
 	write_status(b);
 }
@@ -391,6 +521,8 @@ static void log_start(bb_t *b, int64_t t_hdr)
 	b->t_hdr = t_hdr;
 	b->t_first = -1;
 	b->video_start = -1;
+	bbd_init(&g_dec, NULL, NULL);
+	b->dec_warned = 0;
 	if (b->dvr_status && b->pidfile) {
 		/* arm: rkfpv starts a new file; hold the bytes until it exists */
 		recording_file(b->dvr_status, b->prev_file, sizeof b->prev_file);
@@ -460,6 +592,14 @@ static void put(bb_t *b, const uint8_t *p, size_t n)
 {
 	if (!n)
 		return;
+	if (b->tfd >= 0) {
+		bbd_feed(&g_dec, p, n);
+		if (g_dec.unsupported && !b->dec_warned) {
+			b->dec_warned = 1;
+			fprintf(stderr, "bblog: log %llu: no OSD telemetry from it: %s\n",
+				(unsigned long long)b->logs, g_dec.why);
+		}
+	}
 	b->log_bytes += n;
 	b->total_bytes += n;
 	if (b->pending) {
@@ -564,7 +704,8 @@ static void process(bb_t *b, uint8_t *w, size_t n, size_t t)
 static void usage(const char *p)
 {
 	fprintf(stderr,
-		"usage: %s [-d dev] [-b baud] [-o dir] [-s dvr_status|-] [-S status] [-P pidfile] [-t ms] [-n logs]\n"
+		"usage: %s [-d dev] [-b baud] [-o dir] [-s dvr_status|-] [-S status] [-P pidfile] [-T port]\n"
+		"          [-t ms] [-n logs]\n"
 		"  -d dev       flight-controller blackbox UART     (/dev/ttyS4)\n"
 		"  -b baud      115200 .. 2000000                    (1500000)\n"
 		"  -o dir       where the .bbl files go              (/mnt/dvr)\n"
@@ -573,6 +714,8 @@ static void usage(const char *p)
 		"  -S file      own status, key=value                (/tmp/bblog.status)\n"
 		"  -P file      rkfpv's pid file: a log start (arm) starts a new\n"
 		"               recording, signalled to rkfpv; .sync written      (off)\n"
+		"  -T port      decode the log, MAVLink telemetry for the OSD\n"
+		"               to 127.0.0.1:port (rkfpv: 14560)                  (off)\n"
 		"  -t ms        silence that ends a log              (2000)\n"
 		"  -n logs      exit after this many logs, 0 = never (0)\n", p);
 }
@@ -587,7 +730,9 @@ int main(int argc, char **argv)
 	b.dvr_status = "/tmp/dvr.status";
 	b.status = "/tmp/bblog.status";
 	b.seq = 1;
-	while ((opt = getopt(argc, argv, "d:b:o:s:S:P:t:n:h")) != -1) {
+	b.tfd = -1;
+	int tport = 0;
+	while ((opt = getopt(argc, argv, "d:b:o:s:S:P:T:t:n:h")) != -1) {
 		switch (opt) {
 		case 'd': dev = optarg; break;
 		case 'b': baud = atoi(optarg); break;
@@ -595,6 +740,7 @@ int main(int argc, char **argv)
 		case 's': b.dvr_status = strcmp(optarg, "-") ? optarg : NULL; break;
 		case 'S': b.status = *optarg ? optarg : NULL; break;
 		case 'P': b.pidfile = *optarg ? optarg : NULL; break;
+		case 'T': tport = atoi(optarg); break;
 		case 't': idle_ms = atoi(optarg); break;
 		case 'n': max_logs = atoi(optarg); break;
 		default: usage(argv[0]); return 2;
@@ -610,6 +756,15 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
+
+	if (tport > 0 && tport < 65536) {
+		b.tfd = socket(AF_INET, SOCK_DGRAM, 0);
+		b.tdst.sin_family = AF_INET;
+		b.tdst.sin_port = htons((uint16_t)tport);
+		b.tdst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		if (b.tfd >= 0)
+			fprintf(stderr, "bblog: OSD telemetry from the log -> udp 127.0.0.1:%d\n", tport);
+	}
 
 	int fd = serial_open(dev, baud, O_RDONLY | O_NONBLOCK);
 	if (fd < 0)
@@ -646,6 +801,9 @@ int main(int argc, char **argv)
 		}
 		if (b.pending)
 			resolve(&b, 0);
+		/* a log that is running and being decoded = armed */
+		if (b.logging && b.tfd >= 0 && g_dec.frames && now - b.last_telem >= 200)
+			send_telem(&b, 1);
 		if (b.logging && now - b.last_rx >= (uint64_t)idle_ms)
 			log_end(&b, "timeout");
 		if (b.logging && b.f && now - b.last_sync >= 2000)
