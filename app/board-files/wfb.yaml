@@ -1,10 +1,10 @@
 wireless:
   # TX power per adapter, OpenIPC scale 1-63, about 0.5 dB per step.
   #   8812AU: power index (63 = max). 8812CU, 8822CU, 8812EU: level / 2 = dBm.
-  # Unset = adapter default (8812AU 20, 8812CU 20, 8812EU 40). Each card
+  # Unset = adapter default (8812AU 55, 8812CU 40, 8812EU 40). Each card
   # keeps its own value, so swapping cards never over-drives the new one.
-  # txpower_8812au: 20
-  # txpower_8812cu: 20
+  # txpower_8812au: 55
+  # txpower_8812cu: 40
   # txpower_8812eu: 40
   channel: 161
   width: 20
@@ -24,6 +24,15 @@ telemetry:
   # MAVLink for programs on the board (127.0.0.1 only): send to this UDP
   # port to reach the flight controller, get its stream back. 0 = off.
   mav_local_port: 0
+  # Ask the flight controller for the OSD's battery and RC messages at this
+  # rate (Hz) while they do not arrive: ArduPilot / PX4 send them only when
+  # a ground station asks. Kept in the FC's RAM only. 0 = off.
+  mav_request_hz: 2
+remote:
+  # fpv commands from the ground station over the link (gs/fpv_air.py):
+  # uplink radio port 145 -> fpvd, replies on 17. Encrypted with the link
+  # keys; mode, hotspot, reset, preview and plugins are refused over the air.
+  remote_enabled: true
 hotspot:
   # WiFi access point when the hotspot switch (GPIO to GND) is closed.
   # ssid / pass are generated on first boot; change them with fpv set.

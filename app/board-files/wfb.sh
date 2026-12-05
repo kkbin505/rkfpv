@@ -7,6 +7,7 @@
 
 wfb_key=/etc/drone.key
 wfb_cfg=/etc/wfb.yaml
+wfb_defaults=/etc/fpv/defaults/wfb.yaml
 wfb_dev=wlan0
 ko_dir=/oem/usr/ko
 
@@ -21,6 +22,14 @@ wfb_yaml() {
 		value=$(eval echo "$value")
 		[ -n "$value" ] && export "$key=$value"
 	done < "$1"
+}
+
+# shipped defaults first, then the user's file: a key missing from
+# /etc/wfb.yaml (hand edit, cut-short write) gets its default, like
+# `fpv get` shows it, instead of an empty wfb_tx argument
+wfb_config() {
+	wfb_yaml "$wfb_defaults"
+	wfb_yaml "$wfb_cfg"
 }
 
 # USB IDs -> driver. 88XXau as OpenIPC; the 88x2cu / 8812eu lists are the
@@ -72,13 +81,16 @@ load_modules() {
 
 # TX power. Each adapter has its own key (txpower_8812au / _8812cu /
 # _8812eu), OpenIPC scale 1-63 (~0.5 dB per step); the old shared `txpower`
-# key is still read as a fallback. Unset -> OpenIPC's default for the card.
+# key is still read as a fallback. Unset -> a default per card, measured on the
+# bench: 8812CU tops out at level 40 (20 dBm) and the 8812AU fades from heat
+# at 63, so 40 / 55 (OpenIPC uses 20 for both). 8812EU stays
+# at 40 (20 dBm): 54 (27 dBm) only with a heatsink, airflow and a BEC.
 #   88XXau (OpenIPC fork): negative mBm = raw power index -> level x -100
 #   88x2cu / 8812eu:       target power in mBm           -> level x 50 (level/2 dBm)
 set_txpower() {
 	case "$driver" in
-		88XXau) key=txpower_8812au; def=20 ;;
-		88x2cu) key=txpower_8812cu; def=20 ;;
+		88XXau) key=txpower_8812au; def=55 ;;
+		88x2cu) key=txpower_8812cu; def=40 ;;
 		8812eu) key=txpower_8812eu; def=40 ;;
 		*) log "txpower: unknown driver '$driver'"; return 1 ;;
 	esac
@@ -103,17 +115,24 @@ load_interface() {
 #   UART3 -> mavbridge -> udp:14551 -> wfb_tx -p 16
 #   wfb_rx -p 144 -> udp:14550 -> mavbridge -> UART3
 # -j: MAVLink for programs on the board (mav_local_port, 0 = off)
+# -q: ask the FC for the OSD messages it does not send unasked
+#     (mav_request_hz, default 2 also for a wfb.yaml from before the key)
 mav_local() {
 	case "${mav_local_port:-0}" in
 	''|0|*[!0-9]*) ;;
 	*) echo "-j $mav_local_port" ;;
+	esac
+	hz=${mav_request_hz-2}
+	case "$hz" in
+	''|0|*[!0-9]*) ;;
+	*) echo "-q $hz" ;;
 	esac
 }
 
 start_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}" "${tun_index:=1}"
-	log "telemetry: /dev/$serial @ $baud$(mav_local | sed 's/^-j /, local MAVLink port /')"
+	log "telemetry: /dev/$serial @ $baud$(mav_local | sed -e 's/^-j /, local MAVLink port /' -e 's/^-q \(.*\)/, OSD requests \1 Hz/' | tr '\n' ' ' | sed 's/ $//')"
 	# -R: libpcap's default 2 MB capture ring is resident memory; the uplink
 	# carries a few hundred bytes/s, 128 KB is plenty (VmRSS 4.4 -> 2.8 MB)
 	# uplink stats once a second -> /tmp/wfb_uplink.status (rkfpv OSD):
@@ -131,8 +150,30 @@ start_telemetry() {
 	wfb_tx -K "$wfb_key" -M "$tun_index" -B "$width" -k 1 -n 2 \
 		-S "$stbc" -L "$ldpc" -i "$link_id" -p 16 -u 14551 "$wfb_dev" > /dev/null 2>&1 &
 	# -c: a copy of the FC stream for rkfpv's OSD (UDP 14560)
-	mavbridge -d /dev/"$serial" -b "$baud" -o 127.0.0.1:14551 -i 14550 \
-		-a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local) > /dev/null 2>&1 &
+	start_mavbridge
+}
+
+# detached (start-stop-daemon -b, like rkfpv): started from `adb shell fpv
+# preview on`, a plain `&` child dies when that adb shell exits, and the
+# OSD loses the FC a moment later
+start_mavbridge() {
+	start-stop-daemon -S -q -b -x /usr/bin/mavbridge -- -d /dev/"$serial" -b "$baud" \
+		-o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local)
+}
+
+# fpv commands from the ground station (gs/fpv_air.py) without a tunnel:
+#   wfb_rx -p 145 -> udp 127.0.0.1:7003 -> fpvd -r 7003:127.0.0.1:7004
+#   fpvd reply -> udp 7004 -> wfb_tx -p 17
+# Same MCS / small FEC as the telemetry link; fpvd resends nothing itself,
+# the ground client repeats a request id until every chunk has arrived.
+start_remote() {
+	[ "${remote_enabled:-true}" = "true" ] || return 0
+	: "${tun_index:=1}"
+	log "remote: fpv commands on radio ports 145 (up) / 17 (down)"
+	wfb_rx -K "$wfb_key" -i "$link_id" -p 145 -R 131072 -c 127.0.0.1 -u 7003 \
+		"$wfb_dev" > /dev/null 2>&1 &
+	wfb_tx -K "$wfb_key" -M "$tun_index" -B "$width" -k 1 -n 2 \
+		-S "$stbc" -L "$ldpc" -i "$link_id" -p 17 -u 7004 "$wfb_dev" > /dev/null 2>&1 &
 }
 
 # preview on a PC (debug mode, no radio): only the FC copy for rkfpv's OSD
@@ -140,12 +181,12 @@ start_osd_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}"
 	killall -q mavbridge
-	mavbridge -d /dev/"$serial" -b "$baud" -o 127.0.0.1:14551 -i 14550 \
-		-a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local) > /dev/null 2>&1 &
+	n=0; while pidof mavbridge > /dev/null && [ $n -lt 20 ]; do usleep 100000; n=$((n + 1)); done
+	start_mavbridge
 }
 
 start() {
-	wfb_yaml "$wfb_cfg"
+	wfb_config
 	: "${video_port:=5600}"
 	load_modules || exit 1
 	load_interface || exit 1
@@ -155,6 +196,7 @@ start() {
 		-S "$stbc" -L "$ldpc" -i "$link_id" -u "$video_port" \
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
 	start_telemetry
+	start_remote
 }
 
 stop() {
@@ -190,11 +232,11 @@ case "$1" in
 		load_modules ;;
 	txpower)
 		# re-apply TX power from wfb.yaml while the link runs (fpv set)
-		wfb_yaml "$wfb_cfg"
+		wfb_config
 		loaded_driver || { log "txpower: no adapter driver loaded"; exit 1; }
 		set_txpower ;;
 	osd-telemetry)
-		wfb_yaml "$wfb_cfg"
+		wfb_config
 		start_osd_telemetry ;;
 	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|osd-telemetry}"; exit 1 ;;
 esac

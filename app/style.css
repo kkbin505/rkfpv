@@ -189,7 +189,8 @@ button.danger { color: var(--bad); }
 button.danger:hover { border-color: var(--bad); }
 .space { height: 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; margin: 12px 0 4px; overflow: hidden; }
 .space div { height: 100%; width: 0; background: var(--accent); }
-table.files td:nth-child(2) { color: var(--muted); white-space: nowrap; }
+table.files td:nth-child(3) { color: var(--muted); white-space: nowrap; }
+table.files .dvrsel { width: 2em; }
 table.files td:last-child { text-align: right; white-space: nowrap; }
 table.files button { padding: 3px 10px; margin-left: 4px; }
 

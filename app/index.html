@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=80bba94f8685">
+<link rel="stylesheet" href="style.css?v=6db293887cb3">
 <script>
   // saved light/dark choice, before the first paint (no flash); none = follow the system
   try { const t = localStorage.getItem("rkfpv.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
@@ -43,7 +43,7 @@
       <option value="ssh" data-i18n="conn.ssh"></option>
     </select>
     <select id="device" data-i18n-title="conn.device.title"></select>
-    <input id="host" value="172.32.0.93" data-i18n-title="conn.host.title" hidden>
+    <input id="host" value="10.0.0.1" data-i18n-title="conn.host.title" hidden>
     <button id="refresh" class="ghost" data-i18n-title="conn.refresh.title">⟳</button>
     <button id="connect" class="primary" data-i18n="conn.connect"></button>
   </div>
@@ -112,6 +112,8 @@ sudo udevadm control --reload-rules</pre>
       </div>
       <div id="ncHotspot" hidden>
         <h2 data-i18n="nc.hs.title"></h2>
+        <p data-i18n-html="nc.cable.html"></p>
+        <p data-i18n-html="nc.wifi.html"></p>
         <ol>
           <li data-i18n-html="nc.hs.step1.html"></li>
           <li data-i18n-html="nc.hs.step2.html"></li>
@@ -219,12 +221,13 @@ sudo udevadm control --reload-rules</pre>
           <button id="dvrAll" data-i18n="dvr.all"></button>
           <button id="dvrOpen" class="ghost" data-i18n="dvr.open"></button>
           <span class="spacer"></span>
+          <button id="dvrDelSel" class="ghost danger" disabled></button>
           <button id="dvrDelAll" class="ghost danger" data-i18n="dvr.delAll"></button>
           <button id="dvrFormat" class="ghost danger" data-i18n="dvr.format" hidden></button>
         </div>
         <p id="dvrHint" class="sub"></p>
         <table class="diff files">
-          <thead><tr><th data-i18n="dvr.col.file"></th><th data-i18n="dvr.col.size"></th><th></th></tr></thead>
+          <thead><tr><th class="dvrsel"><input type="checkbox" id="dvrSelAll" data-i18n-title="dvr.selAll"></th><th data-i18n="dvr.col.file"></th><th data-i18n="dvr.col.size"></th><th></th></tr></thead>
           <tbody id="dvrFiles"></tbody>
         </table>
       </div>
@@ -302,6 +305,6 @@ sudo udevadm control --reload-rules</pre>
 </footer>
 
 <div id="toast" hidden></div>
-<script type="module" src="app.js?v=80bba94f8685"></script>
+<script type="module" src="app.js?v=6db293887cb3"></script>
 </body>
 </html>

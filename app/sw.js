@@ -4,7 +4,7 @@
 //
 // The deploy build (configurator/build_site.py) puts the commit in the cache name, so every deploy
 // gets a new cache and old ones are dropped.
-const CACHE = "rkfpv-80bba94f8685";
+const CACHE = "rkfpv-6db293887cb3";
 // The deploy workflow replaces the list with every file of the site (the
 // vendored ADB modules too); this one is what a plain copy of web/ needs.
 const FILES = [
@@ -15,6 +15,7 @@ const FILES = [
   "index.html",
   "manifest.webmanifest",
   "md5.js",
+  "mp4mux.js",
   "presets.json",
   "preview.js",
   "style.css",
