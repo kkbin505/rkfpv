@@ -21,6 +21,14 @@
  * exists. The file being recorded (rkfpv's /tmp/dvr.status) and the
  * blackbox log being written (/tmp/bblog.status) are never deleted.
  *
+ * With -w DIR (the web configurator's files, built by
+ * configurator/build_site.py --board) the board also serves the full UI:
+ *   GET  /                  DIR/index.html
+ *   GET  /<path>            DIR/<path>: letters, digits, . _ - @ / only, no
+ *                           part starting with a dot, known file types only
+ *   GET  /recordings        the recordings page above (captive portal target)
+ * The page is then same-origin: no CORS involved, X-FPV-Confirm still needed.
+ *
  * Who may change things: every request that changes something needs the
  * custom header X-FPV-Confirm. A page from another site can only send it
  * after a CORS preflight, and the preflight is answered for exactly one
@@ -38,6 +46,7 @@
  *
  *   dvrhttpd [-b 10.0.0.1] [-p 80] [-d /mnt/dvr] [-s /tmp/dvr.status]
  *            [-B /tmp/bblog.status] [-o https://origin] [-f /usr/bin/fpv] [-P 5602]
+ *            [-w /usr/share/fpv/web]
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -62,7 +71,11 @@
 
 #define MAX_REQ 8192
 #define MAX_BODY 4096
-#define MAX_CHILDREN 6
+/* one process per request. A browser opens up to 6 connections at once
+ * (the UI's ~20 files on first load), the next one often before the last
+ * child has been reaped: wait a moment for a slot instead of refusing. */
+#define MAX_CHILDREN 12
+#define SLOT_WAIT_MS 2000
 #define FPV_TIMEOUT_MS 30000
 
 static const char *g_dir = "/mnt/dvr";
@@ -73,6 +86,7 @@ static int g_port = 80;
 static const char *g_origin;              /* the one origin CORS is answered for */
 static const char *g_fpv = "/usr/bin/fpv";
 static int g_preview_port = 5602;
+static const char *g_web;                 /* -w: the web UI's files, NULL = none */
 /* CORS response headers for this request ("" unless the Origin is g_origin);
  * one process per request, so a global is per request */
 static char g_cors[512];
@@ -174,8 +188,9 @@ static void redirect_home(int fd)
 	if (g_port != 80)
 		snprintf(port, sizeof port, ":%d", g_port);
 	int hl = snprintf(h, sizeof h,
-			  "HTTP/1.1 302 Found\r\nLocation: http://%s%s/\r\nContent-Length: 0\r\n"
-			  "Cache-Control: no-store\r\nConnection: close\r\n\r\n", g_host, port);
+			  "HTTP/1.1 302 Found\r\nLocation: http://%s%s/%s\r\nContent-Length: 0\r\n"
+			  "Cache-Control: no-store\r\nConnection: close\r\n\r\n", g_host, port,
+			  g_web ? "recordings" : "");
 	send_all(fd, h, (size_t)hl);
 }
 
@@ -490,6 +505,89 @@ static const char PAGE[] =
 "const r=await (await fetch('/api/delete-all',{method:'POST',headers:H})).json();alert('Deleted '+r.deleted);load()}"
 "load()</script></body></html>";
 
+/* content type for a web UI file, NULL for a type we do not serve */
+static const char *web_type(const char *path)
+{
+	static const char *const T[][2] = {
+		{ ".html", "text/html; charset=utf-8" },
+		{ ".js", "text/javascript; charset=utf-8" },
+		{ ".mjs", "text/javascript; charset=utf-8" },
+		{ ".json", "application/json" },
+		{ ".css", "text/css; charset=utf-8" },
+		{ ".svg", "image/svg+xml" },
+		{ ".png", "image/png" },
+		{ ".webmanifest", "application/manifest+json" },
+	};
+	const char *dot = strrchr(path, '.');
+	if (!dot || strchr(dot, '/'))
+		return NULL;
+	for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
+		if (!strcmp(dot, T[i][0]))
+			return T[i][1];
+	return NULL;
+}
+
+/* 1 if path (without the leading '/') may name a web UI file: safe
+ * characters only, no empty part, no part starting with a dot ("..",
+ * hidden files), no %-escapes */
+static int web_path_ok(const char *path)
+{
+	if (!*path || strlen(path) > 200)
+		return 0;
+	int start = 1;                  /* at the start of a part */
+	for (const char *p = path; *p; p++) {
+		unsigned char c = (unsigned char)*p;
+		if (c == '/') {
+			if (start)
+				return 0;
+			start = 1;
+			continue;
+		}
+		if (start && c == '.')
+			return 0;
+		if (!isalnum(c) && c != '.' && c != '_' && c != '-' && c != '@')
+			return 0;
+		start = 0;
+	}
+	return !start;
+}
+
+/* GET/HEAD of a web UI file under -w */
+static void serve_web(int fd, const char *path, int head)
+{
+	const char *ct = web_type(path);
+	if (!web_path_ok(path) || !ct)
+		return json_error(fd, 404, "Not Found", "not found");
+	char p[512];
+	snprintf(p, sizeof p, "%s/%s", g_web, path);
+	int f = open(p, O_RDONLY | O_NOFOLLOW);
+	struct stat st;
+	if (f < 0 || fstat(f, &st) || !S_ISREG(st.st_mode)) {
+		if (f >= 0)
+			close(f);
+		return json_error(fd, 404, "Not Found", "not found");
+	}
+	char h[1024];
+	/* no-cache: the browser keeps a copy but asks again, so a firmware
+	 * update is never mixed with an old cached file */
+	int hl = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
+			  "Content-Length: %lld\r\nCache-Control: no-cache\r\n"
+			  "X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n",
+			  ct, (long long)st.st_size, g_cors);
+	send_all(fd, h, (size_t)hl);
+	if (!head) {
+		off_t off = 0;
+		long long left = st.st_size;
+		while (left > 0) {
+			ssize_t s = sendfile(fd, f, &off, left > (1 << 20) ? (1 << 20) : (size_t)left);
+			if (s <= 0)
+				break;
+			left -= s;
+		}
+	}
+	close(f);
+}
+
 /* copy a header value (after "Name:") into out; stop at a blank if asked */
 static const char *header_value(const char *h, char *out, size_t n, int stop_space)
 {
@@ -570,7 +668,9 @@ static void handle(int fd)
 	if (!strcmp(method, "OPTIONS"))
 		return preflight(fd, origin, private_net);
 	int get = !strcmp(method, "GET"), head = !strcmp(method, "HEAD");
-	if ((get || head) && !strcmp(path, "/"))
+	if ((get || head) && !strcmp(path, "/") && g_web)
+		return serve_web(fd, "index.html", head);
+	if ((get || head) && (!strcmp(path, "/") || (g_web && !strcmp(path, "/recordings"))))
 		return reply(fd, 200, "OK", "text/html; charset=utf-8", head ? NULL : PAGE);
 	if (get && !strcmp(path, "/api/list"))
 		return api_list(fd);
@@ -628,6 +728,8 @@ static void handle(int fd)
 			return json_error(fd, 403, "Forbidden", "missing X-FPV-Confirm header");
 		return do_delete_all(fd);
 	}
+	if ((get || head) && g_web && strncmp(path, "/api/", 5))
+		return serve_web(fd, path + 1, head);
 	json_error(fd, 404, "Not Found", "not found");
 }
 
@@ -635,7 +737,7 @@ int main(int argc, char **argv)
 {
 	const char *bind_ip = "10.0.0.1";
 	int port = 80, c;
-	while ((c = getopt(argc, argv, "b:p:d:s:B:o:f:P:h")) != -1) {
+	while ((c = getopt(argc, argv, "b:p:d:s:B:o:f:P:w:h")) != -1) {
 		switch (c) {
 		case 'b': bind_ip = optarg; break;
 		case 'p': port = atoi(optarg); break;
@@ -645,9 +747,11 @@ int main(int argc, char **argv)
 		case 'o': g_origin = *optarg ? optarg : NULL; break;
 		case 'f': g_fpv = optarg; break;
 		case 'P': g_preview_port = atoi(optarg); break;
+		case 'w': g_web = *optarg ? optarg : NULL; break;
 		default:
 			fprintf(stderr, "usage: dvrhttpd [-b ip] [-p port] [-d dir] [-s dvr.status]\n"
-				"                [-B bblog.status] [-o https://origin] [-f fpv] [-P preview port]\n");
+				"                [-B bblog.status] [-o https://origin] [-f fpv] [-P preview port]\n"
+				"                [-w web UI dir]\n");
 			return c == 'h' ? 0 : 1;
 		}
 	}
@@ -671,8 +775,8 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
-	fprintf(stderr, "dvrhttpd: http://%s:%d/ serving %s, web configurator origin %s\n",
-		bind_ip, port, g_dir, g_origin ? g_origin : "(none)");
+	fprintf(stderr, "dvrhttpd: http://%s:%d/ serving %s, web configurator origin %s, web UI %s\n",
+		bind_ip, port, g_dir, g_origin ? g_origin : "(none)", g_web ? g_web : "(none)");
 
 	int children = 0;
 	while (!g_quit) {
@@ -683,6 +787,11 @@ int main(int argc, char **argv)
 			continue;
 		while (waitpid(-1, NULL, WNOHANG) > 0)     /* downloads that ended meanwhile */
 			children--;
+		for (int w = 0; children >= MAX_CHILDREN && w < SLOT_WAIT_MS / 20; w++) {
+			usleep(20000);
+			while (waitpid(-1, NULL, WNOHANG) > 0)
+				children--;
+		}
 		if (children >= MAX_CHILDREN) {
 			json_error(fd, 503, "Service Unavailable", "busy");
 			close(fd);

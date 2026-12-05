@@ -2,6 +2,7 @@
 """Build the hosted web configurator from web/ into a folder.
 
     python3 configurator/build_site.py OUT [--version V]
+    python3 configurator/build_site.py --board OUT    the copy the board serves itself
 
 What the site needs beyond a plain copy of web/:
   presets.json   configurator/presets/*.json as one file (what /api/presets serves locally)
@@ -9,6 +10,10 @@ What the site needs beyond a plain copy of web/:
   sw.js          a cache name per version and the full list of site files (offline use)
   index.html     ?v=<version> on style.css / app.js, so a new deploy is never mixed
                  with files the browser cached from the last one
+--board: the copy luckfox/mkoverlay.sh puts in the image (/usr/share/fpv/web),
+served by dvrhttpd at http://10.0.0.1/ on the USB cable and the hotspot. No
+board-files/ (the board has them) and no sw.js (plain http: no service
+worker); index.html says window.FPV_ON_BOARD = true.
 The Pages workflow runs this; run it by hand to try a build (python3 -m http.server).
 """
 import argparse
@@ -34,6 +39,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
     ap.add_argument("--version", default=None)
+    ap.add_argument("--board", action="store_true", help="build the copy the board serves (see above)")
     a = ap.parse_args()
     ver = a.version or version()
     # every UI word comes from web/i18n/*.json: stop on a key the code uses but en.json lacks
@@ -55,8 +61,11 @@ def main():
     with open(os.path.join(out, "presets.json"), "w") as fh:
         json.dump({"ok": True, "presets": presets}, fh, indent=1)
 
-    os.makedirs(os.path.join(out, "board-files"))
-    for rel in BOARD_FILES:
+    if a.board:
+        os.remove(os.path.join(out, "sw.js"))
+    else:
+        os.makedirs(os.path.join(out, "board-files"))
+    for rel in [] if a.board else BOARD_FILES:
         with open(os.path.join(REPO, rel), "rb") as fh:
             data = fh.read().replace(b"\r\n", b"\n")      # LF: the board's shell chokes on CR
         with open(os.path.join(out, "board-files", os.path.basename(rel)), "wb") as fh:
@@ -69,21 +78,31 @@ def main():
             if rel != "sw.js" and not rel.startswith("board-files/") and not rel.endswith((".map", "LICENSE")):
                 files.append(rel)
     sw = os.path.join(out, "sw.js")
-    with open(sw, encoding="utf-8") as fh:
-        s = fh.read()
-    s = s.replace("__VERSION__", ver)
-    s = re.sub(r"/\*FILES\*/.*?/\*END\*/", "\n  " + ",\n  ".join(json.dumps(f) for f in files) + ",\n",
-               s, flags=re.S)
-    with open(sw, "w", encoding="utf-8") as fh:
-        fh.write(s)
+    if not a.board:
+        with open(sw, encoding="utf-8") as fh:
+            s = fh.read()
+        s = s.replace("__VERSION__", ver)
+        s = re.sub(r"/\*FILES\*/.*?/\*END\*/", "\n  " + ",\n  ".join(json.dumps(f) for f in files) + ",\n",
+                   s, flags=re.S)
+        with open(sw, "w", encoding="utf-8") as fh:
+            fh.write(s)
 
     idx = os.path.join(out, "index.html")
     with open(idx, encoding="utf-8") as fh:
         s = fh.read()
     s = s.replace('href="style.css"', f'href="style.css?v={ver}"').replace('src="app.js"', f'src="app.js?v={ver}"')
+    if a.board:
+        marker = '<script>window.FPV_TOKEN = "__TOKEN__";</script>'
+        if marker not in s:
+            sys.exit("build_site: index.html has no FPV_TOKEN line to put FPV_ON_BOARD after")
+        s = s.replace(marker, marker + "\n<script>window.FPV_ON_BOARD = true;</script>")
     with open(idx, "w", encoding="utf-8") as fh:
         fh.write(s)
-    print(f"site {ver}: {len(files)} files cached offline, {len(presets)} presets -> {out}")
+    if a.board:
+        size = sum(os.path.getsize(os.path.join(r, n)) for r, _, ns in os.walk(out) for n in ns)
+        print(f"board UI {ver}: {len(files) - 1} files, {size // 1024} KB, {len(presets)} presets -> {out}")
+    else:
+        print(f"site {ver}: {len(files)} files cached offline, {len(presets)} presets -> {out}")
 
 
 if __name__ == "__main__":

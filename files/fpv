@@ -84,8 +84,8 @@ mirror|rkfpv||bool|0|1|1|video|Camera|Mirror left-right
 flip|rkfpv||bool|0|1|1|video|Camera|Flip upside down (mirror + flip = rotate 180)
 channel|wfb|wireless|int|1|196|161|link|Radio|WiFi channel (ground station must match)
 width|wfb|wireless|enum|20,40||20|link|Radio|Channel width, MHz
-txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 20)
-txpower_8812cu|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812CU / 8822CU TX power: level / 2 = dBm (auto = 20 = 10 dBm)
+txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 55; 63 overheats without cooling)
+txpower_8812cu|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812CU / 8822CU TX power: level / 2 = dBm (auto = 40 = 20 dBm, the chip maximum)
 txpower_8812eu|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812EU TX power: level / 2 = dBm (auto = 40 = 20 dBm); high levels draw a lot of current
 mcs_index|wfb|broadcast|int|0|7|2|radio|Radio|Modulation: 0 slowest / longest range ... 7 fastest
 stbc|wfb|broadcast|bool|0|1|0|radio|Radio|STBC (needs 2 TX antennas)
@@ -94,8 +94,10 @@ fec_k|wfb|broadcast|int|1|32|8|fec|Radio|FEC data packets per block
 fec_n|wfb|broadcast|int|2|32|12|fec|Radio|FEC packets per block incl. recovery (> fec_k)
 link_id|wfb|broadcast|int|0|16777215|7669206|link|Radio|Link ID (ground station must match)
 telemetry_enabled|wfb|telemetry|enum|true,false||true|link|Telemetry|MAVLink telemetry over wfb-ng
+remote_enabled|wfb|remote|enum|true,false||true|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down; no mode, hotspot, reset)
 baud|wfb|telemetry|enum|57600,115200,230400,460800,921600||115200|link|Telemetry|Flight-controller UART baud rate
 mav_local_port|wfb|telemetry|int|0|65535|0|link|Telemetry|MAVLink port on 127.0.0.1 for programs on the board: what they send goes to the flight controller, and every sender gets its stream back (0 = off, e.g. 14570; see docs/extending.md)
+mav_request_hz|wfb|telemetry|int|0|20|2|link|Telemetry|Ask the flight controller for the OSD's battery (voltage, current, mAh) and RC link messages at this rate while they do not arrive: ArduPilot and PX4 send them only when a ground station asks. Kept in the FC's RAM, nothing saved (0 = off)
 isp_brightness|rkfpv||int+iq|0|255|iq|venc|Picture|Brightness, 128 = neutral (iq = the IQ file's value)
 isp_contrast|rkfpv||int+iq|0|255|iq|venc|Picture|Contrast, 128 = neutral
 isp_saturation|rkfpv||int+iq|0|255|iq|venc|Picture|Saturation, 128 = neutral (0 = black and white)
@@ -382,8 +384,13 @@ cmd_set() {
 	# 2. edit copies, then move both into place
 	trk=$(mktemp "$RKFPV_CONF.XXXXXX") || die "cannot write $RKFPV_CONF"
 	twf=$(mktemp "$WFB_CONF.XXXXXX") || { rm -f "$trk"; die "cannot write $WFB_CONF"; }
-	cp "$RKFPV_CONF" "$trk" 2>/dev/null
-	cp "$WFB_CONF" "$twf" 2>/dev/null
+	# a full disk must never leave a cut-short config behind (wfb_tx then
+	# starts with an empty channel): check every copy and every edit, and
+	# keep the old files when one fails
+	fail() { rm -f "$trk" "$twf" "$trk.new" "$twf.new"; die "cannot write $1 (disk full?)"; }
+	copy_ok() { [ ! -f "$1" ] || { cp "$1" "$2" 2>/dev/null && cmp -s "$1" "$2"; }; }
+	copy_ok "$RKFPV_CONF" "$trk" || fail "$RKFPV_CONF"
+	copy_ok "$WFB_CONF" "$twf" || fail "$WFB_CONF"
 	applies=
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
@@ -392,7 +399,9 @@ $(param_line "$k")
 EOF
 		[ "$file" = wfb ] && [ "$v" = auto ] && v=""
 		[ "$file" = rkfpv ] && t=$trk || t=$twf
-		write_value "$t" "$file" "$section" "$k" "$v" > "$t.new" && mv "$t.new" "$t"
+		# an edit only changes or adds lines: fewer lines = the write was cut
+		write_value "$t" "$file" "$section" "$k" "$v" > "$t.new" &&
+			[ "$(wc -l < "$t.new")" -ge "$(wc -l < "$t")" ] && mv "$t.new" "$t" || fail "$t"
 		applies="$applies $apply"
 		i=$((i + 2))
 	done

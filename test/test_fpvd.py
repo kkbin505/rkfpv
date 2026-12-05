@@ -15,6 +15,7 @@ import time
 FPVD, FPV = sys.argv[1], os.path.abspath(sys.argv[2])
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 27000 + os.getpid() % 1000
+RADIO, REPLY = PORT + 1000, PORT + 2000     # -r: radio socket, fixed reply address
 
 passed = failed = 0
 
@@ -29,10 +30,12 @@ def check(name, cond, detail=""):
         print("FAIL", name, detail)
 
 
-def request(sock, rid, line, drop=()):
+def request(sock, rid, line, drop=(), to=None, send=None):
     """send one request, collect chunks; `drop` = seq numbers to ignore
-    (simulated radio loss), so the caller can retry with the same id"""
-    sock.sendto(f"FPV1 {rid} {line}".encode(), ("127.0.0.1", PORT))
+    (simulated radio loss), so the caller can retry with the same id.
+    `to`/`send`: radio path = send from another socket to the radio port,
+    replies come to `sock` bound on the reply address."""
+    (send or sock).sendto(f"FPV1 {rid} {line}".encode(), ("127.0.0.1", to or PORT))
     parts, total = {}, None
     deadline = time.time() + 5
     while time.time() < deadline:
@@ -70,7 +73,8 @@ def main():
             w.write(f"#!/bin/sh\necho x >> {counter}\nexec sh {FPV} \"$@\"\n")
         os.chmod(wrapper, 0o755)
         env = dict(os.environ, FPV_ROOT=root)
-        d = subprocess.Popen([FPVD, "-p", str(PORT), "-b", "127.0.0.1", "-f", wrapper],
+        d = subprocess.Popen([FPVD, "-p", str(PORT), "-b", "127.0.0.1", "-f", wrapper,
+                              "-r", f"{RADIO}:127.0.0.1:{REPLY}"],
                              env=env, stderr=subprocess.PIPE)
         time.sleep(0.4)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -121,6 +125,34 @@ def main():
             r, _, _ = request(s, f"x{i}", bad)
             check(f"rejected: {bad}", r and r["ok"] is False and "invalid" in r["error"], r)
         check("rejected requests never ran fpv", runs() == n)
+
+        # radio path: requests from wfb_rx (any port), replies to the fixed address
+        up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        down = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        down.bind(("127.0.0.1", REPLY))
+        radio = lambda rid, line, **k: request(down, rid, line, to=RADIO, send=up, **k)
+        r, _, _ = radio("r1", "ping")
+        check("radio: ping answered at the reply address", r == {"ok": True, "pong": True}, r)
+        up.settimeout(0.3)
+        try:
+            up.recvfrom(100)
+            check("radio: nothing sent back to the sender", False)
+        except socket.timeout:
+            check("radio: nothing sent back to the sender", True)
+        r, _, _ = radio("r2", "set txpower_8812cu 30")
+        check("radio: set", r and r["ok"], r)
+        r, _, _ = radio("r3", "get txpower_8812cu")
+        check("radio: get", r and r["values"] == {"txpower_8812cu": "30"}, r)
+        r, _, _ = radio("r4", "schema")
+        check("radio: multi-chunk reply", r and r["ok"] and len(r["params"]) >= 20)
+        n = runs()
+        for i, cmd in enumerate(["mode debug", "hotspot on", "reset", "preview on", "plugins list"]):
+            r, _, _ = radio(f"rb{i}", cmd)
+            check(f"radio: refused {cmd.split()[0]}", r and r["ok"] is False and "radio" in r["error"], r)
+        check("radio: refused commands never ran fpv", runs() == n)
+        r, _, _ = request(s, "rb0", "hotspot status")
+        check("same id on the USB socket is a separate request",
+              r and "not allowed" not in r.get("error", "") and "radio" not in r.get("error", ""), r)
 
         s.sendto(b"HELLO", ("127.0.0.1", PORT))
         s.sendto(b"FPV1 bad/id get", ("127.0.0.1", PORT))

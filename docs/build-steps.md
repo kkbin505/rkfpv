@@ -105,6 +105,17 @@ sets monitor mode, starts `wfb_tx -u 5600`, telemetry `wfb_tx -p 16` / `wfb_rx -
 
 Back to ADB from FPV mode: `echo device > /sys/class/usb_role/*/role`.
 
+### 7.1 USB cable: plug and play (debug mode)
+
+No WiFi card at boot (or `/userdata/fpv.off`) → `back_to_device`, then `usb_net_start`:
+
+- RNDIS MS OS descriptor written while the gadget is unbound (`compatible_id RNDIS`, `sub_compatible_id 5162001`, `os_desc/use 1`): Windows 10/11 binds its own RNDIS driver, no .inf.
+- usb0 = **10.0.0.1/24** (same as the hotspot; the two never run at once). The stock 172.32.0.70 is flushed; `S99usb0config` (172.32.0.93, gadget restart on unplug) is stubbed by `mkoverlay.sh`.
+- dnsmasq, DHCP only: 10.0.0.10–.50, `--port=0` (no DNS), no router / DNS options, so the PC's own internet is untouched.
+- `dvrhttpd -w /usr/share/fpv/web` on 10.0.0.1:80: the configurator (`build_site.py --board`), `/api/fpv`, `/live`, recordings. adbd keeps running.
+- Live view on that page: no WebCodecs on plain http, so H.265 → fMP4 → MSE (`web/mp4mux.js`).
+- macOS has no RNDIS driver: NCM later. A home network on 10.0.0.x clashes (the page says so).
+
 ## 8. Debugging that was needed
 
 | Symptom | Cause | Fix |
@@ -117,6 +128,8 @@ Back to ADB from FPV mode: `echo device > /sys/class/usb_role/*/role`.
 | GS shows no video | RTP PT 96 | PT 97 (what majestic uses for H.265) |
 | Upside-down image | camera mount | `mirror = 1`, `flip = 1` |
 | Serial EIO | flaky CP210x | replug; udev rule `MODE=0666` |
+| Debug mode: "no usb0" although usb0 is up | after the host round trip `/sys/class/net/usb0` points at the old gadget device (dangling link) | test with `ip link show usb0` |
+| Mini: root 100% full, `adb push` deletes the target ("No space left") | SDK writes root as an ext4 only ~2 MB bigger than its files; its grow step in `S20linkmount` compares `/dev/root` with `/dev/mmcblk1p6` and never runs | `S99fpv` `root_grow`: `resize2fs` in the background at boot (no-op once grown) |
 
 Serial console: `/dev/ttyUSB0`, 115200, login `root` / `luckfox`.
 
@@ -126,17 +139,44 @@ Serial console: `/dev/ttyUSB0`, 115200, login `root` / `luckfox`.
 
 **wfb.yaml**: channel 161, 20 MHz, MCS 2, FEC 8/12, no STBC/LDPC, link_id 7669206, txpower = driver default (unset); telemetry ttyS3 @ 115200, FEC 1/2.
 
-## 10. Bench ground station (Linux laptop + RTL8812AU)
+## 10. Bench ground station (Linux laptop + RTL8812AU or RTL8812CU)
 
-The OpenIPC `rtl8812au_fpv` driver hangs nl80211 on kernel 6.12 → use svpcom `rtl8812au` v5.2.20 (module `88XXau_wfb`).
+- RTL8812AU: the OpenIPC `rtl8812au_fpv` driver hangs nl80211 on kernel 6.12 → use svpcom `rtl8812au` v5.2.20 (module `88XXau_wfb`).
+- RTL8812CU / 8822CU: the kernel's own `rtw88_8822cu` driver (loads on plug-in) does monitor-mode receive; nothing to build except `wfb_rx`. Tested on 6.12 with a 0bda:c812 card: ~490 pkt/s, RSSI −24/−32 dBm, video clean.
+- `gs_start.sh` picks `cu` when an `rtw88_8822cu` interface is present, else `au`; `sudo ADAPTER=au|cu gs/gs_start.sh` overrides.
 
 ```sh
 gs/build.sh                          # once: driver + host wfb_rx into gs/build/
 sudo gs/gs_start.sh [channel]        # load driver, monitor mode (verified, retried), start wfb_rx
 gs/stats.sh                          # live: pkts, lost, fec, bad, Mbps, RSSI/SNR per antenna
 gs/view.sh                           # GStreamer viewer, run as normal user (not root)
-sudo pkill wfb_rx; sudo rmmod 88XXau_wfb   # stop
+sudo pkill wfb_rx; sudo rmmod 88XXau_wfb   # stop (au; for cu only pkill)
 ```
+
+### Settings over the link (no tunnel)
+
+`fpv` commands reach the air unit over wfb-ng itself, so the ground station
+can change settings while the WiFi card occupies the board's USB port:
+
+```
+gs/fpv_air.py -> unix @rkfpv_cmd -> wfb_tx -p 145 ==air==> wfb_rx -p 145 -> fpvd (127.0.0.1:7003)
+gs/fpv_air.py <- udp 127.0.0.1:7002 <- wfb_rx -p 17 <==air== wfb_tx -p 17 <- fpvd reply (7004)
+```
+
+```sh
+sudo gs/gs_remote.sh                 # after gs_start.sh: GS wfb_tx -p 145 + wfb_rx -p 17
+gs/fpv_air.py status                 # any fpv command, JSON reply
+gs/fpv_air.py set txpower_8812cu 40
+gs/txsweep.py                        # TX power sweep: RSSI per level, ceiling, heat fade
+sudo gs/gs_remote.sh stop
+```
+
+- Air side: `wfb.sh start_remote` (`remote_enabled`, default true), fpvd `-r 7003:127.0.0.1:7004`.
+- Encrypted with the link keys; the GS input is an abstract unix socket, so only programs on that PC can send.
+- Over the air fpvd refuses `mode`, `hotspot`, `reset`, `preview` and `plugins` (they take the link down with no way back).
+- Radio ports follow OpenIPC's convention (high bit = uplink) and stay clear of video 0, MAVLink 16/144 and the tunnel 32/160.
+- `txsweep.py` steps the level (0.5 dB per level on every card), restores the original level at the end or on Ctrl-C, and stops if the link collapses (brown-out).
+- The GS card must be able to inject: the 8812AU on the svpcom driver does; check the 8812CU on rtw88 before relying on it.
 
 Viewer pipeline: `udpsrc :5600 (payload=97) → rtpjitterbuffer latency=30 → rtph265depay → h265parse → avdec_h265 → xvimagesink sync=false`.
 
@@ -182,7 +222,7 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
   - wlan0 managed, 10.0.0.1/24
   - hostapd (WPA2, settings from `wfb.yaml` `hotspot:`)
   - dnsmasq DHCP 10.0.0.10–.50
-  - `dvrhttpd` on port 80
+  - `dvrhttpd` on port 80 (with `-w`: the full configurator at `/`, the light recordings page at `/recordings` for the captive-portal popup)
 - hotspot-off restarts wfb and rkfpv.
 - Tests: `test_switch.py` (fake ADC file), `test_dvrhttpd.py`, fpv str-type cases.
 

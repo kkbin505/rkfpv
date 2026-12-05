@@ -69,6 +69,11 @@ UART3 ← mavbridge ← udp:14550 ← wfb_rx -p 144 ◀──无线── 地面
 
 `mavbridge` 按 MAVLink 帧边界切分，把最多 15 帧、不超过 1000 字节打成一个 UDP 包，最多攒 30 ms 就发。这样丢一个无线包只会丢掉几条完整消息，不会出现半帧数据。遥测的 FEC 用 1/2（每包发两份），不用等攒满一组。
 
+**OSD 的电压、电流、mAh 和遥控链路质量**来自飞控的 SYS_STATUS、BATTERY_STATUS 和 RC_CHANNELS。ArduPilot 和 PX4 只有地面站请求时才发这些消息，没连地面站时只发心跳，OSD 上就没有电压。所以 `mavbridge` 发现飞控心跳、但这几条消息 3 秒没来时，会用 MAV_CMD_SET_MESSAGE_INTERVAL 向飞控要（`mav_request_hz`，默认 2 Hz，0 = 关）：
+- 只存在飞控内存里，不改飞控参数，飞控重启就忘了（`mavbridge` 会再要）；
+- 消息来了就不再要，地面站自己设的频率优先；
+- 连要 5 次没有就放弃，直到飞控重启；Betaflight / INAV 本来就主动发，不受影响。
+
 ## 改设置：`fpv` 命令和电脑上的配置工具
 
 板子上的 `fpv` 命令统一管理 `/etc/rkfpv.conf` 和 `/etc/wfb.yaml`。通过 `adb shell` 和 `ssh` 用法完全一样：
@@ -86,7 +91,7 @@ fpv reset                       # 恢复出厂设置
 
 加 `--json` 输出机器可读格式。新增参数只要在 `files/fpv` 的参数表里加一行。
 
-**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。现在可以走 USB RNDIS（板子 172.32.0.93，电脑网卡手动设成 172.32.0.x），以后走 wfb 隧道（见 issue #1），不用 UART 也不占 USB 口。
+**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。现在可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），以后走 wfb 隧道（见 issue #1），不用 UART 也不占 USB 口。
 
 协议很简单，按无线丢包设计：请求 `FPV1 <id> <命令> [参数…]`；回复按 1200 字节分片，每片格式 `FPV1 <id> <序号>/<总数>\n<JSON 片段>`。丢包时客户端用**同一个 id** 重发，fpvd 直接返回缓存的结果，不会重复执行（比如 restart 不会跑两次）。
 
@@ -97,6 +102,8 @@ python3 configurator/rkfpvconf.py
 ```
 
 浏览器里会打开界面，详见 `configurator/README.md`。
+
+**插上线就能用**：板子不接 WiFi 网卡、USB 线插电脑，浏览器打开 **http://10.0.0.1/**。板子自己提供配置网页（设置、实时画面、录像），电脑自动拿到地址，不用装驱动、不用上网，也不用关 adb。详见 `configurator/README.md` 的“板子自带的网页”。
 
 **网页版（手机不用装 App）**：同一套界面发布在 https://kkbin505.github.io/rkfpv/ 。手机连上板子的 WiFi 热点（见下面），用 Chrome 打开就能改设置、看实时画面、下载录像，竖屏布局。详见 `configurator/README.md` 的“网页版”。
 

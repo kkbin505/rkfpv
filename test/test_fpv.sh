@@ -74,12 +74,12 @@ txp() { # txp <driver> [yaml lines...]  -> mBm wfb.sh would pass to iw
 EOS
 		wfb_dev=wlan0; driver=$1; wfb_yaml "$2"; set_txpower' x "$drv" "$T/w.yaml"
 }
-check "8812au default 20 -> index"   -2000 "$(txp 88XXau)"
-check "8812cu default 20 -> 10 dBm"   1000 "$(txp 88x2cu)"
+check "8812au default 55 -> index"   -5500 "$(txp 88XXau)"
+check "8812cu default 40 -> 20 dBm"   2000 "$(txp 88x2cu)"
 check "8812eu default 40 -> 20 dBm"   2000 "$(txp 8812eu)"
 check "8812au own key"               -6300 "$(txp 88XXau 'txpower_8812au: 63' 'txpower_8812eu: 10')"
 check "8812eu own key, not au's"       500 "$(txp 8812eu 'txpower_8812au: 63' 'txpower_8812eu: 10')"
-check "8812cu ignores commented key"  1000 "$(txp 88x2cu '# txpower_8812cu: 50')"
+check "8812cu ignores commented key"  2000 "$(txp 88x2cu '# txpower_8812cu: 50')"
 check "legacy txpower fallback"       1500 "$(txp 88x2cu 'txpower: 30')"
 check "own key beats legacy"          2500 "$(txp 88x2cu 'txpower: 30' 'txpower_8812cu: 50')"
 
@@ -91,6 +91,23 @@ got=$($SH -c '
 EOS
 	wfb_yaml "$1"; echo "$channel $stbc $mcs_index"' x "$T/root/etc/wfb.yaml")
 check "wfb.sh parser reads edited yaml" "149 1 3" "$got"
+
+# mavbridge options from wfb.yaml: -j mav_local_port, -q mav_request_hz
+mavargs() { # mavargs <yaml> -> the extra options wfb.sh gives mavbridge
+	$SH -c '
+		. /dev/stdin <<"EOS"
+'"$(sed -n -e '/^wfb_yaml()/,/^}/p' -e '/^mav_local()/,/^}/p' "$HERE/files/wfb.sh")"'
+EOS
+		wfb_yaml "$1"; echo $(mav_local)' x "$1"
+}
+check "mavbridge options, default yaml" "-q 2" "$(mavargs "$T/root/etc/wfb.yaml")"
+grep -v mav_request_hz "$T/root/etc/wfb.yaml" > "$T/old.yaml"
+check "mavbridge options, yaml from before the key" "-q 2" "$(mavargs "$T/old.yaml")"
+fpv set mav_request_hz 0 mav_local_port 14570 > /dev/null
+check "mavbridge options, requests off + local port" "-j 14570" "$(mavargs "$T/root/etc/wfb.yaml")"
+fpv set mav_request_hz 5 > /dev/null
+check "mavbridge options, both" "-j 14570 -q 5" "$(mavargs "$T/root/etc/wfb.yaml")"
+fpv set mav_request_hz 2 mav_local_port 0 > /dev/null
 
 # missing key -> appended under its section
 setup
@@ -118,7 +135,7 @@ for c in "get" "get bitrate" "schema" "status" "set bitrate 3000" "log rkfpv" "m
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 67 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 69 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -174,6 +191,8 @@ check "mav_local_port written under telemetry" "telemetry:|  mav_local_port: 145
 	"$(grep -E '^telemetry:|mav_local_port:' "$T/root/etc/wfb.yaml" | grep -v '#' | tr '\n' '|' | sed 's/|$//')"
 fpv set mav_local_port 70000 > /dev/null 2>&1 && bad "mav_local_port 70000 accepted" || ok "mav_local_port out of range rejected"
 fpv set mav_local_port 0 > /dev/null
+check "mav_request_hz default 2" "2" "$(fpv get mav_request_hz | sed 's/^[^=]*= *//')"
+fpv set mav_request_hz 21 > /dev/null 2>&1 && bad "mav_request_hz 21 accepted" || ok "mav_request_hz out of range rejected"
 fpv blackbox selftest -r x > /dev/null 2>&1 && bad "selftest bad rate accepted" || ok "selftest bad rate rejected"
 check "selftest without UART4" "no /dev/ttyS4" \
 	"$(fpv blackbox selftest 2>&1 | sed -n 's/.*\(no \/dev\/ttyS4\).*/\1/p')"
@@ -320,6 +339,21 @@ check "preview on/off in hotspot mode" "preview-on|preview-off" "$(tr '\n' '|' <
 check "status mode in hotspot mode" "hotspot" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])')"
 sed -i 's/^preview_port = .*/preview_port = 0/' "$T/root/etc/rkfpv.conf"
 fpv preview on > /dev/null 2>&1 && bad "preview_port 0 refused" || ok "preview_port 0 refused"
+
+# full disk: cp writes part of the file and fails (ENOSPC), or claims
+# success with a short copy. set must refuse and keep both configs whole.
+setup
+mkdir -p "$T/bin"
+for mode in fail short; do
+	printf '#!/bin/sh\nhead -c 100 "$1" > "$2"\n[ %s = short ]\n' "$mode" > "$T/bin/cp"
+	chmod +x "$T/bin/cp"
+	r=$(PATH=$T/bin:$PATH fpv set hotspot_ssid test-net 2>&1)
+	case "$r" in *"disk full"*) ok "full disk ($mode): set refused" ;; *) bad "full disk ($mode): set said '$r'" ;; esac
+	cmp -s "$HERE/files/wfb.yaml" "$T/root/etc/wfb.yaml" && ok "full disk ($mode): wfb.yaml untouched" || bad "full disk ($mode): wfb.yaml changed"
+	cmp -s "$HERE/files/rkfpv.conf" "$T/root/etc/rkfpv.conf" && ok "full disk ($mode): rkfpv.conf untouched" || bad "full disk ($mode): rkfpv.conf changed"
+	check "full disk ($mode): no temp files left" "" "$(ls "$T/root/etc" | grep -e '\.new$' -e 'conf\.' -e 'yaml\.')"
+done
+rm -f "${T:?}/bin/cp"
 
 echo "$((n - fail))/$n passed"
 [ $fail -eq 0 ]

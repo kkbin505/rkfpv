@@ -17,12 +17,22 @@
  *   payload  the JSON that `fpv <cmd> [arg ...] --json` prints, split into
  *            chunks of at most CHUNK bytes; seq counts from 1
  *
+ * Radio path (-r): wfb_rx hands uplink datagrams to a second socket from an
+ * ephemeral port, so replies there go to a fixed address instead (the
+ * downlink wfb_tx's input). That socket only takes the commands in
+ * RADIO_ALLOWED: nothing that takes the link down (mode, hotspot, reset,
+ * preview) or installs code (plugins).
+ *
+ *   ground: udp -> wfb_tx -p 145 ==> air: wfb_rx -p 145 -> fpvd -r <port>
+ *   ground: udp <- wfb_rx -p 17  <== air: wfb_tx -p 17  <- fpvd reply
+ *
  * The link may drop datagrams, so a client resends a request with the SAME
  * id until it has every chunk. fpvd keeps the last CACHE replies and answers
  * a repeated id from the cache instead of running the command again: a
  * retried `restart` or `set` is not executed twice.
  *
  *   fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v]
+ *        [-r <port>:<reply ip>:<reply port>]          radio path, 127.0.0.1 only
  *        [-a <adc file>] [-H 2000] [-m /tmp/mode.status] [-x /etc/init.d/S99fpv]
  *
  * Hotspot button: the board's BOOT button, which pulls SARADC channel 0 to
@@ -64,6 +74,19 @@ static volatile sig_atomic_t g_quit;
 static void on_signal(int s) { (void)s; g_quit = 1; }
 
 static int g_verbose;
+
+/* commands the radio socket accepts (ping is handled before) */
+static const char *const RADIO_ALLOWED[] = {
+	"get", "set", "schema", "status", "log", "restart", "dvr", "iq", "blackbox", NULL
+};
+
+static int radio_allowed(const char *cmd)
+{
+	for (int i = 0; RADIO_ALLOWED[i]; i++)
+		if (!strcmp(cmd, RADIO_ALLOWED[i]))
+			return 1;
+	return 0;
+}
 static const char *g_fpv = "/usr/bin/fpv";
 
 struct entry {
@@ -138,7 +161,8 @@ static void cache_put(const char *id, const struct sockaddr_in *peer, char *out,
 	e->age = ++g_clock;
 }
 
-static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer)
+/* peer: where the reply goes (the sender, or the radio path's fixed address) */
+static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, int radio)
 {
 	req[n] = '\0';
 	char *tok[MAX_ARGS + 3];
@@ -172,9 +196,11 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer)
 	else if (!strcmp(tok[2], "ping")) {
 		out = strdup("{\"ok\":true,\"pong\":true}");
 		len = out ? strlen(out) : 0;
+	} else if (radio && !radio_allowed(tok[2])) {
+		out = fpvcmd_error("command not allowed over the radio link", &len);
 	} else {
 		if (g_verbose) {
-			fprintf(stderr, "fpvd: %s from %s:", id, inet_ntoa(peer->sin_addr));
+			fprintf(stderr, "fpvd: %s from %s:", id, radio ? "radio" : inet_ntoa(peer->sin_addr));
 			for (int i = 2; i < nt; i++)
 				fprintf(stderr, " %s", tok[i]);
 			fputc('\n', stderr);
@@ -230,6 +256,44 @@ static void switch_status(int pressed, int busy)
 
 static uint64_t mono_ms(void) { return now_ms(); }
 
+static int udp_bind(const char *ip, int port)
+{
+	struct sockaddr_in a;
+	memset(&a, 0, sizeof a);
+	a.sin_family = AF_INET;
+	a.sin_port = htons((uint16_t)port);
+	if (port <= 0 || port > 65535 || inet_pton(AF_INET, ip, &a.sin_addr) != 1) {
+		fprintf(stderr, "fpvd: bad address %s:%d\n", ip, port);
+		return -1;
+	}
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		perror("fpvd: socket");
+		return -1;
+	}
+	if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+		fprintf(stderr, "fpvd: bind %s:%d: %s\n", ip, port, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+/* "<port>:<ip>:<port>" -> listen port + reply address */
+static int parse_radio(const char *s, int *port, struct sockaddr_in *reply)
+{
+	char ip[32];
+	int rport;
+	char extra;
+	if (sscanf(s, "%d:%31[0-9.]:%d%c", port, ip, &rport, &extra) != 3 ||
+	    rport <= 0 || rport > 65535)
+		return -1;
+	memset(reply, 0, sizeof *reply);
+	reply->sin_family = AF_INET;
+	reply->sin_port = htons((uint16_t)rport);
+	return inet_pton(AF_INET, ip, &reply->sin_addr) == 1 ? 0 : -1;
+}
+
 int main(int argc, char **argv)
 {
 	int port = 7000;
@@ -237,8 +301,10 @@ int main(int argc, char **argv)
 	const char *sw_adc = BUTTON_ADC, *sw_script = "/etc/init.d/S99fpv";
 	const char *sw_mode = "/tmp/mode.status";
 	int hold_ms = 2000;
+	int radio_port = 0;
+	struct sockaddr_in radio_reply;
 	int c;
-	while ((c = getopt(argc, argv, "p:b:f:va:H:m:x:h")) != -1) {
+	while ((c = getopt(argc, argv, "p:b:f:va:H:m:x:r:h")) != -1) {
 		switch (c) {
 		case 'p': port = atoi(optarg); break;
 		case 'b': bind_ip = optarg; break;
@@ -248,9 +314,16 @@ int main(int argc, char **argv)
 		case 'H': hold_ms = atoi(optarg); break;
 		case 'm': sw_mode = optarg; break;
 		case 'x': sw_script = optarg; break;
+		case 'r':
+			if (parse_radio(optarg, &radio_port, &radio_reply) < 0) {
+				fprintf(stderr, "fpvd: -r wants <port>:<reply ip>:<reply port>, got %s\n", optarg);
+				return 1;
+			}
+			break;
 		default:
 			fprintf(stderr, "usage: fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v]\n"
-				"            [-a adc_file] [-H hold_ms] [-m mode_file] [-x /etc/init.d/S99fpv]\n");
+				"            [-a adc_file] [-H hold_ms] [-m mode_file] [-x /etc/init.d/S99fpv]\n"
+				"            [-r port:reply_ip:reply_port]   radio path (wfb), 127.0.0.1\n");
 			return c == 'h' ? 0 : 1;
 		}
 	}
@@ -272,22 +345,15 @@ int main(int argc, char **argv)
 		fprintf(stderr, "fpvd: no hotspot button (%s)\n", sw_adc);
 	}
 
-	int fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (fd < 0) {
-		perror("fpvd: socket");
+	int fd = udp_bind(bind_ip, port);
+	if (fd < 0)
 		return 1;
-	}
-	struct sockaddr_in a;
-	memset(&a, 0, sizeof a);
-	a.sin_family = AF_INET;
-	a.sin_port = htons((uint16_t)port);
-	if (inet_pton(AF_INET, bind_ip, &a.sin_addr) != 1) {
-		fprintf(stderr, "fpvd: bad bind address %s\n", bind_ip);
-		return 1;
-	}
-	if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0) {
-		perror("fpvd: bind");
-		return 1;
+	/* radio socket: only wfb_rx on this board talks to it */
+	int rfd = -1;
+	if (radio_port) {
+		rfd = udp_bind("127.0.0.1", radio_port);
+		if (rfd < 0)
+			return 1;
 	}
 
 	struct sigaction sa = { .sa_handler = on_signal };
@@ -295,18 +361,26 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 	fprintf(stderr, "fpvd: listening on %s:%d, running %s\n", bind_ip, port, g_fpv);
+	if (rfd >= 0)
+		fprintf(stderr, "fpvd: radio path on 127.0.0.1:%d, replies to %s:%d\n", radio_port,
+			inet_ntoa(radio_reply.sin_addr), ntohs(radio_reply.sin_port));
 
 	char buf[MAX_REQ + 1];
 	while (!g_quit) {
-		struct pollfd pf = { .fd = fd, .events = POLLIN };
-		poll(&pf, 1, swfd >= 0 ? BUTTON_POLL_MS : 1000);
+		struct pollfd pf[2] = { { .fd = fd, .events = POLLIN }, { .fd = rfd, .events = POLLIN } };
+		poll(pf, rfd >= 0 ? 2 : 1, swfd >= 0 ? BUTTON_POLL_MS : 1000);
 
-		if (pf.revents & POLLIN) {
+		if (pf[0].revents & POLLIN) {
 			struct sockaddr_in peer;
 			socklen_t pl = sizeof peer;
 			ssize_t n = recvfrom(fd, buf, MAX_REQ, 0, (struct sockaddr *)&peer, &pl);
 			if (n > 0)
-				handle(fd, buf, (size_t)n, &peer);
+				handle(fd, buf, (size_t)n, &peer, 0);
+		}
+		if (rfd >= 0 && (pf[1].revents & POLLIN)) {
+			ssize_t n = recv(rfd, buf, MAX_REQ, 0);
+			if (n > 0)
+				handle(rfd, buf, (size_t)n, &radio_reply, 1);
 		}
 		if (swfd < 0)
 			continue;
@@ -339,6 +413,8 @@ int main(int argc, char **argv)
 		pid_t pid = fork();
 		if (pid == 0) {
 			close(fd);
+			if (rfd >= 0)
+				close(rfd);
 			execl(sw_script, sw_script, arg, (char *)NULL);
 			_exit(127);
 		}
@@ -348,6 +424,8 @@ int main(int argc, char **argv)
 	for (int i = 0; i < CACHE; i++)
 		free(g_cache[i].out);
 	close(fd);
+	if (rfd >= 0)
+		close(rfd);
 	if (swfd >= 0)
 		close(swfd);
 	return 0;
