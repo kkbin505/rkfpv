@@ -142,6 +142,7 @@
  "status.noDriver": "没有加载 WiFi 网卡驱动",
  "status.memFree": "可用 {mb} MB",
  "status.up": "已运行 {t}",
+ "status.version": "固件 {v}",
  "boot.confirmFpv": "总是 FPV：板子每次开机都启动图传，即使接着电脑也一样。\n\nADB 将不再出现。要改回来，需要通过 wfb 链路 SSH 或串口控制台运行 'fpv mode auto'。\n\n继续吗？",
  "toast.bootMode": "开机模式：{mode}（下次开机生效）",
  "form.value": "数值",

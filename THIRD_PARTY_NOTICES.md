@@ -76,6 +76,9 @@ Each patch file is a derivative of the project it patches and stays under that p
 | `luckfox/patches/rtl8812au/` | openipc/realtek-wlan (RTL8812AU driver); from OpenIPC's buildroot package | GPL-2.0 |
 | `luckfox/patches/rtl88x2eu/` | libc0607/rtl88x2eu-20230815 (RTL8812EU driver) | GPL-2.0 |
 | `luckfox/patches/buildroot/libffi/` | libffi 3.4.4 (host build fix for GCC 14) | MIT (libffi) |
+| `luckfox/sdk-patches/0001`–`0006` | Linux kernel in the Luckfox Pico SDK (device trees, config, dwc3, SC3336 driver, MIPI CSI-2) | GPL-2.0 |
+| `luckfox/sdk-patches/0007` | Luckfox SDK android-tools build script (adbd device name) | Apache-2.0 (android-tools) |
+| `luckfox/sdk-patches/0008` | Luckfox SDK Buildroot defconfig | GPL-2.0 (Buildroot) |
 
 ## Downloaded at build time (not in this repository)
 `luckfox/build-deps.sh` and `gs/build.sh` fetch these at pinned revisions and build them. They are separate programs and kernel modules: rkfpv talks to wfb-ng over UDP and does not link against any of them.
@@ -105,4 +108,11 @@ rkfpv links these libraries from the user's own copy of the [Luckfox Pico SDK](h
 | `librga` | Rockchip |
 
 ## Distributing built firmware images
-A built `sd_update.img` contains GPL software, including the Linux kernel and the Realtek drivers (GPL-2.0) and wfb-ng (GPL-3.0). Whoever distributes such an image must also provide the corresponding source, including the kernel changes made in the Luckfox SDK (Mini DTS USB role switch, `drivers/usb/dwc3/drd.c`). The image also contains Rockchip's proprietary libraries, whose redistribution terms are set by Rockchip and Luckfox. This repository publishes source and build scripts only.
+A built image (Mini `sd_update.img`, Pro `update.img`) contains GPL software: the Linux kernel, the Realtek drivers and Buildroot packages (GPL-2.0), wfb-ng (GPL-3.0), and others. Whoever distributes an image must also provide the corresponding source. For rkfpv's own release images that is:
+
+- this repository at the release tag (`fpv version` on the board names the commit);
+- the Luckfox SDK at the commit in `fpv version` (`sdk_commit`) with `luckfox/sdk-patches/` applied (`luckfox/apply-sdk-patches.sh`);
+- the drivers and wfb-ng at the revisions above, with `luckfox/patches/`;
+- a source archive attached to each release, so the source stays available even if an upstream repository disappears (docs/release.md).
+
+The image also contains Rockchip's proprietary libraries, whose redistribution terms are set by Rockchip and Luckfox, as in Luckfox's own published images.

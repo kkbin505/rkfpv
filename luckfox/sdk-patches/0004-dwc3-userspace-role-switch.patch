@@ -1,0 +1,17 @@
+dwc3: allow userspace control of the USB role (/sys/class/usb_role/*/role); the boards have no ID pin or extcon.
+
+diff --git a/sysdrv/source/kernel/drivers/usb/dwc3/drd.c b/sysdrv/source/kernel/drivers/usb/dwc3/drd.c
+index f6f63cfc1..1450fe4f9 100644
+--- a/sysdrv/source/kernel/drivers/usb/dwc3/drd.c
++++ b/sysdrv/source/kernel/drivers/usb/dwc3/drd.c
+@@ -579,6 +579,10 @@ static int dwc3_setup_role_switch(struct dwc3 *dwc)
+ 	dwc3_role_switch.set = dwc3_usb_role_switch_set;
+ 	dwc3_role_switch.get = dwc3_usb_role_switch_get;
+ 	dwc3_role_switch.driver_data = dwc;
++	/* rkfpv: expose /sys/class/usb_role/<dev>/role so userspace can switch
++	 * between gadget (ADB/RNDIS) and host (USB WiFi adapter) at run time;
++	 * the board has no ID pin or extcon to do it. */
++	dwc3_role_switch.allow_userspace_control = true;
+ 	dwc->role_sw = usb_role_switch_register(dwc->dev, &dwc3_role_switch);
+ 	if (IS_ERR(dwc->role_sw))
+ 		return PTR_ERR(dwc->role_sw);

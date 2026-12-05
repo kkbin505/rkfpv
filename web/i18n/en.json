@@ -142,6 +142,7 @@
  "status.noDriver": "no WiFi adapter driver loaded",
  "status.memFree": "{mb} MB free",
  "status.up": "up {t}",
+ "status.version": "firmware {v}",
  "boot.confirmFpv": "Always FPV: the board starts the video link at every boot, even with a PC attached.\n\nADB will NOT come up any more. To undo you need SSH over the wfb link or the serial console ('fpv mode auto').\n\nContinue?",
  "toast.bootMode": "Boot mode: {mode} (next boot)",
  "form.value": "value",

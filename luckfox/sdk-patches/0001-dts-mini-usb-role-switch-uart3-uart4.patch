@@ -1,0 +1,42 @@
+Pico Mini DTS: USB OTG with a software role switch (gadget for ADB/RNDIS, host for the WiFi card), UART3 (MAVLink) and UART4 (blackbox) enabled.
+
+diff --git a/sysdrv/source/kernel/arch/arm/boot/dts/rv1103g-luckfox-pico-mini.dts b/sysdrv/source/kernel/arch/arm/boot/dts/rv1103g-luckfox-pico-mini.dts
+index 85ce5b81d..a446ba568 100755
+--- a/sysdrv/source/kernel/arch/arm/boot/dts/rv1103g-luckfox-pico-mini.dts
++++ b/sysdrv/source/kernel/arch/arm/boot/dts/rv1103g-luckfox-pico-mini.dts
+@@ -54,7 +54,14 @@ &gmac {
+ /**********USB**********/
+ &usbdrd_dwc3 {
+ 	status = "okay";
+-	dr_mode = "peripheral";
++	/* rkfpv: otg with a software role switch. Plain otg makes dwc3 use its
++	 * OTG block, which fails here ("failed to add gadget": no ADB/RNDIS).
++	 * With usb-role-switch the port boots as a gadget and S99fpv switches
++	 * it to host for the WiFi adapter through /sys/class/usb_role/.../role
++	 * unless a PC enumerated it. */
++	dr_mode = "otg";
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
+ };
+ 
+ /**********SPI**********/
+@@ -74,14 +81,15 @@ &i2c3 {
+ };
+ 
+ /**********UART**********/
+-/* UART3_M1 */
++/* UART3_M1: flight controller MAVLink (rkfpv mavbridge), TX GPIO1_D0, RX GPIO1_D1 */
+ &uart3 {
+-	status = "disabled";
++	status = "okay";
+ };
+ 
+-/* UART4_M1 */
++/* UART4_M1: flight-controller blackbox (rkfpv bblog), RX GPIO1_C4, TX GPIO1_C5.
++ * The same pins as PWM8_M1/PWM9_M1, which stay disabled. */
+ &uart4 {
+-	status = "disabled";
++	status = "okay";
+ };
+ 
+ /**********PWM**********/

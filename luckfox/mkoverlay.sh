@@ -4,7 +4,10 @@
 # Run after `make` here and after luckfox/build-deps.sh.
 #
 #   DRONE_KEY=/path/to/drone.key [BOARD=mini|pro] [EXTRA_OVERLAY=dir[:dir...]] \
-#       luckfox/mkoverlay.sh [SDK]
+#       [RKFPV_VERSION=v0.1.0-alpha.1] luckfox/mkoverlay.sh [SDK]
+#
+#   RKFPV_VERSION: version string in the image (`fpv version`). Default:
+#                  `git describe` of this repo (luckfox/version.sh).
 #
 #   EXTRA_OVERLAY: directories laid over the image root after rkfpv's own
 #                  files, e.g. add-on programs and their
@@ -23,6 +26,7 @@
 # The SDK builds one board at a time: `./build.sh lunch` must match BOARD.
 #
 # The wfb-ng key is never kept in this repo. Default: ../openipc/keys/drone.key
+# (OpenIPC's public default pair, which release images use; docs/keys.md).
 set -e
 
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -80,6 +84,17 @@ install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd
 install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
 install -m 600 "$KEY" "$OV/etc/drone.key"
+# say which key went in: an image with a personal key must not be published
+OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd	# OpenIPC's default drone.key (docs/keys.md)
+if [ "$(md5sum < "$KEY" | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; then
+	echo "wfb key: OpenIPC default ($KEY)"
+else
+	echo "wfb key: YOUR OWN key ($KEY): do not publish this image (docs/keys.md)"
+fi
+# firmware version for `fpv version` / `fpv status` (RKFPV_VERSION=... for a release)
+{ "$HERE/luckfox/version.sh" "$SDK"; echo "board=$BOARD"; } > "$OV/etc/fpv/version"
+chmod 644 "$OV/etc/fpv/version"
+sed 's/^/  /' "$OV/etc/fpv/version"
 install -m 644 "$HERE"/luckfox/out/*.ko "$OV/oem/usr/ko/"
 # the web configurator, served by dvrhttpd at http://10.0.0.1/ (USB cable,
 # hotspot): the UI that matches this firmware, also without internet

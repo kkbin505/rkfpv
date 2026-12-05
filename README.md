@@ -1,5 +1,7 @@
 # rkfpv
 
+**English:** start with the [quick start](docs/quickstart.md) (flash, wire, first picture).
+
 RV1103 / RV1106（Luckfox Pico Mini、Pico Pro）上替代 majestic 的推流程序：
 
 ```
