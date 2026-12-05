@@ -135,7 +135,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 71 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 76 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -262,6 +262,15 @@ fpv set isp_exp_max off > /dev/null 2>&1 && bad "off accepted where not allowed"
 fpv set isp_sharpness auto > /dev/null 2>&1 && bad "auto accepted on an iq key" || ok "auto only on auto keys"
 fpv set txpower_8812cu iq > /dev/null 2>&1 && bad "iq accepted on txpower" || ok "iq only on iq keys"
 fpv set isp_antiflicker 55 > /dev/null 2>&1 && bad "antiflicker 55 accepted" || ok "antiflicker 55 rejected"
+fpv set isp_ev -30 isp_ae_strategy highlight isp_drc 50 isp_oe_ctrl off isp_gamma 0 > /dev/null
+check "outdoor exposure values stored" "isp_ev = -30|isp_ae_strategy = highlight|isp_drc = 50|isp_oe_ctrl = off|isp_gamma = 0" \
+	"$(fpv get isp_ev isp_ae_strategy isp_drc isp_oe_ctrl isp_gamma | tr '\n' '|' | sed 's/|$//')"
+fpv set isp_ev -101 > /dev/null 2>&1 && bad "isp_ev -101 accepted" || ok "isp_ev -101 rejected"
+fpv set isp_ev 1-2 > /dev/null 2>&1 && bad "isp_ev 1-2 accepted" || ok "isp_ev 1-2 rejected"
+fpv set isp_ev -- > /dev/null 2>&1 && bad "isp_ev -- accepted" || ok "isp_ev -- rejected"
+fpv set bitrate -500 > /dev/null 2>&1 && bad "bitrate -500 accepted" || ok "negative bitrate rejected"
+fpv set isp_gamma off > /dev/null 2>&1 && bad "isp_gamma off accepted" || ok "off not allowed on isp_gamma"
+fpv set isp_ev iq isp_ae_strategy iq isp_drc iq isp_oe_ctrl iq isp_gamma iq > /dev/null
 check "metering default" "isp_metering = bottom_strong|isp_hlc = 50" "$(fpv get isp_metering isp_hlc | tr '\n' '|' | sed 's/|$//')"
 fpv set isp_metering average > /dev/null
 check "metering stored" "isp_metering = average" "$(fpv get isp_metering)"
