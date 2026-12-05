@@ -37,7 +37,7 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/dvr.c src/dvr_rkmuxer.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/preview.c src/frametap.c
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
-all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
+all: build/rkfpv build/mavbridge build/mspbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
 
 build/%.o: src/%.c | build
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -47,6 +47,14 @@ build/rkfpv: $(OBJS)
 
 # no SDK libs needed
 build/mavbridge: src/mavbridge.c | build
+	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
+
+# Betaflight over MSP -> MAVLink for the OSD, TCP forward for the Configurator
+build/mspbridge: src/mspbridge.c src/serial.h | build
+	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
+
+# simulated Betaflight MSP for the UART loop test (test/msp_hil.sh); not in the image
+build/mspsim: test/mspsim.c src/serial.h | build
 	$(CC) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
 
 # Betaflight serial blackbox logger + its loopback test sender (no SDK libs)
@@ -85,6 +93,12 @@ build-host/send_file: test/send_file.c src/rtp_h265.c | build-host
 
 build-host/mavbridge: src/mavbridge.c | build-host
 	gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
+
+build-host/mspbridge: src/mspbridge.c src/serial.h | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
+
+build-host/mspsim: test/mspsim.c src/serial.h | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
 
 build-host/test_dvr: test/test_dvr.c src/dvr.c src/dvr.h | build-host
 	gcc -std=gnu99 -Wall -Wextra -Wno-format-truncation -O1 -g -fsanitize=address,undefined -pthread -o $@ test/test_dvr.c src/dvr.c
@@ -127,7 +141,7 @@ build-host/test_preview: test/test_preview.c src/preview.c src/preview.h | build
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/mspbridge build-host/mspsim build-host/fpvd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview 2>/dev/null | tail -1
@@ -137,6 +151,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	python3 -I test/test_telem.py build-host/test_telem | tail -1
 	python3 -I test/test_mavbridge.py build-host/mavbridge
 	python3 -I test/test_mavbridge_req.py build-host/mavbridge | tail -1
+	python3 -I test/test_mspbridge.py build-host/mspbridge build-host/mspsim --telem build-host/test_telem | tail -1
 	test/test_fpv.sh
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv
 	python3 -I test/test_switch.py build-host/fpvd | tail -1

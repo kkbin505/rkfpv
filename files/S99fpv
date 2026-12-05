@@ -16,7 +16,7 @@
 USB_ROLE=$(ls /sys/class/usb_role/*/role 2>/dev/null | head -1)
 PIDFILE=/var/run/rkfpv.pid
 
-# Everything this script starts (wfb_tx/rx, rkfpv, mavbridge, fpvd), also
+# Everything this script starts (wfb_tx/rx, rkfpv, mavbridge/mspbridge, fpvd), also
 # on restart-video, inherits this: when RAM runs out the kernel kills
 # sshd/adbd/... first, not the link (the uplink wfb_rx used to be the OOM
 # victim at boot).
@@ -319,10 +319,14 @@ hotspot_on() {
 		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
 	set_mode hotspot
 	log "hotspot: '$ssid' channel $ch, http://$HS_ADDR/ for recordings"
+	port=$(/usr/bin/wfb.sh msp-forward)
+	[ -n "$port" ] && log "hotspot: Betaflight Configurator at tcp://$HS_ADDR:$port"
 }
 
 hotspot_stop_services() {
 	start-stop-daemon -K -q -p /var/run/dvrhttpd.pid
+	start-stop-daemon -K -q -p /var/run/mspbridge-hs.pid
+	rm -f /var/run/mspbridge-hs.pid
 	for f in /var/run/dnsmasq-fpv.pid /var/run/hostapd-fpv.pid; do
 		[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
 		rm -f "$f"
@@ -465,6 +469,8 @@ preview_off() {
 	log "preview: stopped"
 	stop_video
 	killall -q mavbridge
+	# hotspot mode: mspbridge is the Configurator forward, it stays
+	[ "$(cat "$MODE_STATUS" 2>/dev/null)" = hotspot ] || killall -q mspbridge
 }
 
 stop() {

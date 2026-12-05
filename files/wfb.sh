@@ -114,6 +114,10 @@ load_interface() {
 # no change: downlink radio port 16 (FC -> GS), uplink radio port 144.
 #   UART3 -> mavbridge -> udp:14551 -> wfb_tx -p 16
 #   wfb_rx -p 144 -> udp:14550 -> mavbridge -> UART3
+# fc_protocol msp (Betaflight): mspbridge polls the FC over MSP and sends the
+# OSD's few MAVLink messages the same way. wfb_rx -p 144 still runs for the
+# uplink RSSI on the OSD; what the ground sends lands on an unused port.
+#   UART3 <-> mspbridge -> udp:14551 -> wfb_tx -p 16
 # -j: MAVLink for programs on the board (mav_local_port, 0 = off)
 # -q: ask the FC for the OSD messages it does not send unasked
 #     (mav_request_hz, default 2 also for a wfb.yaml from before the key)
@@ -132,7 +136,11 @@ mav_local() {
 start_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}" "${tun_index:=1}"
-	log "telemetry: /dev/$serial @ $baud$(mav_local | sed -e 's/^-j /, local MAVLink port /' -e 's/^-q \(.*\)/, OSD requests \1 Hz/' | tr '\n' ' ' | sed 's/ $//')"
+	if [ "$fc_protocol" = msp ]; then
+		log "telemetry: /dev/$serial @ $baud, MSP (Betaflight) -> MAVLink"
+	else
+		log "telemetry: /dev/$serial @ $baud$(mav_local | sed -e 's/^-j /, local MAVLink port /' -e 's/^-q \(.*\)/, OSD requests \1 Hz/' | tr '\n' ' ' | sed 's/ $//')"
+	fi
 	# -R: libpcap's default 2 MB capture ring is resident memory; the uplink
 	# carries a few hundred bytes/s, 128 KB is plenty (VmRSS 4.4 -> 2.8 MB)
 	# uplink stats once a second -> /tmp/wfb_uplink.status (rkfpv OSD):
@@ -150,15 +158,34 @@ start_telemetry() {
 	wfb_tx -K "$wfb_key" -M "$tun_index" -B "$width" -k 1 -n 2 \
 		-S "$stbc" -L "$ldpc" -i "$link_id" -p 16 -u 14551 "$wfb_dev" > /dev/null 2>&1 &
 	# -c: a copy of the FC stream for rkfpv's OSD (UDP 14560)
-	start_mavbridge
+	start_fc_bridge
 }
 
 # detached (start-stop-daemon -b, like rkfpv): started from `adb shell fpv
 # preview on`, a plain `&` child dies when that adb shell exits, and the
 # OSD loses the FC a moment later
-start_mavbridge() {
+start_fc_bridge() {
+	if [ "$fc_protocol" = msp ]; then
+		start-stop-daemon -S -q -b -x /usr/bin/mspbridge -- -d /dev/"$serial" -b "$baud" \
+			-o 127.0.0.1:14551 -c 127.0.0.1:14560
+		return
+	fi
 	start-stop-daemon -S -q -b -x /usr/bin/mavbridge -- -d /dev/"$serial" -b "$baud" \
 		-o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local)
+}
+
+# hotspot mode, fc_protocol msp: Betaflight Configurator (desktop) at
+# tcp://<board>:msp_tcp_port, raw to the FC's UART. Keeps feeding the
+# preview OSD while no client is connected. S99fpv stops it by its pidfile.
+start_msp_forward() {
+	[ "$fc_protocol" = msp ] || return 0
+	case "${msp_tcp_port:-5761}" in ''|0|*[!0-9]*) return 0 ;; esac
+	: "${serial:=ttyS3}" "${baud:=115200}"
+	killall -q mavbridge mspbridge
+	n=0; while pidof mavbridge mspbridge > /dev/null && [ $n -lt 20 ]; do usleep 100000; n=$((n + 1)); done
+	start-stop-daemon -S -q -b -m -p /var/run/mspbridge-hs.pid -x /usr/bin/mspbridge -- \
+		-d /dev/"$serial" -b "$baud" -o 127.0.0.1:14551 -c 127.0.0.1:14560 -l "${msp_tcp_port:-5761}"
+	echo "${msp_tcp_port:-5761}"
 }
 
 # fpv commands from the ground station (gs/fpv_air.py) without a tunnel:
@@ -180,9 +207,9 @@ start_remote() {
 start_osd_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}"
-	killall -q mavbridge
-	n=0; while pidof mavbridge > /dev/null && [ $n -lt 20 ]; do usleep 100000; n=$((n + 1)); done
-	start_mavbridge
+	killall -q mavbridge mspbridge
+	n=0; while pidof mavbridge mspbridge > /dev/null && [ $n -lt 20 ]; do usleep 100000; n=$((n + 1)); done
+	start_fc_bridge
 }
 
 start() {
@@ -200,7 +227,7 @@ start() {
 }
 
 stop() {
-	killall -q mavbridge wfb_tx wfb_rx
+	killall -q mavbridge mspbridge wfb_tx wfb_rx
 	rm -f /tmp/wfb_uplink.status
 }
 
@@ -238,5 +265,9 @@ case "$1" in
 	osd-telemetry)
 		wfb_config
 		start_osd_telemetry ;;
-	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|osd-telemetry}"; exit 1 ;;
+	msp-forward)
+		# prints the TCP port when it started one
+		wfb_config
+		start_msp_forward ;;
+	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|osd-telemetry|msp-forward}"; exit 1 ;;
 esac

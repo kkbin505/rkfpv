@@ -6,6 +6,7 @@ Status 2026-11-17: 720p30 end to end, 0 lost packets, RSSI −36…−44 dBm on 
 ```
 SC3336 → AIQ/ISP → VI → VENC H.265 → RTP (PT 97) → udp:5600 → wfb_tx → 8812CU ~~~ 8812AU → wfb_rx → udp:5600 → GStreamer
 UART3 ↔ mavbridge ↔ wfb ports 16/144 (MAVLink)
+UART3 ↔ mspbridge → wfb port 16 (Betaflight, fc_protocol msp: MSP polled, sent on as MAVLink)
 ```
 
 ---
@@ -223,8 +224,17 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
   - hostapd (WPA2, settings from `wfb.yaml` `hotspot:`)
   - dnsmasq DHCP 10.0.0.10–.50
   - `dvrhttpd` on port 80 (with `-w`: the full configurator at `/`, the light recordings page at `/recordings` for the captive-portal popup)
+  - `fc_protocol: msp` and `msp_tcp_port` ≠ 0: `wfb.sh msp-forward` starts `mspbridge -l 5761` (pidfile `/var/run/mspbridge-hs.pid`): Betaflight Configurator (desktop app) → manual port `tcp://10.0.0.1:5761`. One client at a time; while it is connected `mspbridge` stops polling and passes bytes raw (MSP and the CLI tab). It also keeps the preview OSD fed.
 - hotspot-off restarts wfb and rkfpv.
 - Tests: `test_switch.py` (fake ADC file), `test_dvrhttpd.py`, fpv str-type cases.
+
+### 15.1 Betaflight over MSP (`mspbridge`)
+
+- `fpv set fc_protocol msp`; in Betaflight's Ports tab set the UART wired to the board's UART3 to **MSP** (115200, or what `baud` says), not to a telemetry protocol.
+- `mspbridge` polls at 5 Hz (MSP v1): `MSP_BOXIDS` once (again after the FC was gone), `MSP_STATUS_EX` (falls back to `MSP_STATUS` on old firmware), `MSP_ANALOG`, `MSP_BATTERY_STATE` (every round until it answers, then every 5th). Layouts from Betaflight 4.5 `src/main/msp/msp.c`.
+- It sends what rkfpv's OSD reads from a MAVLink FC (`src/telem.c`), one datagram per round, to wfb_tx `-p 16` and rkfpv (UDP 14560): HEARTBEAT (armed; ACRO / STABILIZE for angle and horizon / RTL for GPS rescue, as Betaflight's own MAVLink telemetry numbers them; failsafe = CRITICAL), SYS_STATUS (V, A, remaining % from `mAh / capacity`), BATTERY_STATUS (mAh), RC_CHANNELS_RAW (RSSI 0–1023 → 0–254). No reply for 3 s: nothing is sent (OSD: NO FC DATA).
+- The ground station's uplink (`wfb_rx -p 144`) still runs for the uplink RSSI on the OSD; what arrives there is dropped (the FC speaks no MAVLink).
+- Tests: `test/test_mspbridge.py` (host, pty; `mspsim` plays Betaflight, the output is also decoded by `telem.c`), `test/msp_hil.sh` on a board through its real UARTs: `MSP_WIRING=loop` (each UART TX → own RX; `mspsim` relays every byte through ttyS3 one way and ttyS4 the other) or `cross` (TX3 → RX4, TX4 → RX3), at 115200 / 230400 / 921600 baud.
 
 ## 16. Luckfox Pico Pro (RV1106G2, 128 MB, SPI NAND boot, TF card for recordings)
 
