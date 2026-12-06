@@ -13,15 +13,34 @@ ko_dir=/oem/usr/ko
 
 log() { echo "$1" | logger -s -t wfb; }
 
+# wfb_yaml <file>: every "key: value" line -> exported shell variable.
+# Plain text only, nothing is evaluated: comments (whole line or after the
+# value) and surrounding quotes are dropped, section lines ("wireless:")
+# have no value. A key that is not a lowercase shell name is skipped and
+# logged (a bad hand edit must not stop the link).
 wfb_yaml() {
-	[ -e "$1" ] || return
-	while IFS=: read -r key value; do
-		# skip comments: the eval below would run them
-		case "${key#"${key%%[![:space:]]*}"}" in \#*) continue ;; esac
-		key=$(eval echo "$key")
-		value=$(eval echo "$value")
-		[ -n "$value" ] && export "$key=$value"
-	done < "$1"
+	[ -e "$1" ] || return 0
+	while IFS='=' read -r key value; do
+		[ -n "$key" ] || continue
+		case "$key" in
+			[!a-z_]*|*[!a-z0-9_]*) log "$1: ignored key '$key'"; continue ;;
+		esac
+		export "$key=$value"
+	done <<EOF
+$(awk '
+	function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+	/^[ \t]*#/ { next }
+	{
+		i = index($0, ":")
+		if (!i) next
+		k = trim(substr($0, 1, i - 1))
+		v = substr($0, i + 1)
+		sub(/^[ \t]*#.*$/, "", v); sub(/[ \t]+#.*$/, "", v)
+		v = trim(v)
+		if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+		if (v != "") print k "=" v
+	}' "$1")
+EOF
 }
 
 # shipped defaults first, then the user's file: a key missing from
@@ -96,16 +115,24 @@ set_txpower() {
 	esac
 	eval "level=\${$key:-\$txpower}"
 	[ -n "$level" ] || level=$def
+	case "$level" in *[!0-9]*|????*) log "txpower: '$level' is not a level, using $def"; level=$def ;; esac
 	[ "$driver" = 88XXau ] && mbm=$((level * -100)) || mbm=$((level * 50))
 	log "txpower: $key=$level -> iw $mbm"
 	iw dev "$wfb_dev" set txpower fixed "$mbm"
 }
 
+# A channel the driver refuses leaves the card on its previous channel (the
+# hotspot's, or the driver's default): never transmit there.
 load_interface() {
-	ifconfig "$wfb_dev" up || return 1
-	iw "$wfb_dev" set monitor none
+	ifconfig "$wfb_dev" up || { log "$wfb_dev: cannot bring it up"; return 1; }
+	iw "$wfb_dev" set monitor none || log "$wfb_dev: monitor mode flags not set"
 	[ "$width" = "40" ] && ht=HT40+ || ht=HT20
-	iw "$wfb_dev" set channel "$channel" "$ht"
+	if ! iw "$wfb_dev" set channel "$channel" "$ht"; then
+		log "ERROR: $wfb_dev refused channel '$channel' $ht: link not started (check channel / width in /etc/wfb.yaml)"
+		return 1
+	fi
+	# after the channel, as OpenIPC does (the first channel of a boot is
+	# set in the driver's own domain, every later one in 00)
 	iw reg set 00
 	set_txpower
 }
