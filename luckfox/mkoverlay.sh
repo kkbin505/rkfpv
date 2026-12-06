@@ -52,7 +52,9 @@ need() { [ -e "$1" ] || { echo "missing: $1" >&2; exit 1; }; }
 # board hung there at boot. Pins come from our DTS, so they have nothing to do.
 # S99usb0config: puts 172.32.0.93 on usb0 and restarts the gadget on unplug;
 # S99fpv gives usb0 10.0.0.1 with DHCP instead (debug mode).
-TRIM_SERVICES="S49ntp S50telnet S41dhcpcd S99python S99hciinit S60micinit S99_auto_reboot S80dnsmasq S99luckfoxconfigload S99luckfoxcustomoverlay S99usb0config"
+# S50sshd: no root login over the network in a release image (ADB on USB
+# stays; TCP 5555 is closed by files/iptables.conf).
+TRIM_SERVICES="S49ntp S50telnet S50sshd S41dhcpcd S99python S99hciinit S60micinit S99_auto_reboot S80dnsmasq S99luckfoxconfigload S99luckfoxcustomoverlay S99usb0config"
 TRIM_MODULES="rknpu snd-soc-rv1106 motor rve imx415 os04a10 sc4336 sc530ai gc2053 sc200ai sc401ai sc450ai techpoint mis5001 mia1321"
 if [ "${KEEP_NPU:-0}" = 1 ]; then
 	TRIM_MODULES=$(echo " $TRIM_MODULES " | sed 's/ rknpu / /; s/^ //; s/ $//')
@@ -83,10 +85,13 @@ install -m 755 "$HERE/files/wfb.sh" "$HERE/files/fpv" "$HERE/files/fpv-plugins" 
 install -m 755 "$WFB/wfb_tx" "$WFB/wfb_rx" "$OV/usr/bin/"
 [ -e "$WFB/wfb_tx_cmd" ] && install -m 755 "$WFB/wfb_tx_cmd" "$OV/usr/bin/"
 install -m 755 "$HERE/files/S21appinit" "$HERE/files/S99fpv" "$OV/etc/init.d/"
-install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd" "$OV/etc/"
+install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd" "$HERE/files/iptables.conf" "$OV/etc/"
 # pristine copies for `fpv reset`
 install -d "$OV/etc/fpv/defaults"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$OV/etc/fpv/defaults/"
+# 0600 here, but the SDK's copy (rsync --chmod=u=rwX,go=rX in
+# project/build.sh post_overlay) makes it 0644 and its static mkfs tools
+# keep the build user as owner: S99fpv's secure_files fixes both at boot
 install -m 600 "$KEY" "$OV/etc/drone.key"
 # say which key went in: an image with a personal key must not be published
 OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd	# OpenIPC's default drone.key (docs/keys.md)
@@ -141,6 +146,7 @@ if [ "$BOARD" = mini ]; then
 	if grep -q '256M(userdata),-(rootfs)"' "$BOARD_CFG"; then
 		sed -i 's/256M(userdata),-(rootfs)"/256M(userdata),512M(rootfs),-(dvr)"/' "$BOARD_CFG"
 	fi
+	grep -q '^export RK_PARTITION_CMD_IN_ENV=.*512M(rootfs),-(dvr)"' "$BOARD_CFG" || { echo "no dvr partition in the table" >&2; exit 1; }
 	# The SDK packer (lf_blkenvpackage) wants an image for every partition. The
 	# dvr one is 64 KB of zeros: it keeps sd_update.img small (the partition
 	# grows to the end of the card) and clears any old filesystem header there,
@@ -150,11 +156,14 @@ if [ "$BOARD" = mini ]; then
 elif [ "$BOARD" = mini-b ]; then
 	# Mini B on SPI NAND (128 MB): oem merged into rootfs as on the Pro (the
 	# SDK would empty rootfs/oem and drop our drivers); its 30M oem goes to
-	# rootfs: ...4M(boot),6M(userdata),116M(rootfs). No SDIO WiFi stack.
+	# rootfs, and userdata grows from 6M (916 KB usable on UBIFS: too small
+	# for custom IQ files of 370-620 KB with their history):
+	# ...4M(boot),16M(userdata),106M(rootfs). No SDIO WiFi stack.
 	# CMA stays 24M (64 MB RAM, as the Mini A). Recordings: TF card slot.
 	sed -i \
 		-e 's/^export RK_BUILD_APP_TO_OEM_PARTITION=y/# rkfpv: oem merged into rootfs\n# export RK_BUILD_APP_TO_OEM_PARTITION=y/' \
-		-e 's/4M(boot),30M(oem),6M(userdata),85M(rootfs)"/4M(boot),6M(userdata),116M(rootfs)"/' \
+		-e 's/4M(boot),30M(oem),6M(userdata),85M(rootfs)"/4M(boot),16M(userdata),106M(rootfs)"/' \
+		-e 's/4M(boot),6M(userdata),116M(rootfs)"/4M(boot),16M(userdata),106M(rootfs)"/' \
 		-e 's/^export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ubifs,oem@\/oem@ubifs,userdata@\/userdata@ubifs/export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ubifs,userdata@\/userdata@ubifs/' \
 		-e 's/^export RK_ENABLE_WIFI=y/# export RK_ENABLE_WIFI=y/' \
 		-e 's/ overlay-luckfox-buildroot-webbee//' \
@@ -162,6 +171,7 @@ elif [ "$BOARD" = mini-b ]; then
 		"$BOARD_CFG"
 	grep -q '^export RK_BUILD_APP_TO_OEM_PARTITION=y' "$BOARD_CFG" && { echo "oem partition still on" >&2; exit 1; }
 	grep -q '(oem)' "$BOARD_CFG" && { echo "oem partition still in the table" >&2; exit 1; }
+	grep -q '^export RK_PARTITION_CMD_IN_ENV=.*4M(boot),16M(userdata),106M(rootfs)"' "$BOARD_CFG" || { echo "partition table not 16M(userdata),106M(rootfs)" >&2; exit 1; }
 	grep -E '^export (RK_PARTITION_FS_TYPE_CFG|RK_BOOTARGS_CMA_SIZE)' "$BOARD_CFG"
 else
 	# Pro on SPI NAND (256 MB):
@@ -183,6 +193,7 @@ else
 		"$BOARD_CFG"
 	grep -q '^export RK_BUILD_APP_TO_OEM_PARTITION=y' "$BOARD_CFG" && { echo "oem partition still on" >&2; exit 1; }
 	grep -q '(oem)' "$BOARD_CFG" && { echo "oem partition still in the table" >&2; exit 1; }
+	grep -q '^export RK_BOOTARGS_CMA_SIZE="48M"' "$BOARD_CFG" || { echo "CMA is not 48M" >&2; exit 1; }
 	grep -E '^export (RK_PARTITION_CMD_IN_ENV|RK_PARTITION_FS_TYPE_CFG|RK_BOOTARGS_CMA_SIZE)' "$BOARD_CFG"
 fi
 grep '^export RK_PARTITION_CMD_IN_ENV' "$BOARD_CFG"

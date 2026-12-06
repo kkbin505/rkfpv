@@ -559,7 +559,24 @@ root_grow() {
 	resize2fs "$dev" > /dev/null 2>&1 &
 }
 
+# The SDK copies the overlay with rsync --chmod=u=rwX,go=rX (drone.key
+# 0600 -> 0644) and packs the root file system with a statically linked
+# mkfs.ubifs / mkfs.ext4, which fakeroot cannot reach: every file arrives
+# owned by the build machine's user (uid 1000). Once, on the first boot:
+# everything on / to root; the secrets readable by root only.
+secure_files() {
+	if [ "$(ls -ldn / /etc | awk '$3 != 0' | wc -l)" != 0 ]; then
+		log "first boot: system files not owned by root (SDK build), giving them to root"
+		find / -xdev ! -user 0 -exec chown -h 0:0 {} +
+	fi
+	for f in /etc/drone.key /etc/shadow; do
+		[ -f "$f" ] || continue
+		case "$(ls -ln "$f")" in -rw-------*) ;; *) chmod 600 "$f" ;; esac
+	done
+}
+
 start() {
+	secure_files
 	rotate_logs
 	root_grow
 	limit_dirty_memory

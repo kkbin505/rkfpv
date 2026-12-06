@@ -41,7 +41,7 @@ $ADB shell 'mount -o remount,rw / 2>/dev/null; mkdir -p /tmp/rkfpv-update'
 for b in rkfpv fpvd mavbridge dvrhttpd bblog bbsend ftdump; do
 	$ADB push "$TMP/$b" /tmp/rkfpv-update/ > /dev/null
 done
-for f in fpv fpv-plugins wfb.sh S99fpv rkfpv.conf wfb.yaml; do
+for f in fpv fpv-plugins wfb.sh S99fpv rkfpv.conf wfb.yaml iptables.conf; do
 	$ADB push "$HERE/files/$f" /tmp/rkfpv-update/ > /dev/null
 done
 $ADB push "$TMP/web.tar" /tmp/rkfpv-update/ > /dev/null
@@ -71,6 +71,9 @@ $ADB shell 'set -e; cd /tmp/rkfpv-update
 	for b in rkfpv fpvd mavbridge dvrhttpd bblog bbsend ftdump fpv fpv-plugins wfb.sh; do cp "$b" /usr/bin/"$b".new && chmod 755 /usr/bin/"$b".new && mv /usr/bin/"$b".new /usr/bin/"$b"; done
 	cp S99fpv /etc/init.d/S99fpv.new && chmod 755 /etc/init.d/S99fpv.new && mv /etc/init.d/S99fpv.new /etc/init.d/S99fpv
 	mkdir -p /etc/fpv/plugins.d /etc/fpv/defaults && cp rkfpv.conf wfb.yaml /etc/fpv/defaults/
+	# ADB TCP 5555 closed from the next boot (S35iptables); a rule file of
+	# your own (not empty, not ours) is kept
+	if [ ! -s /etc/iptables.conf ] || grep -q "^# rkfpv:" /etc/iptables.conf; then cp iptables.conf /etc/iptables.conf; fi
 	b=$(sed -n "s/^board=//p" /etc/fpv/version 2>/dev/null | head -1)
 	{ cat version; [ -z "$b" ] || echo "board=$b"; } > /etc/fpv/version.new && mv /etc/fpv/version.new /etc/fpv/version
 	rm -rf /usr/share/fpv/web.new && mkdir -p /usr/share/fpv/web.new && tar xf web.tar -C /usr/share/fpv/web.new
