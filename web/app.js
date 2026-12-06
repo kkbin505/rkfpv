@@ -438,21 +438,76 @@ function updateSaveBar() {
       keys.map((k) => `${k}=${state.edits[k]}`).join("  ");
 }
 
-// one `fpv set` for a {key: value} object (form Save, presets, restore);
-// fpv validates every pair before it writes anything
+// `fpv set` for a {key: value} object (form Save, presets, restore). A
+// restore can hold every setting: one command line that long is too much
+// for the hotspot / radio path, so the pairs go in calls of at most
+// SET_CHUNK. fpv validates every pair of one call before it writes any;
+// when a later call fails the earlier ones are saved, and the toast says
+// which settings were saved and which were not.
+const SET_CHUNK = 12;
+// keys fpv checks against each other in one call: keep them together
+const SET_TOGETHER = [["fec_k", "fec_n"]];
+
+function setChunks(values) {
+  const entries = Object.entries(values);
+  const groups = [];
+  const done = new Set();
+  for (const [k] of entries) {
+    if (done.has(k)) continue;
+    const tie = SET_TOGETHER.find((g) => g.includes(k));
+    const keys = tie ? tie.filter((x) => x in values) : [k];
+    keys.forEach((x) => done.add(x));
+    groups.push(keys.map((x) => [x, values[x]]));
+  }
+  const chunks = [];
+  for (const g of groups) {
+    const last = chunks[chunks.length - 1];
+    if (last && last.length + g.length <= SET_CHUNK) last.push(...g);
+    else chunks.push([...g]);
+  }
+  return chunks;
+}
+
 async function applyValues(values) {
-  const args = ["set"];
-  for (const [k, v] of Object.entries(values)) args.push(k, v);
-  if (args.length === 1) return null;
-  const r = await fpv(...args);
-  if (!r.ok) { toast(r.error, "err"); return r; }
+  const chunks = setChunks(values);
+  if (!chunks.length) return null;
+  const all = { ok: true, results: [], warnings: [], fpv_running: true };
+  let failed = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const args = ["set"];
+    for (const [k, v] of chunks[i]) args.push(k, String(v));
+    let r;
+    try { r = await fpv(...args); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+    if (!r.ok) { failed = { i, error: r.error }; break; }
+    all.results.push(...r.results);
+    if (r.warning && !all.warnings.includes(r.warning)) all.warnings.push(r.warning);
+    if (!r.fpv_running) all.fpv_running = false;
+  }
+  const r = all;
+  r.warning = all.warnings.join("\n");
 
   for (const res of r.results) state.values[res.key] = res.value;
   state.schema.forEach((p) => (p.value = state.values[p.key]));
 
+  if (failed) {
+    r.ok = false;
+    r.error = failed.error;
+    const notSaved = chunks.slice(failed.i).flat().map(([k]) => k);
+    if (!r.results.length) { toast(failed.error, "err"); return r; }
+    // some calls went through: say exactly what is on the board now
+    toast(t("save.partial", {
+      saved: r.results.map((x) => `${x.key} = ${x.value}`).join(", "),
+      notSaved: notSaved.join(", "), e: failed.error,
+    }), "err");
+    return r;
+  }
+
   const lines = r.results.map((x) => `${x.key} = ${x.value}  → ${x.result}`);
   if (r.warning) lines.push("", "⚠ " + r.warning);
   if (!r.fpv_running) lines.push("", t("toast.savedOff"));
+  // radio commands turned on: the board's warning (public key etc.) must not
+  // vanish in a toast
+  if (String(values.remote_enabled) === "true" && r.warning) alert(t("save.remoteWarning", { w: r.warning }));
   const needs = new Set(r.results.filter((x) => x.result === "restart-needed").map((x) => x.apply));
   const actions = [];
   if (needs.size) {
@@ -503,7 +558,14 @@ async function save() {
   $("#save").disabled = true;
   const r = await applyValues(state.edits);
   $("#save").disabled = false;
-  if (!r || !r.ok) return;
+  if (!r) return;
+  if (!r.ok) {
+    // keep the edits that did not reach the board
+    for (const res of r.results) delete state.edits[res.key];
+    updateSaveBar();
+    rerenderForms();
+    return;
+  }
   state.edits = {};
   updateSaveBar();
   rerenderForms();

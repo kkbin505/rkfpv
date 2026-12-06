@@ -157,6 +157,8 @@
  "save.fix": "fix {keys}",
  "save.unsaved1": "1 unsaved change:",
  "save.unsavedN": "{n} unsaved changes:",
+ "save.partial": "Only part of the settings were saved.\nSaved: {saved}\nNOT saved: {notSaved}\nError: {e}",
+ "save.remoteWarning": "Commands over the radio link are now on.\n\n{w}",
  "toast.savedOff": "Saved. FPV is off (debug mode); used at the next FPV boot.",
  "restart.all": "Restart all",
  "restart.link": "Restart link",

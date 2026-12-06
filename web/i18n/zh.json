@@ -157,6 +157,8 @@
  "save.fix": "请修正 {keys}",
  "save.unsaved1": "1 项未保存：",
  "save.unsavedN": "{n} 项未保存：",
+ "save.partial": "只保存了一部分设置。\n已保存：{saved}\n未保存：{notSaved}\n错误：{e}",
+ "save.remoteWarning": "已打开通过无线链路下发命令。\n\n{w}",
  "toast.savedOff": "已保存。FPV 现在关着（调试模式），下次 FPV 开机时生效。",
  "restart.all": "全部重启",
  "restart.link": "重启链路",
