@@ -924,7 +924,8 @@ blackbox_selftest() {
 		[ -n "${2:-}" ] || die "usage: fpv blackbox selftest [-r KB/s] [baud...]"
 		rate=$2; shift 2
 	fi
-	echo "$rate" | grep -Eq '^[0-9]+$' || die "rate must be a number (KB/s, 0 = full speed)"
+	case "$rate" in ''|*[!0-9]*|0?*|????*) die "rate must be a number 0..250 (KB/s, 0 = full speed)" ;; esac
+	[ "$rate" -le 250 ] || die "rate must be a number 0..250 (KB/s, 0 = full speed)"
 	bauds=${*:-1000000 1500000 2000000}
 	for b in $bauds; do
 		case "$b" in 115200|230400|460800|921600|1000000|1500000|2000000) ;;
@@ -932,9 +933,22 @@ blackbox_selftest() {
 	done
 	[ -c "$R$BB_DEV" ] || die "no $BB_DEV: UART4 is not enabled in this image's device tree"
 	command -v bbsend > /dev/null && command -v bblog > /dev/null || die "bblog/bbsend not installed"
-	was=; running bblog && { was=1; killall -q bblog; usleep 300000; }
 	T=$R/tmp/bbtest
-	size=$((rate > 0 ? rate * 1024 * 4 : 400000))     # ~4 s of logging per arm
+	# the normal logger comes back however this ends (also Ctrl-C / kill)
+	was=; lp=
+	bb_restore() {
+		[ -n "$lp" ] && kill "$lp" 2> /dev/null
+		rm -rf "$T"
+		[ -n "$was" ] && "$INIT" blackbox-start > /dev/null 2>&1
+		was=
+	}
+	trap bb_restore EXIT
+	trap 'exit 1' INT TERM HUP
+	running bblog && { was=1; killall -q bblog; usleep 300000; }
+	# ~4 s of logging per arm, at most 256 KB: two logs, sent and received
+	# copies, all in /tmp (RAM)
+	size=$((rate > 0 ? rate * 1024 * 4 : 262144))
+	[ "$size" -le 262144 ] || size=262144
 	res=; pass=0; fail=0
 	for b in $bauds; do
 		rm -rf "$T"; mkdir -p "$T/out" "$T/ref"
@@ -944,7 +958,7 @@ blackbox_selftest() {
 		bbsend -d "$BB_DEV" -b "$b" -r "$rate" -n 2 -g 1500 -s "$size" -w "$T/ref" 2> "$T/bbsend.log"
 		i=0
 		while kill -0 "$lp" 2> /dev/null && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
-		kill "$lp" 2> /dev/null; wait "$lp" 2> /dev/null
+		kill "$lp" 2> /dev/null; wait "$lp" 2> /dev/null; lp=
 		ok=1; detail=
 		for n in 001 002; do
 			if [ ! -f "$T/out/log_$n.bbl" ]; then
@@ -959,8 +973,8 @@ blackbox_selftest() {
 		res="$res$b $r ${kbs:-?} $detail
 "
 	done
-	rm -rf "$T"
-	[ -n "$was" ] && "$INIT" blackbox-start > /dev/null 2>&1
+	bb_restore
+	trap - EXIT INT TERM HUP
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":%s,"rate_kbs":%s,"results":[' "$([ $fail = 0 ] && echo true || echo false)" "$rate"
 		echo "$res" | awk 'NF >= 3 { d = ""; for (i = 4; i <= NF; i++) d = d (d ? " " : "") $i
