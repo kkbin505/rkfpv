@@ -20,24 +20,37 @@ sudo apt install flex bison gawk expect cmake lz4 build-essential git
 
 ```sh
 cd ~/github
-git clone --depth 1 https://github.com/LuckfoxTECH/luckfox-pico
-cd luckfox-pico
+# the SDK commit rkfpv's patches and release images are built on (shallow clone of that commit only)
+git init luckfox-pico && cd luckfox-pico
+git remote add origin https://github.com/LuckfoxTECH/luckfox-pico
+git fetch --depth 1 origin 824b817f889c2cbff1d48fcdb18ab494a68f69d1
+git checkout FETCH_HEAD
 ./build.sh lunch      # RV1103_Luckfox_Pico_Mini, SD card, Buildroot
 ```
 
-### 2.1 SDK edits (local, not upstream)
+### 2.1 SDK changes (`luckfox/sdk-patches/`)
 
-| File | Change | Why |
+```sh
+../rkfpv/luckfox/apply-sdk-patches.sh   # needs the rkfpv repo (section 3); safe to run again
+```
+
+The patches were made on SDK commit `824b817f8`. What they change:
+
+| Patch | Change | Why |
 |---|---|---|
-| Mini DTS, `&usbdrd_dwc3` | `dr_mode = "otg"; usb-role-switch; role-switch-default-mode = "peripheral";` | one USB port: device for ADB, host for the WiFi card |
-| Mini DTS | `&uart3 { status = "okay"; }` | MAVLink to the flight controller |
-| Mini DTS | `&uart4 { status = "okay"; }` (UART4_M1: TX GPIO1_C4 = header pin 10, RX GPIO1_C5 = pin 11) | Betaflight serial blackbox (`bblog`, docs/blackbox.md) |
-| `luckfox_rv1106_linux_defconfig` | `CONFIG_CFG80211`, `WIRELESS`, `WLAN`, `WEXT` on | Realtek monitor-mode drivers need cfg80211 |
-| same | `# CONFIG_USB_MASS_STORAGE is not set` | built-in `g_mass_storage` grabbed the UDC and broke ADB ("dwc3 failed to add gadget") |
-| `drivers/usb/dwc3/drd.c` | `dwc3_role_switch.allow_userspace_control = true;` | otherwise no writable `/sys/class/usb_role/*/role` |
-| `luckfox_pico_defconfig` (buildroot) | `IW`, `LIBPCAP`, `LIBSODIUM`, `USBUTILS`, `WIRELESS_REGDB` | wfb-ng deps + tools |
-| buildroot `package/libffi/0004-...patch` | declare `open_temp_exec_file` | host-libffi fails with GCC 14 |
-| Mini BoardConfig `RK_POST_OVERLAY` | add `overlay-rkfpv` | our files go into the image |
+| 0001 Mini DTS, `&usbdrd_dwc3` | `dr_mode = "otg"; usb-role-switch; role-switch-default-mode = "peripheral";` | one USB port: device for ADB, host for the WiFi card |
+| 0001 Mini DTS | `&uart3 { status = "okay"; }` | MAVLink to the flight controller |
+| 0001 Mini DTS | `&uart4 { status = "okay"; }` (UART4_M1: RX GPIO1_C4 = header pin 10, TX GPIO1_C5 = pin 11) | Betaflight serial blackbox (`bblog`, docs/blackbox.md) |
+| 0002 Pro/Max DTS | the same three | same |
+| 0003 `luckfox_rv1106_linux_defconfig` | `CONFIG_CFG80211`, `WIRELESS`, `WLAN`, `WEXT` on | Realtek monitor-mode drivers need cfg80211 |
+| 0003 same | `# CONFIG_USB_MASS_STORAGE is not set` | built-in `g_mass_storage` grabbed the UDC and broke ADB ("dwc3 failed to add gadget") |
+| 0004 `drivers/usb/dwc3/drd.c` | `dwc3_role_switch.allow_userspace_control = true;` | otherwise no writable `/sys/class/usb_role/*/role` |
+| 0005 `drivers/media/i2c/sc3336.c` | 1152x648 2x2-binning mode, 60 fps | 60 fps link mode |
+| 0006 `cif/mipi-csi2.c` | mask the fs/fe mismatch interrupt after 16 in a stream | it fires on every frame in the binning mode; the console prints cost IRQ time |
+| 0007 android-tools | adbd reports `rkfpv` | `adb devices -l` showed `model:Nexus_4` |
+| 0008 `luckfox_pico_defconfig` (buildroot) | `IW`, `LIBPCAP`, `LIBSODIUM`, `USBUTILS`, `WIRELESS_REGDB`, `HOSTAPD`, `DNSMASQ` | wfb-ng deps, tools, hotspot |
+| (script) buildroot `package/libffi/0004-...patch` | declare `open_temp_exec_file` | host-libffi fails with GCC 14. Buildroot is unpacked by the first `./build.sh`: run `apply-sdk-patches.sh` again after that |
+| (mkoverlay.sh) BoardConfig | partition table, `overlay-rkfpv` in `RK_POST_OVERLAY`; Pro: oem in rootfs, CMA 48M | done for the board being built, section 5 |
 
 ```sh
 ./build.sh            # first full build (kernel + buildroot + oem)
@@ -188,7 +201,7 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
 2. OOM at boot kills the telemetry `wfb_rx` (~2 MB free) → trim services (dhcpcd, ntpd, telnet…).
 3. Reflash: card still has the old S99fpv.
 4. Push the repo.
-5. Move SDK edits into Mini-only files / fork luckfox-pico.
+5. ~~Move SDK edits into the repo~~: `luckfox/sdk-patches/` + `apply-sdk-patches.sh` (section 2.1).
 6. Later: wfb_tun + SSH over the link, WiFi hot-plug re-detect, 8812CU TX power tuning.
 
 ## 12. Settings tool: `fpv` CLI + PC configurator
@@ -240,13 +253,13 @@ Same programs and overlay as the Mini; rkfpv, wfb, fpvd, mavbridge and the WiFi 
 | Image | `output/image/sd_update.img` | `output/image/update.img` |
 | Update without reflashing | edit the card on a PC | `luckfox/push-update.sh` (adb) |
 
-SDK edits for the Pro (local, like the Mini's):
+SDK changes for the Pro (DTS: `luckfox/sdk-patches/0002`, section 2.1):
 
 | File | Change |
 |---|---|
 | `rv1106g-luckfox-pico-pro-max.dts` `&usbdrd_dwc3` | `dr_mode = "otg"; usb-role-switch; role-switch-default-mode = "peripheral";` (same as the Mini) |
 | same, `&uart3` | `status = "okay"` — UART3_M1: TX GPIO1_D0, RX GPIO1_D1 (other header pins than on the Mini: check the Pro pinout) |
-| same, `&uart4` | `status = "okay"` — UART4_M1: TX GPIO1_C4 = header pin 7, RX GPIO1_C5 = pin 6 (blackbox, docs/blackbox.md) |
+| same, `&uart4` | `status = "okay"` — UART4_M1: RX GPIO1_C4 = header pin 7, TX GPIO1_C5 = pin 6 (blackbox, docs/blackbox.md) |
 | Pro_Max SPI_NAND BoardConfig (by `mkoverlay.sh`) | no separate oem partition (`RK_BUILD_APP_TO_OEM_PARTITION` off; the SDK would empty `rootfs/oem` and drop our drivers), table `…4M(boot),10M(userdata),240M(rootfs)`, CMA 48M, no SDIO WiFi stack, `overlay-rkfpv` |
 
 Build (the SDK builds one board at a time; keep the Mini's `sd_update.img` first):

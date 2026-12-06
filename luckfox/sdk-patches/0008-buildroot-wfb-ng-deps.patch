@@ -1,0 +1,18 @@
+Buildroot: wfb-ng dependencies (libpcap, libsodium) and wireless tools (iw, regdb, hostapd, dnsmasq, usbutils).
+
+diff --git a/sysdrv/tools/board/buildroot/luckfox_pico_defconfig b/sysdrv/tools/board/buildroot/luckfox_pico_defconfig
+index 681b26483..a11f976d2 100755
+--- a/sysdrv/tools/board/buildroot/luckfox_pico_defconfig
++++ b/sysdrv/tools/board/buildroot/luckfox_pico_defconfig
+@@ -74,3 +74,11 @@ BR2_PACKAGE_HTOP=y
+ BR2_PACKAGE_UTIL_LINUX_LIBMOUNT=y
+ BR2_PACKAGE_NANO=y
+ BR2_PACKAGE_HOST_DTC=y
++# rkfpv: wfb-ng deps and wireless tools
++BR2_PACKAGE_IW=y
++BR2_PACKAGE_LIBPCAP=y
++BR2_PACKAGE_LIBSODIUM=y
++BR2_PACKAGE_USBUTILS=y
++BR2_PACKAGE_WIRELESS_REGDB=y
++BR2_PACKAGE_HOSTAPD=y
++BR2_PACKAGE_DNSMASQ=y

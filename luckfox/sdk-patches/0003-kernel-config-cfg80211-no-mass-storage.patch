@@ -1,0 +1,27 @@
+Kernel config: cfg80211/WLAN for the out-of-tree Realtek monitor-mode drivers; legacy g_mass_storage off (it grabbed the UDC and broke ADB).
+
+diff --git a/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig b/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
+index 203ce2997..c531427bc 100755
+--- a/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
++++ b/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
+@@ -397,7 +397,7 @@ CONFIG_USB_CONFIGFS_F_HID=y
+ CONFIG_USB_CONFIGFS_F_UVC=y
+ CONFIG_USB_CONFIGFS_F_PRINTER=y
+ CONFIG_USB_GADGETFS=y
+-CONFIG_USB_MASS_STORAGE=y
++# CONFIG_USB_MASS_STORAGE is not set
+ CONFIG_MMC=y
+ # CONFIG_PWRSEQ_EMMC is not set
+ CONFIG_MMC_BLOCK_MINORS=32
+@@ -496,3 +496,11 @@ CONFIG_DEBUG_FS=y
+ # CONFIG_SCHED_DEBUG is not set
+ # CONFIG_FTRACE is not set
+ # CONFIG_RUNTIME_TESTING_MENU is not set
++# rkfpv: RTL8812AU (out-of-tree 88XXau) for wfb-ng monitor/injection
++CONFIG_WIRELESS=y
++CONFIG_CFG80211=y
++CONFIG_CFG80211_WEXT=y
++CONFIG_WLAN=y
++# rkfpv: CONFIG_USB_MASS_STORAGE (legacy g_mass_storage) is off above: built in,
++# it binds the UDC first with no backing file, fails (-EINVAL) and makes dwc3
++# drop the gadget, so ADB/RNDIS (configfs, S50usbdevice) never come up.

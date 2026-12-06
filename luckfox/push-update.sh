@@ -45,6 +45,10 @@ for f in fpv fpv-plugins wfb.sh S99fpv rkfpv.conf wfb.yaml; do
 	$ADB push "$HERE/files/$f" /tmp/rkfpv-update/ > /dev/null
 done
 $ADB push "$TMP/web.tar" /tmp/rkfpv-update/ > /dev/null
+# version of what is pushed; the board line stays from the image
+"$HERE/luckfox/version.sh" "$SDK" > "$TMP/version"
+echo "installed=push-update" >> "$TMP/version"
+$ADB push "$TMP/version" /tmp/rkfpv-update/ > /dev/null
 # add-on directories: one tar each, files and symlinks only, owned by root.
 # `adb push` of a directory does not keep file modes on the board's adbd
 # (755 arrived as 777), and copying directories would put the add-on's
@@ -67,6 +71,8 @@ $ADB shell 'set -e; cd /tmp/rkfpv-update
 	for b in rkfpv fpvd mavbridge dvrhttpd bblog bbsend ftdump fpv fpv-plugins wfb.sh; do cp "$b" /usr/bin/"$b".new && chmod 755 /usr/bin/"$b".new && mv /usr/bin/"$b".new /usr/bin/"$b"; done
 	cp S99fpv /etc/init.d/S99fpv.new && chmod 755 /etc/init.d/S99fpv.new && mv /etc/init.d/S99fpv.new /etc/init.d/S99fpv
 	mkdir -p /etc/fpv/plugins.d /etc/fpv/defaults && cp rkfpv.conf wfb.yaml /etc/fpv/defaults/
+	b=$(sed -n "s/^board=//p" /etc/fpv/version 2>/dev/null | head -1)
+	{ cat version; [ -z "$b" ] || echo "board=$b"; } > /etc/fpv/version.new && mv /etc/fpv/version.new /etc/fpv/version
 	rm -rf /usr/share/fpv/web.new && mkdir -p /usr/share/fpv/web.new && tar xf web.tar -C /usr/share/fpv/web.new
 	rm -rf /usr/share/fpv/web && mv /usr/share/fpv/web.new /usr/share/fpv/web
 	if [ -f /etc/init.d/S99usb0config ] && ! grep -q "disabled by rkfpv" /etc/init.d/S99usb0config; then

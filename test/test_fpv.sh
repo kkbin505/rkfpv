@@ -130,7 +130,7 @@ cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && cmp -s "$T/b" "$T/root/etc/wfb.yaml" \
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses
-for c in "get" "get bitrate" "schema" "status" "set bitrate 3000" "log rkfpv" "mode" "set bitrate 99999"; do
+for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log rkfpv" "mode" "set bitrate 99999"; do
 	out=$(fpv $c --json 2>/dev/null)
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
@@ -172,6 +172,17 @@ check "dvr settings written" "dvr_segment = 300|dvr_overwrite = 0|dvr_format = t
 	"$(grep -E '^dvr_(segment|overwrite|format)' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
 fpv set dvr_format mkv > /dev/null 2>&1 && bad "bad dvr_format accepted" || ok "bad dvr_format rejected"
 fpv set dvr_segment 5 > /dev/null 2>&1 && bad "dvr_segment 5 accepted" || ok "dvr_segment below 10 rejected"
+
+# firmware version (/etc/fpv/version from mkoverlay.sh / push-update.sh)
+check "version without file" "unknown" "$(fpv version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+mkdir -p "$T/root/etc/fpv"
+printf 'version=v0.1.0-alpha.1\nbuilt=2026-12-02\nrkfpv_commit=abc123456\nsdk_commit=824b817f8\nboard=mini\n' > "$T/root/etc/fpv/version"
+check "version text" "rkfpv v0.1.0-alpha.1 (mini), built 2026-12-02" "$(fpv version | head -1)"
+check "version json" "v0.1.0-alpha.1 mini abc123456 824b817f8" \
+	"$(fpv version --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["board"], d["rkfpv_commit"], d["sdk_commit"])')"
+check "status has version" "v0.1.0-alpha.1" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+check "status text version" "version:   v0.1.0-alpha.1" "$(fpv status | grep '^version:')"
+rm -f "$T/root/etc/fpv/version"
 
 # Betaflight blackbox (bblog): settings, status, selftest guards
 fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null

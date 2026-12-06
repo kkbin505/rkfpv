@@ -19,10 +19,10 @@
 ## 接线
 只接一根信号线加地线：飞控空闲 UART 的 TX 接板子的 UART4 RX。
 
-| | UART4 TX（GPIO1_C4） | UART4 RX（GPIO1_C5） | GND |
+| | UART4 RX（GPIO1_C4） | UART4 TX（GPIO1_C5） | GND |
 |---|---|---|---|
-| Pico Mini | 排针 10 | 排针 **11** | 2 / 21 |
-| Pico Pro | 排针 7 | 排针 **6** | 3 / 8 |
+| Pico Mini | 排针 **10** | 排针 11 | 2 / 21 |
+| Pico Pro | 排针 **7** | 排针 6 | 3 / 8 |
 
 UART4 需要设备树里 `&uart4 { status = "okay"; }`（见 build-steps.md 2.1 节和 Pro 一节）。这一项改的是内核设备树，必须重新出镜像、刷机，用 `push-update.sh` 推不进去。
 

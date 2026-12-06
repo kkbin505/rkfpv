@@ -7,6 +7,7 @@
 #   fpv set key value [key value...] validate all, write, apply live where possible
 #   fpv schema                       every key: type, range, default, apply mode, help
 #   fpv status                       mode, stream stats, radio, memory, temperature
+#   fpv version                      firmware version, board, build date
 #   fpv log [rkfpv|rkfpv-prev|fpv|kernel] [lines]
 #   fpv restart [video|link|all]     apply settings that need a restart
 #                                    (no argument: only what pending changes need)
@@ -42,6 +43,8 @@ DVR_STATUS=$R/tmp/dvr.status
 BB_STATUS=$R/tmp/bblog.status
 PLUGIN_DIR=$R/etc/fpv/plugins.d
 PLUGIN_STATUS=$R/tmp/plugins.status
+# written by luckfox/mkoverlay.sh when the image is built (key=value lines)
+VERSION_FILE=$R/etc/fpv/version
 BB_DEV=/dev/ttyS4
 INIT=$R/etc/init.d/S99fpv
 WFB_CMD_PORT=8000
@@ -462,6 +465,23 @@ EOF
 	return 0
 }
 
+version_field() { sed -n "s/^$1=//p" "$VERSION_FILE" 2>/dev/null | head -1; }
+
+cmd_version() {
+	ver=$(version_field version); vboard=$(version_field board); built=$(version_field built)
+	commit=$(version_field rkfpv_commit); sdk=$(version_field sdk_commit)
+	if [ "$JSON" = 1 ]; then
+		printf '{"ok":true,"version":"%s","board":"%s","built":"%s","rkfpv_commit":"%s","sdk_commit":"%s"}\n' \
+			"$(jesc "${ver:-unknown}")" "$(jesc "$vboard")" "$(jesc "$built")" "$(jesc "$commit")" "$(jesc "$sdk")"
+	else
+		echo "rkfpv ${ver:-unknown}${vboard:+ ($vboard)}${built:+, built $built}"
+		[ -n "$commit" ] && echo "rkfpv commit: $commit"
+		[ -n "$sdk" ] && echo "luckfox-pico SDK: $sdk"
+		[ -z "$ver" ] && echo "(no $VERSION_FILE: files copied by hand, not from a release image)"
+	fi
+	return 0
+}
+
 cmd_status() {
 	role=$(cat "$R"/sys/class/usb_role/*/role 2>/dev/null | head -1)
 	pid_rk=$(pidof rkfpv 2>/dev/null)
@@ -501,9 +521,10 @@ cmd_status() {
 	[ "$(get_value blackbox)" = 1 ] && bbst=stopped
 	running bblog && bbst=$(bb_field state)
 	plug=$(sed -n 's/^plugins=\([0-9]*\) started=\([0-9]*\).*/\2\/\1/p' "$PLUGIN_STATUS" 2>/dev/null)
+	ver=$(version_field version)
 
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"mode":"%s","override":"%s","usb_role":"%s",' "$mode" "$override" "$role"
+		printf '{"ok":true,"version":"%s","mode":"%s","override":"%s","usb_role":"%s",' "$(jesc "${ver:-unknown}")" "$mode" "$override" "$role"
 		printf '"rkfpv_pid":"%s","wfb_tx_pid":"%s","fps":"%s","kbps":"%s","last_stats":"%s",' \
 			"$pid_rk" "$pid_tx" "$fps" "$kbps" "$(jesc "$stats")"
 		printf '"radio":"%s","fec":"%s","driver":"%s",' "$(jesc "$radio")" "$(jesc "$fec")" "$drv"
@@ -512,6 +533,7 @@ cmd_status() {
 		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
 			"$(jesc "$board")" "$bbst" "$plug"
 	else
+		echo "version:   ${ver:-unknown}"
 		[ -n "$board" ] && echo "board:     $board"
 		echo "mode:      $mode (boot override: $override, usb role: ${role:-?})"
 		echo "rkfpv:     ${pid_rk:-not running}  ${stats:+| $stats}"
@@ -812,7 +834,7 @@ blackbox_status() {
 	fi
 }
 
-# UART4 loopback (TX GPIO1_C4 wired to RX GPIO1_C5): bbsend plays the flight
+# UART4 loopback (TX GPIO1_C5 wired to RX GPIO1_C4): bbsend plays the flight
 # controller, bblog saves; the files must be identical to what was sent
 blackbox_selftest() {
 	rate=60
@@ -866,7 +888,7 @@ blackbox_selftest() {
 	else
 		echo "$res" | awk 'NF >= 3 { printf "%-8s %-4s  %s KB/s  %s\n", $1, $2, $3, substr($0, index($0, $4)) }' | sed 's/  ?$//'
 		if [ $fail = 0 ]; then echo "selftest: all $pass baud rates byte for byte OK"
-		elif [ $pass = 0 ]; then echo "selftest: nothing passed: is UART4 TX (GPIO1_C4) wired to RX (GPIO1_C5)?"
+		elif [ $pass = 0 ]; then echo "selftest: nothing passed: is UART4 TX (GPIO1_C5) wired to RX (GPIO1_C4)?"
 		else echo "selftest: use the highest baud rate that passed for blackbox_baud"; fi
 	fi
 	[ $fail = 0 ]
@@ -1076,7 +1098,7 @@ preview_cmd() {
 }
 
 usage() {
-	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,/--json to any command/p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # --json may appear anywhere
@@ -1098,6 +1120,7 @@ case "$cmd" in
 		cmd_set "$@" ;;
 	schema) cmd_schema ;;
 	status) cmd_status ;;
+	version|--version) cmd_version ;;
 	log) cmd_log "$@" ;;
 	restart) cmd_restart "$@" ;;
 	mode) cmd_mode "$@" ;;
