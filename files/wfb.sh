@@ -167,7 +167,7 @@ start_mavbridge() {
 # Same MCS / small FEC as the telemetry link; fpvd resends nothing itself,
 # the ground client repeats a request id until every chunk has arrived.
 start_remote() {
-	[ "${remote_enabled:-true}" = "true" ] || return 0
+	[ "${remote_enabled:-false}" = "true" ] || return 0
 	: "${tun_index:=1}"
 	log "remote: fpv commands on radio ports 145 (up) / 17 (down)"
 	wfb_rx -K "$wfb_key" -i "$link_id" -p 145 -R 131072 -c 127.0.0.1 -u 7003 \

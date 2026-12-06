@@ -163,6 +163,22 @@ fpv set sensor auto size 1280x720 fps 30 > /dev/null && ok "one command switches
 check "30 fps stored" "sensor = auto|size = 1280x720|fps = 30" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
 fpv set sensor auto size 1920x1080 fps 31 > /dev/null 2>&1 && bad "fps 31 with sensor auto accepted" || ok "fps 31 with sensor auto refused"
 
+# ground-station commands with the public default key: allowed, with a warning
+setup
+printf 'drone' > "$T/root/etc/drone.key"
+warn() { fpv set remote_enabled true --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["warning"])'; }
+case "$(warn)" in *"public default key"*) bad "warning with a personal key" ;; *) ok "no key warning with a personal key" ;; esac
+# the real default key is not in this repo: a copy of fpv that takes this
+# file's md5 for the default one (fpv compares only the md5)
+FPVK=$T/fpv-key; sed "s/^OPENIPC_KEY_MD5=.*/OPENIPC_KEY_MD5=$(md5sum < "$T/root/etc/drone.key" | cut -d' ' -f1)/" "$FPV" > "$FPVK"
+grep -q '^OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd$' "$FPV" && ok "fpv knows the default key's md5" || bad "default key md5 in fpv"
+out=$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true --json)
+case "$out" in *'"ok":true'*"This board uses the public default key: anyone in range can send it commands. Install your own key first (docs/keys.md)."*) ok "remote_enabled with the default key: set, with the warning" ;;
+	*) bad "default key warning: $out" ;; esac
+check "remote_enabled stored" "remote_enabled = true" "$(fpv get remote_enabled)"
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true)" in *"public default key"*) ok "warning in text output" ;; *) bad "text warning" ;; esac
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled false --json)" in *"public default key"*) bad "warning when turning off" ;; *) ok "no warning when turning off" ;; esac
+
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses
