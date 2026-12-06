@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "config.h"
 #include "osd.h"
 #include "osd_ext.h"
 #include "telem.h"
@@ -16,6 +17,9 @@ typedef struct {
 	int temp_ok, temp_c;             /* SoC temperature, degrees C */
 	const osd_ext_t *ext;           /* shapes from other programs, or NULL */
 	int ext_ttl_ms;
+	int vid_w, vid_h;                /* stream size shown; 0 = not shown */
+	int fps_x10;                     /* measured link frame rate x10, <0 = not yet */
+	const osd_pos_t *pos;            /* element positions (osd_layout); NULL = defaults */
 } osd_view_t;
 
 /* one full redraw: begin, draw, commit */
