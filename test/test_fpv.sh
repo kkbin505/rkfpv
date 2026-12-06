@@ -253,6 +253,9 @@ check "version json" "v0.1.0-alpha.1 mini abc123456 824b817f8" \
 	"$(fpv version --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["board"], d["rkfpv_commit"], d["sdk_commit"])')"
 check "status has version" "v0.1.0-alpha.1" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 check "status text version" "version:   v0.1.0-alpha.1" "$(fpv status | grep '^version:')"
+echo installed=push-update >> "$T/root/etc/fpv/version"
+check "version: installed=push-update" "installed=push-update" "$(fpv version | grep '^installed=')"
+check "version json: installed" "push-update" "$(fpv version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installed"])')"
 rm -f "$T/root/etc/fpv/version"
 
 # Betaflight blackbox (bblog): settings, status, selftest guards
@@ -283,6 +286,9 @@ fpv set mav_local_port 0 > /dev/null
 check "mav_request_hz default 2" "2" "$(fpv get mav_request_hz | sed 's/^[^=]*= *//')"
 fpv set mav_request_hz 21 > /dev/null 2>&1 && bad "mav_request_hz 21 accepted" || ok "mav_request_hz out of range rejected"
 fpv blackbox selftest -r x > /dev/null 2>&1 && bad "selftest bad rate accepted" || ok "selftest bad rate rejected"
+for r in 251 1000 99999999999999999999 -1 007; do
+	case "$(fpv blackbox selftest -r $r 2>&1)" in *"0..250"*) ok "selftest rate $r rejected" ;; *) bad "selftest rate $r: $(fpv blackbox selftest -r $r 2>&1)" ;; esac
+done
 check "selftest without UART4" "no /dev/ttyS4" \
 	"$(fpv blackbox selftest 2>&1 | sed -n 's/.*\(no \/dev\/ttyS4\).*/\1/p')"
 fpv blackbox nope > /dev/null 2>&1 && bad "blackbox bad subcommand accepted" || ok "blackbox bad subcommand rejected"
@@ -388,6 +394,13 @@ fpv iq rollback sc3336_T.json 5 > /dev/null
 cmp -s "$T/v5" "$C/sc3336_T.json" && ok "rollback restores byte-identical" || bad "rollback content"
 fpv iq rollback sc3336_T.json > /dev/null
 check "rollback without a version = previous" "v7" "$(cat "$C/sc3336_T.json")"
+echo 2 > "$C/.tries"
+printf 'v8' > "$C/sc3336_T.json.new"
+fpv iq install sc3336_T.json "$(md5sum "$C/sc3336_T.json.new" | cut -d' ' -f1)" > /dev/null
+[ ! -e "$C/.tries" ] && ok "install clears rkfpv's IQ failure count" || bad "install left .tries"
+echo 2 > "$C/.tries"
+fpv iq rollback sc3336_T.json > /dev/null
+[ ! -e "$C/.tries" ] && ok "rollback clears rkfpv's IQ failure count" || bad "rollback left .tries"
 fpv iq install ../x.json 0123456789abcdef0123456789abcdef > /dev/null 2>&1 && bad "path name accepted" || ok "path name rejected"
 fpv iq install other.json 0123456789abcdef0123456789abcdef > /dev/null 2>&1 && bad "non-stock name accepted" || ok "non-stock name rejected"
 cmp -s "$T/stock.orig" "$S/sc3336_T.json" && ok "stock file never changed" || bad "stock file changed"
