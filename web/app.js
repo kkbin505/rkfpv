@@ -39,8 +39,15 @@ const APPLY_TAG = {
 };
 const applyTag = (p) => {
   const [cls, key] = APPLY_TAG[p.apply] || ["restart", ""];
-  return [cls, key ? t(key) : p.apply];
+  return [cls, key ? t(key) : String(p.apply)];
 };
+// <span class="tag cls">text</span> with the text as text (it may come from the board)
+function tagSpan(cls, text) {
+  const s = document.createElement("span");
+  s.className = `tag ${cls}`;
+  s.textContent = text;
+  return s;
+}
 
 // ---------------------------------------------------------------- transport
 
@@ -296,7 +303,7 @@ function control(p, value, slider = false) {
     num.max = p.max;
     const validate = () => {
       const v = num.value;
-      const bad = v === "" || !/^-?\d+$/.test(v) || +v < p.min || +v > p.max;
+      const bad = !validValue({ ...p, specials: [] }, v);
       num.classList.toggle("invalid", bad);
       return !bad;
     };
@@ -386,8 +393,12 @@ function renderParams(title, params, body, sliders = false) {
     row.dataset.key = p.key;
     const [cls, label] = applyTag(p);
     const range = p.type === "int" ? ` · ${p.min}–${p.max}` : "";
-    const inUse = p.key === state.txpowerKey ? `<span class="tag inuse">${t("form.inUse")}</span>` : "";
-    row.innerHTML = `<div class="name">${p.key}<span class="tag ${cls}">${label}</span>${inUse}</div>`;
+    // key and apply mode come from the board: text only, never markup
+    const name = document.createElement("div");
+    name.className = "name";
+    name.append(p.key, tagSpan(cls, label));
+    if (p.key === state.txpowerKey) name.append(tagSpan("inuse", t("form.inUse")));
+    row.appendChild(name);
     const value = p.key in state.edits && state.edits[p.key] !== null ? state.edits[p.key] : state.values[p.key];
     row.appendChild(control(p, value, sliders));
     const help = document.createElement("div");
@@ -1018,13 +1029,26 @@ async function pullAll() {
 
 // ---------------------------------------------------------------- presets + backup
 
-// same rules as files/fpv validate(); fpv checks again on save
+// same rules as files/fpv validate(), per schema type; fpv checks again on save.
+// Used by the forms, backup / restore, presets and factory defaults.
+const OSD_COORD = "([0-9]|[1-9][0-9]|[1-9][0-9][0-9]|1000)";
 function validValue(p, v) {
+  v = String(v);
   if (p.specials && p.specials.includes(v)) return true;
-  if (p.type === "str") return /^[A-Za-z0-9_.-]*$/.test(v) && v.length >= p.min && v.length <= p.max;
-  if (p.type === "enum") return p.choices.includes(v);
-  if (!/^\d+$/.test(v)) return false;
-  return +v >= p.min && +v <= p.max;
+  switch (p.type) {
+    case "str":
+      return /^[A-Za-z0-9_.-]*$/.test(v) && v.length >= p.min && v.length <= p.max;
+    case "enum":
+      return p.choices.includes(v);
+    case "layout": {
+      // name:on:x:y items, single commas, names the board knows, x y 0..1000
+      if (!v || v.length > p.max || /[^a-z0-9:,]/.test(v)) return false;
+      const item = new RegExp(`^(${OSD_ELEMS.map(([n]) => n).join("|")}):[01]:${OSD_COORD}:${OSD_COORD}$`);
+      return v.split(",").every((it) => item.test(it));
+    }
+    default:   // int, bool: a whole number, negative ones too (isp_ev -30)
+      return /^-?\d+$/.test(v) && +v >= p.min && +v <= p.max;
+  }
 }
 
 function factoryPreset() {
@@ -1121,9 +1145,10 @@ function showDiff(title, desc, values) {
     tr.children[2].textContent = state.values[key];
     tr.children[4].textContent = v;
     const [cls, label] = applyTag(p);
-    tr.children[5].innerHTML = !ok ? `<span class="tag link">${t("diff.invalid")}</span>`
-      : link ? `<span class="tag link">${t("apply.link")}</span> ${t("diff.gsMatch")}`
-      : `<span class="tag ${cls}">${label}</span>`;
+    const note = tr.children[5];
+    if (!ok) note.append(tagSpan("link", t("diff.invalid")));
+    else if (link) note.append(tagSpan("link", t("apply.link")), " " + t("diff.gsMatch"));
+    else note.append(tagSpan(cls, label));
     if (!ok) tr.className = "bad";
     cb.onchange = updateDiffButton;
     tb.appendChild(tr);
