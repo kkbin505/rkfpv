@@ -148,6 +148,21 @@ cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && cmp -s "$T/b" "$T/root/etc/wfb.yaml" \
 	&& ok "files untouched after errors" || bad "files changed after errors"
 check "no junk keys written" "" "$(grep -e 'channe\.' -e '^\.' "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml")"
 
+# 60 fps mode: sensor, size and fps checked together, as they will be
+setup
+fpv set sensor 1152x648 > /dev/null 2>&1 && bad "sensor 1152x648 alone accepted" || ok "sensor 1152x648 needs size 1152x648"
+fpv set size 1152x648 > /dev/null 2>&1 && bad "size 1152x648 with sensor auto accepted" || ok "size 1152x648 needs the binned sensor"
+fpv set fps 60 > /dev/null 2>&1 && bad "fps 60 with sensor auto accepted" || ok "fps 60 needs the binned sensor"
+case "$(fpv set fps 60 2>&1)" in *"sensor = 1152x648"*) ok "fps 60: the error says how" ;; *) bad "fps 60 error: $(fpv set fps 60 2>&1)" ;; esac
+fpv set sensor 1152x648 size 1152x648 fps 60 > /dev/null && ok "one command switches to 60 fps" || bad "60 fps switch: $(fpv set sensor 1152x648 size 1152x648 fps 60 2>&1)"
+check "60 fps stored" "sensor = 1152x648|size = 1152x648|fps = 60" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
+fpv set fps 45 > /dev/null && ok "fps change in the binned mode" || bad "fps 45 in the binned mode"
+fpv set size 1280x720 > /dev/null 2>&1 && bad "size 1280x720 with the binned sensor accepted" || ok "binned sensor keeps size 1152x648"
+fpv set sensor auto > /dev/null 2>&1 && bad "sensor auto with size 1152x648 accepted" || ok "sensor auto alone refused"
+fpv set sensor auto size 1280x720 fps 30 > /dev/null && ok "one command switches back to 30 fps" || bad "switch back: $(fpv set sensor auto size 1280x720 fps 30 2>&1)"
+check "30 fps stored" "sensor = auto|size = 1280x720|fps = 30" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
+fpv set sensor auto size 1920x1080 fps 31 > /dev/null 2>&1 && bad "fps 31 with sensor auto accepted" || ok "fps 31 with sensor auto refused"
+
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses

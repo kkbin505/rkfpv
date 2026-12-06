@@ -413,15 +413,35 @@ cmd_set() {
 	# reload the pairs (positional params were consumed)
 	eval "set -- $PAIRS"
 
-	# cross-key check with the values as they will be
+	# cross-key checks with the values as they will be (this command's
+	# values over the current config)
 	fk=$(get_value fec_k); fn=$(get_value fec_n)
+	sen=$(get_value sensor); sz=$(get_value size); fr=$(get_value fps)
+	cam=0; remote_on=0
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
-		[ "$k" = fec_k ] && fk=$v
-		[ "$k" = fec_n ] && fn=$v
+		case "$k" in
+			fec_k) fk=$v ;; fec_n) fn=$v ;;
+			sensor) sen=$v; cam=1 ;; size) sz=$v; cam=1 ;; fps) fr=$v; cam=1 ;;
+			remote_enabled) [ "$v" = true ] && remote_on=1 ;;
+		esac
 		i=$((i + 2))
 	done
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
+	# 60 fps mode: the binned sensor mode gives 1152x648 only, and the full
+	# sensor mode runs up to 30 fps. Checked when one of the three changes
+	# (set them together to switch: fpv set sensor 1152x648 size 1152x648 fps 60)
+	if [ $cam = 1 ]; then
+		if [ "$sen" = 1152x648 ] && [ "$sz" != 1152x648 ]; then
+			die "sensor = 1152x648 needs size = 1152x648 (got size $sz); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+		fi
+		if [ "$sen" != 1152x648 ] && [ "$sz" = 1152x648 ]; then
+			die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+		fi
+		if [ "$sen" != 1152x648 ] && [ "$fr" -gt 30 ]; then
+			die "fps $fr needs sensor = 1152x648 and size = 1152x648 (sensor = $sen runs up to 30 fps); back: fpv set sensor auto size 1280x720 fps 30"
+		fi
+	fi
 
 	# 2. edit copies, then move both into place
 	trk=$(mktemp "$RKFPV_CONF.XXXXXX") || die "cannot write $RKFPV_CONF"
