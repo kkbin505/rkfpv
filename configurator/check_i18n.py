@@ -7,6 +7,8 @@ Errors (the build stops):
   - a key the code uses (t("..."), tf("..."), data-i18n*) that en.json lacks
   - {placeholders} in a translation that differ from the English ones
   - param.* / preset.* keys for settings or presets that do not exist
+  - words written straight into web/index.html instead of a data-i18n* key
+    (text inside <pre>, <code>, <script>, <style>, <title> and the brand is fine)
 Warnings:
   - keys in en.json nothing uses
   - keys a language has not translated yet (they show in English)
@@ -20,12 +22,13 @@ import json
 import os
 import re
 import sys
+from html.parser import HTMLParser
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(REPO, "web")
 I18N = os.path.join(WEB, "i18n")
 # keys built at run time from data: t(`badge.${mode}`) and the like
-DYNAMIC = ("badge.", "group.", "param.", "preset.", "dvr.state.", "mode.", "iq.where.", "restart.", "restarted.")
+DYNAMIC = ("badge.", "osd.el.", "group.", "param.", "preset.", "dvr.state.", "mode.", "iq.where.", "restart.", "restarted.")
 QUOTED = re.compile(r"""["']([a-z][\w.&-]*)["']""")
 
 
@@ -73,6 +76,41 @@ def used_keys():
     return called, quoted
 
 
+class _HardText(HTMLParser):
+    """text in index.html that no data-i18n / data-i18n-html element covers"""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    SKIP = {"script", "style", "title", "pre", "code"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.hits = [], []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.VOID:
+            return
+        a = dict(attrs)
+        covered = "data-i18n" in a or "data-i18n-html" in a or tag in self.SKIP or a.get("class") == "brand"
+        self.stack.append((tag, covered))
+
+    def handle_endtag(self, tag):
+        while self.stack:
+            if self.stack.pop()[0] == tag:
+                break
+
+    def handle_data(self, data):
+        if any(c for _, c in self.stack):
+            return
+        if re.search(r"[A-Za-z]{2,}|[\u4e00-\u9fff]", data):
+            self.hits.append((self.getpos()[0], " ".join(data.split())[:60]))
+
+
+def hard_text():
+    p = _HardText()
+    with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+        p.feed(f.read())
+    return p.hits
+
+
 def placeholders(s):
     return sorted(set(re.findall(r"\{(\w+)\}", s)))
 
@@ -105,6 +143,9 @@ def main():
     for k in sorted(set(en) - quoted):
         if not k.startswith(DYNAMIC):
             warnings.append(f"en.json: {k!r} is not used")
+
+    for line, text in hard_text():
+        errors.append(f"index.html:{line}: text {text!r} is not from a language file (use data-i18n)")
 
     for code, tr in langs.items():
         for k, v in tr.items():
