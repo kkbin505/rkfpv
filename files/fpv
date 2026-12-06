@@ -1092,7 +1092,7 @@ iq_cmd() {
 			die "upload damaged (md5 $got, expected $want): nothing changed"
 		fi
 		iq_keep "$name"
-		mv "$new" "$IQ_CUSTOM/$name" && sync || die "install failed"
+		mv "$new" "$IQ_CUSTOM/$name" && iq_tries_clear && sync || die "install failed"
 		[ "$JSON" = 1 ] && printf '{"ok":true,"installed":"%s","md5":"%s"}\n' "$name" "$got" || echo "installed $name ($got)"
 		;;
 	history)
@@ -1115,12 +1115,16 @@ iq_cmd() {
 		[ -f "$old" ] || die "no version $ver of $name"
 		cp "$old" "$IQ_CUSTOM/$name.new" || die "copy failed"
 		iq_keep "$name"
-		mv "$IQ_CUSTOM/$name.new" "$IQ_CUSTOM/$name" && sync
+		mv "$IQ_CUSTOM/$name.new" "$IQ_CUSTOM/$name" && iq_tries_clear && sync
 		[ "$JSON" = 1 ] && printf '{"ok":true,"restored":"%s","version":%s}\n' "$name" "$ver" || echo "restored $name version $ver (the replaced file is in history too)"
 		;;
 	*) die "iq: status | list | copy-stock | install <name> <md5> | history | rollback <name> [version]" ;;
 	esac
 }
+
+# rkfpv counts failed starts with a custom IQ in <iq_dir>/.tries and falls
+# back to stock after two (src/main.c): a new file gets its chance again
+iq_tries_clear() { rm -f "$IQ_CUSTOM/.tries"; }
 
 iq_versions() {   # numbers of the kept versions of <name>, ascending
 	ls "$IQ_CUSTOM/history" 2>/dev/null | sed -n "s/^$(echo "$1" | sed 's/\./\\./g')\.\([0-9][0-9]*\)$/\1/p" | sort -n
