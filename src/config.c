@@ -1,6 +1,8 @@
 #include "config.h"
+#include "serial.h"             /* blackbox_baud: the rates bblog can set */
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -315,7 +317,13 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_osd", dvr_osd, 0, 1);
 	INT_KEY("dvr_arm_tail", dvr_arm_tail, 0, 60);
 	INT_KEY("blackbox", blackbox, 0, 1);
-	INT_KEY("blackbox_baud", blackbox_baud, 115200, 2000000);
+	if (!strcmp(key, "blackbox_baud")) {
+		int b;
+		if (parse_int(val, 115200, 2000000, &b) || !serial_baud(b))
+			return -1;
+		c->blackbox_baud = b;
+		return 0;
+	}
 	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
 	return -1;
 }
@@ -333,11 +341,15 @@ static char *trim(char *s)
 int config_load_file(rkfpv_config_t *c, const char *path)
 {
 	FILE *f = fopen(path, "r");
-	if (!f)
-		return 0;
+	if (!f) {
+		/* never fatal: the video comes up with the defaults */
+		fprintf(stderr, "config: WARNING: cannot read %s (%s), using the defaults\n",
+			path, strerror(errno));
+		return errno == ENOENT ? 0 : -1;
+	}
 
 	char line[512];         /* longer than any value fpv accepts (osd_layout: 400) */
-	int lineno = 0, rc = 0;
+	int lineno = 0, bad = 0;
 	while (fgets(line, sizeof(line), f)) {
 		lineno++;
 		char *hash = strchr(line, '#');
@@ -348,19 +360,59 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 			continue;
 		char *eq = strchr(s, '=');
 		if (!eq) {
-			fprintf(stderr, "%s:%d: expected key=value\n", path, lineno);
-			rc = -1;
+			fprintf(stderr, "config: %s:%d: expected key=value, line ignored\n", path, lineno);
+			bad++;
 			continue;
 		}
 		*eq = '\0';
 		char *k = trim(s), *v = trim(eq + 1);
 		if (config_set(c, k, v)) {
-			fprintf(stderr, "%s:%d: bad setting '%s=%s'\n", path, lineno, k, v);
-			rc = -1;
+			fprintf(stderr, "config: %s:%d: bad setting '%s=%s' ignored, keeping the default\n",
+				path, lineno, k, v);
+			bad++;
 		}
 	}
 	fclose(f);
-	return rc;
+	return bad;
+}
+
+/* The sensor modes (SC3336: 2304x1296 up to 30 fps, binned 1152x648 up to
+ * 60 fps; "auto" = the full mode). A combination the sensor cannot deliver
+ * would stop the pipeline at start: fall back to a mode that always works. */
+int config_check(rkfpv_config_t *c)
+{
+	int sw = c->sensor_w ? c->sensor_w : SENSOR_FULL_W;
+	int sh = c->sensor_h ? c->sensor_h : SENSOR_FULL_H;
+	int binned = c->sensor_w == SENSOR_BIN_W && c->sensor_h == SENSOR_BIN_H;
+	const char *why = NULL;
+	if (c->width > sw || c->height > sh)
+		why = "size is larger than the sensor mode";
+	else if (binned && (c->width != SENSOR_BIN_W || c->height != SENSOR_BIN_H))
+		why = "sensor 1152x648 needs size 1152x648";
+	else if (c->fps > SENSOR_FULL_FPS && !binned)
+		why = "more than 30 fps needs sensor 1152x648";
+	else if (c->fps > SENSOR_BIN_FPS)
+		why = "the sensor has no mode faster than 60 fps";
+	int fixes = 0;
+	if (why) {
+		fprintf(stderr, "config: WARNING: size %dx%d fps %d sensor %s%dx%d: %s; "
+			"using size 1280x720 fps 30 sensor auto\n", c->width, c->height, c->fps,
+			c->sensor_w ? "" : "auto=", sw, sh, why);
+		c->width = 1280;
+		c->height = 720;
+		c->fps = 30;
+		c->sensor_w = c->sensor_h = 0;
+		sw = SENSOR_FULL_W;
+		sh = SENSOR_FULL_H;
+		fixes++;
+	}
+	if (c->dvr_width && (c->dvr_width > sw || c->dvr_height > sh)) {
+		fprintf(stderr, "config: WARNING: dvr_size %dx%d is larger than the sensor mode %dx%d; "
+			"recording the link stream\n", c->dvr_width, c->dvr_height, sw, sh);
+		c->dvr_width = c->dvr_height = 0;
+		fixes++;
+	}
+	return fixes;
 }
 
 void config_print(const rkfpv_config_t *c)
