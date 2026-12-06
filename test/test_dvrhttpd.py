@@ -95,6 +95,122 @@ def web_tests(d, outside, status, bbstatus, fake_fpv):
           err[-400:])
 
 
+def children_of(pid):
+    out = []
+    for e in os.listdir("/proc"):
+        if not e.isdigit():
+            continue
+        try:
+            with open(f"/proc/{e}/stat") as f:
+                st = f.read()
+        except OSError:
+            continue
+        fields = st[st.rindex(")") + 2:].split()
+        if int(fields[1]) == pid and fields[0] != "Z":
+            out.append(int(e))
+    return out
+
+
+def alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            st = f.read()
+    except OSError:
+        return False
+    return st[st.rindex(")") + 2] != "Z"
+
+
+def hotspot_tests(d, status, bbstatus, fake_fpv):
+    """-H: a hotspot client; plus the connection limits"""
+    import socket
+    import threading
+    port = PORT + 2
+    p = subprocess.Popen([BIN, "-b", "127.0.0.1", "-p", str(port), "-d", d, "-s", status, "-B", bbstatus,
+                          "-f", fake_fpv, "-H"], stderr=subprocess.PIPE)
+    time.sleep(0.4)
+    H = {"X-FPV-Confirm": "1"}
+    try:
+        # slowloris: one header byte every 0.5 s never completes a request
+        closed_after = []
+
+        def trickle():
+            c = socket.create_connection(("127.0.0.1", port))
+            t0 = time.time()
+            msg = b"GET /api/list HTTP/1.1\r\nX-Slow: " + b"a" * 100
+            try:
+                for ch in msg:
+                    c.sendall(bytes([ch]))
+                    c.settimeout(0.5)
+                    try:
+                        if c.recv(1000) == b"":
+                            break
+                    except socket.timeout:
+                        pass
+                    except OSError:
+                        break
+            except OSError:
+                pass
+            closed_after.append(time.time() - t0)
+            c.close()
+        slow = threading.Thread(target=trickle, daemon=True)
+        slow.start()
+
+        for body in (b"dvr format --yes", b"mode fpv"):
+            st, h, b = req("POST", "/api/fpv", H, body=body, port=port)
+            check(f"hotspot: {body.decode()} refused", st == 403 and "USB" in json.loads(b)["error"], (st, b))
+        for body in (b"mode auto", b"dvr status", b"set bitrate 4000"):
+            st, h, b = req("POST", "/api/fpv", H, body=body, port=port)
+            check(f"hotspot: {body.decode()} allowed", st == 200 and json.loads(b).get("ok") is True, (st, b))
+
+        # all slots busy: the next connection gets a 503 at once
+        idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(16)]
+        time.sleep(0.3)
+        t0 = time.time()
+        st, h, b = req("GET", "/api/list", port=port)
+        check("full: immediate 503", st == 503 and time.time() - t0 < 1, (st, time.time() - t0))
+        kids = children_of(p.pid)
+        check("full: children running", len(kids) >= 16, len(kids))
+        for c in idle:
+            c.close()
+        ok = False
+        for _ in range(40):
+            time.sleep(0.05)
+            try:
+                st, h, b = req("GET", "/api/list", port=port)
+            except OSError:
+                continue
+            if st == 200:
+                ok = True
+                break
+        check("full: slots free again once clients leave", ok)
+
+        slow.join(15)
+        check("slowloris: dropped after ~10 s in total",
+              closed_after and 9 < closed_after[0] < 13, closed_after)
+
+        # parent SIGTERM ends the children too (a download / idle client)
+        hang = socket.create_connection(("127.0.0.1", port))
+        time.sleep(0.3)
+        kids = children_of(p.pid)
+        check("sigterm: a child serves the idle client", len(kids) == 1, kids)
+        p.terminate()
+        p.wait(timeout=5)
+        gone = False
+        for _ in range(50):
+            if not any(alive(k) for k in kids):
+                gone = True
+                break
+            time.sleep(0.05)
+        check("sigterm: children end with the parent", gone, [k for k in kids if alive(k)])
+        hang.close()
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        _, err = p.communicate(timeout=5)
+    check("hotspot: no sanitizer report", b"ERROR: AddressSanitizer" not in err and b"runtime error" not in err,
+          err[-400:])
+
+
 def main():
     d = tempfile.mkdtemp()
     outside = tempfile.mkdtemp()
@@ -126,7 +242,12 @@ def main():
         # fake fpv: echoes its arguments as JSON
         fake_fpv = f"{outside}/fpv"
         with open(fake_fpv, "w") as f:
-            f.write('#!/bin/sh\nprintf \'{"ok":true,"args":"%s"}\\n\' "$*"\n')
+            f.write('#!/bin/sh\n'
+                    'case "$1 $2" in\n'
+                    '"log big") head -c 300000 /dev/zero | tr "\\000" a; exit 0 ;;\n'
+                    '"log fds") printf \'{"ok":true,"sockets":%d}\\n\' "$(ls -l /proc/$$/fd | grep -c socket:)"; exit 0 ;;\n'
+                    'esac\n'
+                    'printf \'{"ok":true,"args":"%s"}\\n\' "$*"\n')
         os.chmod(fake_fpv, 0o755)
         import socket
         pv = socket.socket()
@@ -243,10 +364,35 @@ def main():
                           (b"set ssid $(reboot)", "invalid characters"), (b"", "no command")]:
             st, h, b = req("POST", "/api/fpv", H, body=body)
             check(f"fpv: {body!r} refused", json.loads(b).get("ok") is False and why in json.loads(b)["error"], b)
-        st, h, b = req("POST", "/api/fpv", H, body=b"get " + b"a " * 3000)
+        st, h, b = req("POST", "/api/fpv", H, body=b"get " + b"a " * 10000)
         check("fpv: body too large -> 413", st == 413, st)
-        st, h, b = req("POST", "/api/fpv", H, body=b"get" + b" bitrate" * 40)
+        st, h, b = req("POST", "/api/fpv", H, body=b"get" + b" bitrate" * 130)
         check("fpv: too many arguments refused", json.loads(b).get("ok") is False, b)
+        backup = b"set" + b"".join(b" key_%d %d" % (i, i) for i in range(60))
+        st, h, b = req("POST", "/api/fpv", H, body=backup)
+        check("fpv: backup restore with 60 settings", st == 200 and json.loads(b).get("ok") is True, b[:200])
+        layout = (b"mode:1:30:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,"
+                  b"mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500")
+        st, h, b = req("POST", "/api/fpv", H, body=b"set osd_layout " + layout)
+        check("fpv: long osd_layout passes", json.loads(b).get("args") == "set osd_layout " + layout.decode() + " --json", b)
+        for d_ in (b"/userdata/iq", b"/oem/usr/share/iqfiles"):
+            st, h, b = req("POST", "/api/fpv", H, body=b"set iq_dir " + d_)
+            check(f"fpv: iq_dir {d_.decode()} passes", json.loads(b).get("ok") is True, b)
+        for body, why in [(b"set osd_layout " + b"a" * 513, "invalid characters"),
+                          (b"set iq_dir /userdata/../etc", "invalid characters"),
+                          (b"blackbox selftest", "not allowed"), (b"dvr --json format --yes", "invalid")]:
+            st, h, b = req("POST", "/api/fpv", H, body=body)
+            check(f"fpv: {body[:30]!r} refused", json.loads(b).get("ok") is False and why in json.loads(b)["error"], b)
+        st, h, b = req("POST", "/api/fpv", H, body=b"blackbox status")
+        check("fpv: blackbox status allowed", json.loads(b).get("ok") is True, b)
+        st, h, b = req("POST", "/api/fpv", H, body=b"log big")
+        check("fpv: output > 256 KB -> error object",
+              json.loads(b) == {"ok": False, "error": "output too large"}, b[:100])
+        st, h, b = req("POST", "/api/fpv", H, body=b"log fds")
+        check("fpv: no socket inherited by fpv", json.loads(b).get("sockets") == 0, b)
+        for body in (b"dvr format --yes", b"mode fpv"):
+            st, h, b = req("POST", "/api/fpv", H, body=body)
+            check(f"fpv: {body.decode()} allowed on the cable (lo)", st == 200 and json.loads(b).get("ok") is True, b)
 
         st, h, b = req("GET", "/dvr/rec_0003_00.mp4?dl=1")
         check("?dl=1 -> attachment", st == 200 and h.get("Content-Disposition", "").startswith("attachment"), h)
@@ -281,11 +427,31 @@ def main():
         check("list answers while a download is open", st == 200 and time.time() - t0 < 2)
         slow.close()
 
+        # > 2 GiB recording (sparse): sizes and Range offsets past 32 bits
+        huge = f"{d}/rec_0005_00.ts"
+        marker = b"far-away-bytes"
+        with open(huge, "wb") as f:
+            f.seek(3 << 30)
+            f.write(marker)
+        size = (3 << 30) + len(marker)
+        st, h, b = req("GET", "/api/list")
+        check("> 2 GiB: size listed", {x["name"]: x["size"] for x in json.loads(b)["files"]}.get("rec_0005_00.ts")
+              == size, b[:300])
+        st, h, b = req("HEAD", "/dvr/rec_0005_00.ts")
+        check("> 2 GiB: Content-Length", st == 200 and h.get("Content-Length") == str(size), h)
+        st, h, b = req("GET", "/dvr/rec_0005_00.ts", {"Range": f"bytes={3 << 30}-"})
+        check("> 2 GiB: Range past 2^31 and 2^32",
+              st == 206 and b == marker and h.get("Content-Range") == f"bytes {3 << 30}-{size - 1}/{size}", (st, h))
+        st, h, b = req("GET", "/dvr/rec_0005_00.ts", {"Range": "bytes=-4"})
+        check("> 2 GiB: suffix range", st == 206 and b == marker[-4:], st)
+        os.unlink(huge)
+
         p.terminate()
         _, err = p.communicate(timeout=5)
         check("no sanitizer report", b"ERROR: AddressSanitizer" not in err and b"runtime error" not in err,
               err[-400:])
         web_tests(d, outside, status, bbstatus, fake_fpv)
+        hotspot_tests(d, status, bbstatus, fake_fpv)
     finally:
         shutil.rmtree(d)
         shutil.rmtree(outside)
