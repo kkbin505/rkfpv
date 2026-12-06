@@ -143,7 +143,7 @@ frame_tap_scale|rkfpv||enum|1,2,4||2|video|Video|Frame tap size: 1 full, 2 half 
 osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
 dvr|rkfpv||bool|0|1|0|boot|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
 dvr_usb|rkfpv||bool|0|1|0|video|DVR|Record also when the board is on a PC (debug mode, preview). Off (default): no recording on the bench, Start in the DVR tab (fpv dvr start) still records by hand
-dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink/MSP telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
+dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
 dvr_arm_tail|rkfpv||int|0|60|5|venc|DVR|dvr_trigger = arm: keep recording this many seconds after disarm (landing, crash)
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card
@@ -155,8 +155,8 @@ dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 ho
 dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a power cut), ts = MPEG-TS; from the next file
 dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)
 blackbox|rkfpv||bool|0|1|0|video|DVR|Save the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL) as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow
-blackbox_baud|rkfpv||enum|1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
-blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink / MSP on UART3 also feeds the OSD
+blackbox_baud|rkfpv||enum|115200,230400,460800,500000,921600,1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
+blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink on UART3 also feeds the OSD
 EOF
 }
 
@@ -932,7 +932,7 @@ blackbox_selftest() {
 	[ "$rate" -le 250 ] || die "rate must be a number 0..250 (KB/s, 0 = full speed)"
 	bauds=${*:-1000000 1500000 2000000}
 	for b in $bauds; do
-		case "$b" in 115200|230400|460800|921600|1000000|1500000|2000000) ;;
+		case "$b" in 115200|230400|460800|500000|921600|1000000|1500000|2000000) ;;
 		*) die "unsupported baud rate $b" ;; esac
 	done
 	[ -c "$R$BB_DEV" ] || die "no $BB_DEV: UART4 is not enabled in this image's device tree"

@@ -257,7 +257,9 @@ rm -f "$T/root/etc/fpv/version"
 fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null
 check "blackbox settings written" "dvr_osd = 0|blackbox = 1|blackbox_baud = 2000000" \
 	"$(grep -E '^(dvr_osd|blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
-fpv set blackbox_baud 115200 > /dev/null 2>&1 && bad "blackbox_baud 115200 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set blackbox_baud 250000 > /dev/null 2>&1 && bad "blackbox_baud 250000 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set blackbox_baud 500000 > /dev/null && ok "blackbox_baud 500000 accepted" || bad "blackbox_baud 500000 rejected"
+fpv set blackbox_baud 2000000 > /dev/null
 fpv set dvr_trigger arm dvr_arm_tail 10 > /dev/null
 check "arm trigger settings written" "dvr_trigger = arm|dvr_arm_tail = 10" \
 	"$(grep -E '^(dvr_trigger|dvr_arm_tail) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
