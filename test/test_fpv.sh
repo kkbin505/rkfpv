@@ -46,6 +46,10 @@ check "release defaults: upright camera, OSD on, no remote commands" "flip = 0|o
 check "schema defaults match the files" "0 0 1 false" \
 	"$(fpv schema --json | python3 -c 'import json,sys; d={p["key"]:p["default"] for p in json.load(sys.stdin)["params"]}; print(d["mirror"], d["flip"], d["osd"], d["remote_enabled"])')"
 
+# dvr is read when rkfpv starts: `fpv restart` (video) applies it, no reboot
+check "dvr applies on a video restart" "video" \
+	"$(fpv schema --json | python3 -c 'import json,sys; print([p["apply"] for p in json.load(sys.stdin)["params"] if p["key"]=="dvr"][0])')"
+
 fpv set bitrate 4000 mcs_index 3 > /dev/null
 check "set bitrate" "bitrate = 4000" "$(fpv get bitrate)"
 check "set mcs_index" "mcs_index = 3" "$(fpv get mcs_index)"
