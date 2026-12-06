@@ -743,19 +743,21 @@ async function iqUpload(file) {
 // the third of the picture the box is in.
 
 const OSD_ELEMS = [
-  // name, label, longest text (sets the box width), sample shown on the wallpaper
-  ["mode", "Flight mode", "GUIDED NOGPS", "ACRO"],
-  ["armed", "Armed / disarmed", "DISARMED", "ARMED"],
-  ["rec", "Recording", "CARD FULL", "REC"],
-  ["timer", "Flight timer", "T 00:00", "T 03:12"],
-  ["temp", "CPU temperature", "CPU 100C", "CPU 52C"],
-  ["battery", "Battery V / A / %", "25.2V 123.4A 100%", "16.4V 12.3A 78%"],
-  ["mah", "Used capacity", "12345 mAh", "1234 mAh"],
-  ["video", "Resolution / fps", "2304x1296 120fps", "1280x720 30fps"],
-  ["uplink", "Uplink RSSI / LQ", "UL -100dBm 100%", "UL -48dBm 98%"],
-  ["lq", "RC link quality", "LQ 100%", "LQ 99%"],
-  ["cross", "Crosshair", "+", "+"],
+  // name, longest text (sets the box width), sample shown on the wallpaper;
+  // the label is the language file's osd.el.<name>
+  ["mode", "GUIDED NOGPS", "ACRO"],
+  ["armed", "DISARMED", "ARMED"],
+  ["rec", "CARD FULL", "REC"],
+  ["timer", "T 00:00", "T 03:12"],
+  ["temp", "CPU 100C", "CPU 52C"],
+  ["battery", "25.2V 123.4A 100%", "16.4V 12.3A 78%"],
+  ["mah", "12345 mAh", "1234 mAh"],
+  ["video", "2304x1296 120fps", "1280x720 30fps"],
+  ["uplink", "UL -100dBm 100%", "UL -48dBm 98%"],
+  ["lq", "LQ 100%", "LQ 99%"],
+  ["cross", "+", "+"],
 ];
+const osdLabel = (n) => t(`osd.el.${n}`);
 const osd = { pos: {}, drag: null };
 
 function osdParse(s) {
@@ -790,9 +792,7 @@ function osdGeom() {
 function osdBg(here) {
   const stage = $("#osdStage");
   stage.classList.toggle("live", here);
-  $("#osdBgNote").textContent = here
-    ? "Live preview: the OSD you see is the one the board draws; the outlines are what you drag."
-    : "No preview: wallpaper with sample values. Press ▶ Preview (board on USB) to see the real picture here.";
+  $("#osdBgNote").textContent = t(here ? "osd.bgLive" : "osd.bgWallpaper");
 }
 
 function renderOsd() {
@@ -805,15 +805,16 @@ function renderOsd() {
   $("#osdOff").hidden = state.values.osd === "1";
   const list = $("#osdItems");
   list.innerHTML = "";
-  for (const [n, label] of OSD_ELEMS) {
+  for (const [n] of OSD_ELEMS) {
+    const label = osdLabel(n);
     const l = document.createElement("label");
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = osd.pos[n].on;
     cb.onchange = () => { osd.pos[n].on = cb.checked; osdDraw(); osdApply(); };
-    const t = document.createElement("span");
-    t.textContent = label;
-    l.append(cb, t);
+    const span = document.createElement("span");
+    span.textContent = label;
+    l.append(cb, span);
     list.appendChild(l);
   }
   placeCanvas();
@@ -825,7 +826,8 @@ function osdDraw() {
   const sw = stage.clientWidth, s = sw / g.w;
   if (!sw) return;
   boxes.innerHTML = "";
-  for (const [n, label, longest, sample] of OSD_ELEMS) {
+  for (const [n, longest, sample] of OSD_ELEMS) {
+    const label = osdLabel(n);
     const p = osd.pos[n];
     if (!p.on) continue;
     const b = document.createElement("div");
@@ -921,16 +923,14 @@ async function osdApply() {
   }
   state.values.osd_layout = v;
   state.schema.forEach((p) => { if (p.key === "osd_layout") p.value = v; });
-  $("#osdInfo").textContent = r.fpv_running || pv.on
-    ? "Saved and applied: the board redraws the OSD within a second."
-    : "Saved. FPV is not running: used when it starts.";
+  $("#osdInfo").textContent = t(r.fpv_running || pv.on ? "osd.savedLive" : "osd.savedOff");
   if (osdAgain) { osdAgain = false; osdApply(); }
 }
 
 $("#osdStage").onpointermove = osdDragMove;
 $("#osdStage").onpointerup = $("#osdStage").onpointercancel = osdDragEnd;
 $("#osdReset").onclick = () => {
-  if (!confirm("Put every OSD element back to its default place and turn them all on?")) return;
+  if (!confirm(t("osd.resetConfirm"))) return;
   osd.pos = osdDefault();
   state.values.osd_layout = osdString();
   renderOsd();

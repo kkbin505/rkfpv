@@ -125,21 +125,19 @@ sudo udevadm control --reload-rules</pre>
     </div>
 
     <section id="tab-osd" class="tab" hidden>
-      <div id="osdOld" class="box warnbox" hidden>
-        This board's firmware has no OSD layout setting (<code>osd_layout</code>). Update the board to move OSD elements.
-      </div>
+      <div id="osdOld" class="box warnbox" hidden data-i18n-html="osd.old.html"></div>
       <div id="osdOff" class="box warnbox" hidden>
-        The OSD is off on the board (<code>osd = 0</code>), so the picture has none.
-        <button id="osdOn" class="primary">Turn the OSD on</button>
+        <span data-i18n-html="osd.off.html"></span>
+        <button id="osdOn" class="primary" data-i18n="osd.turnOn"></button>
       </div>
       <div class="osdWrap">
         <div class="box osdList">
-          <h3>Elements</h3>
+          <h3 data-i18n="osd.elements"></h3>
           <div id="osdItems"></div>
           <div class="row">
-            <button id="osdReset" class="ghost">Default layout</button>
+            <button id="osdReset" class="ghost" data-i18n="osd.reset"></button>
           </div>
-          <p class="sub">Tick to show, drag on the picture to move. Each change is saved on the board at once and shows live in the preview while FPV or the preview runs.</p>
+          <p class="sub" data-i18n="osd.help"></p>
           <p id="osdInfo" class="sub"></p>
         </div>
         <div class="osdStageBox">
