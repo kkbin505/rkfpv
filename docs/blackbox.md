@@ -53,7 +53,7 @@ fpv set dvr_trigger arm dvr_arm_tail 5
 
 - `always`（默认）：FPV 一启动就录，按 `dvr_segment` 分段；开了黑匣子时每次解锁照样开新文件。
 - `arm`：只从解锁录到上锁后 `dvr_arm_tail` 秒（默认 5 秒，留住降落和炸机画面）。解锁前没有画面（板子内存不够做预录）。
-- 解锁信号来自黑匣子日志头（`blackbox = 1`）；没开黑匣子时来自遥测的 armed 标志（MAVLink，或 `fc_protocol msp`），这时没有 `.sync`。从遥测触发需要 rkfpv 启动时就是 `dvr_trigger = arm`（改了以后 `fpv restart video`）。
+- 解锁信号来自黑匣子日志头（`blackbox = 1`）；没开黑匣子时来自 MAVLink 遥测的 armed 标志，这时没有 `.sync`。（MSP 遥测这一版还不支持。）从遥测触发需要 rkfpv 启动时就是 `dvr_trigger = arm`（改了以后 `fpv restart video`）。
 - **Betaflight 的 `blackbox_mode` 要用 `NORMAL`**（只在解锁时记录）。`ALWAYS` 一上电就发日志头，那时板子还没启动完，头会丢，这一整段日志都存不下来，也触发不了录像。
 
 ## 接线
@@ -132,7 +132,7 @@ test/bb_hil.sh
 - **飞行模式：** 和 Betaflight 自己的 MAVLink 一样显示：ANGLE / HORIZON 显示 `STABILIZE`，其他显示 `ACRO`，GPS 救援显示 `RTL`。
 - **mAh** 是 bblog 用电流积分算出来的，每次解锁从 0 开始，不是飞控里的值。
 - **检查：** 解锁后 `fpv blackbox status` 里的 `decoded:` 一行显示解码的帧数、损坏帧数和当前电压等。`corrupt` 应该是 0 或很小。
-- UART3 上同时接了 MAVLink / MSP 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
+- UART3 上同时接了 MAVLink 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
 
 ## 命令
 ```sh
