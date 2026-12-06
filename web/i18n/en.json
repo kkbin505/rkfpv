@@ -199,6 +199,7 @@
  "hs.info": "BOOT button {sw} (hold 2 s) · network {ssid} · password {pass} · channel {ch}",
  "hs.ssidLater": "(created on first use)",
  "hs.clients": " · {n} client(s) · http://{addr}/",
+ "hs.usbOnly": "Only over the USB cable, not from the WiFi hotspot.",
  "iq.fallback": "FALLBACK: stock in use",
  "iq.custom": "custom IQ",
  "iq.stock": "stock IQ",

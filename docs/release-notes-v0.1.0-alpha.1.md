@@ -42,10 +42,10 @@ The images ship OpenIPC's default wfb-ng key pair so that every OpenIPC ground s
 - Web configurator served by the board at http://10.0.0.1/ (USB cable or hotspot), also as a PWA on GitHub Pages; live preview, settings, OSD layout editor, DVR download, presets, backup / restore.
 - OSD (on by default), MAVLink telemetry bridge, Betaflight blackbox logging and blackbox OSD.
 - DVR to the TF card.
-- Video watchdog: rkfpv is restarted if it stops or frames stop. Bad values in `/etc/rkfpv.conf` are logged and ignored instead of stopping the video; `sensor` / `size` / `fps` are cross-checked.
+- Video watchdog: rkfpv is restarted if it stops or frames stop for 3 s. Bad lines in `/etc/rkfpv.conf` are logged and ignored (the setting keeps its default) instead of stopping the video; a `sensor` / `size` / `fps` combination that does not fit falls back to 720p30.
 - Defaults: camera upright (`mirror = 0`, `flip = 0`; set both to 1 for an upside-down mount), OSD on.
 - Hotspot password: 12+ random characters generated on the first boot, shown by `fpv hotspot status` over USB and in the web page.
-- Hardening: SSH and ADB over TCP are disabled in the images (ADB over the USB cable stays); radio commands off by default and limited to get / status / log / set / restart / version / schema, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`.
+- Hardening: SSH and ADB over TCP are disabled in the images (ADB over the USB cable stays); radio commands off by default and limited to get / status / log / set / restart / version / schema, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Formatting the card and Boot mode "Always FPV" work only over the USB cable, not from the WiFi hotspot.
 - Mini B: system on the NAND (rootfs 106 MB, userdata 16 MB).
 
 ## Tested on hardware

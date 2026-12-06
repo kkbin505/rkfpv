@@ -109,7 +109,7 @@ All signal pins are 3.3 V. Pin numbers count the way [blackbox.md](blackbox.md) 
 
 At power-up the board waits up to 10 seconds for a PC before it starts FPV. **Every FPV and hotspot start transmits: antennas on first.**
 
-If the video program stops or frames stop arriving, the board restarts it on its own (video watchdog). A bad value in `/etc/rkfpv.conf` no longer stops the video: it is logged (`fpv log rkfpv`) and ignored.
+If the video program stops, or frames stop arriving for 3 s, the board restarts it on its own (video watchdog). A bad line in `/etc/rkfpv.conf` no longer stops the video: it is logged (`fpv log rkfpv`) and the setting keeps its default. A `size` / `fps` / `sensor` combination that does not fit falls back to 1280x720, 30 fps, sensor auto (also logged).
 
 **Hotspot:**
 
@@ -136,6 +136,8 @@ The Status tab shows the firmware version, the mode, the board temperature and t
 1. Antennas on, board in FPV mode: hold **BOOT** for 2 s.
 2. Join the WiFi network **rkfpv-XXXX**. The network name and a random password (12 or more characters) are created on the first boot. Find them in the configurator's Status tab over USB, or with `fpv hotspot status` (`adb shell`).
 3. Open **http://10.0.0.1/**. You can change settings, watch live video and download recordings. (`http://10.0.0.1/recordings` is a lighter page with only the recordings.)
+
+Two things work only over the USB cable, not from the hotspot: **formatting the card** and **Boot mode → Always FPV**. The page disables those buttons on the hotspot.
 
 <!-- PHOTO: phone screenshot of the configurator over the hotspot. Save as docs/img/quickstart/web-phone.png -->
 

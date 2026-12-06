@@ -20,6 +20,7 @@ const state = {
   log: "rkfpv",
   pollTimer: null,
   txpowerKey: "",    // txpower_<card> of the adapter in use (from status)
+  overHotspot: false, // connected over the WiFi hotspot (status mode): no always-FPV, no card format
 };
 
 const NON_FORM_TABS = ["status", "live", "osd", "image", "dvr", "presets", "logs", "cli"];
@@ -218,6 +219,10 @@ async function refreshStatus() {
     return;
   }
   setBadge(s.mode);
+  // over the WiFi hotspot the board refuses always-FPV and formatting the
+  // card (only over the USB cable): do not offer them there
+  state.overHotspot = s.mode === "hotspot";
+  hotspotLimits();
   if ((s.txpower_key || "") !== state.txpowerKey) {
     state.txpowerKey = s.txpower_key || "";
     if (state.tab === "Radio") renderForm("Radio");   // move the "in use" tag
@@ -250,6 +255,15 @@ async function refreshStatus() {
     (s.version ? "\n" + t("status.version", { v: s.version }) : "");
 
   $$("#bootMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === s.override));
+}
+
+function hotspotLimits() {
+  const fpvBtn = $('#bootMode button[data-mode="fpv"]');
+  fpvBtn.disabled = !!state.overHotspot;
+  fpvBtn.title = state.overHotspot ? t("hs.usbOnly") : "";
+  const fmt = $("#dvrFormat");
+  fmt.disabled = !!state.overHotspot;
+  fmt.title = state.overHotspot ? t("hs.usbOnly") : "";
 }
 
 async function setBootMode(mode) {
@@ -957,11 +971,12 @@ async function refreshDvr() {
   badge.className = "recbadge" + (r.state === "recording" || r.state === "waiting" ? " rec"
     : ["full", "error", "no-card", "unformatted"].includes(r.state) ? " warn" : "");
   $("#dvrFormat").hidden = r.state !== "unformatted";
+  hotspotLimits();
   const rec = r.state === "recording" || r.state === "waiting";
   btn.textContent = t(rec ? "dvr.stop" : "dvr.start");
   btn.disabled = !r.fpv_running || r.state === "no-card" || r.state === "unformatted";
   $("#dvrFile").textContent = rec && r.file !== "-" ? r.file : "";
-  $("#dvrSub").textContent = r.state === "unformatted" ? t("dvr.unformatted")
+  $("#dvrSub").textContent = r.state === "unformatted" ? t("dvr.unformatted") + (state.overHotspot ? " " + t("hs.usbOnly") : "")
     : !r.fpv_running ? t("dvr.fpvOff")
     : rec ? t("dvr.written", { mb: fmtMB(+r.bytes) }) + (+r.drops ? t("dvr.drops", { n: r.drops }) : "") +
       (r.mem_avail_kb ? t("dvr.ram", { mb: (r.mem_avail_kb / 1024).toFixed(1) }) : "")

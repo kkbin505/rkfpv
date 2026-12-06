@@ -174,7 +174,7 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 
 ### 视频看门狗和配置检查
 
-rkfpv 退出或者不再出帧时，会被自动重启。`/etc/rkfpv.conf` 里的错误值不会再让视频起不来：记进日志（`fpv log rkfpv`）然后忽略。`sensor`、`size`、`fps` 会互相检查：60 fps 需要 `sensor = 1152x648` 加 `size = 1152x648`（见 [docs/sc3336-60fps.md](docs/sc3336-60fps.md)）。
+rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出码 0 = 正常停止，1 = 启动失败，3 = 不出帧）。`/etc/rkfpv.conf` 里的错误行不会再让视频起不来：记进日志（`fpv log rkfpv`），该项用默认值。`sensor`、`size`、`fps` 会互相检查：60 fps 需要 `sensor = 1152x648` 加 `size = 1152x648`（见 [docs/sc3336-60fps.md](docs/sc3336-60fps.md)），组合不对时退回 1280x720、30 fps、sensor auto。`dvr_size` 比传感器模式大时退回录图传那一路。`sensor = auto` 会把传感器切回 2304x1296 全幅模式，从 60 fps 改回来不用重启板子。
 
 默认 `mirror = 0`、`flip = 0`（摄像头正装）；摄像头倒装时两个都设成 1。OSD 默认打开（`osd = 1`）。
 
@@ -202,6 +202,7 @@ rkfpv 退出或者不再出帧时，会被自动重启。`/etc/rkfpv.conf` 里�
 - **按住 BOOT 约 2 秒**：视频和 wfb 停止，WiFi 网卡变成 WPA2 热点（`rkfpv-XXXX`，第一次开机时生成名称和 12 位以上的随机密码；USB 线连着时在网页 Status 页或者 `fpv hotspot status` 里能看到），板子地址是 10.0.0.1。网卡要接着天线。
   - 手机或电脑连上热点后，浏览器打开 `http://10.0.0.1/`，就是板子自带的完整配置网页：所有设置都能改，Live 页有实时画面（预览这次不录像），DVR 页可以下载、删除录像。只看录像的简单页面在 `http://10.0.0.1/recordings`。
   - 也可以用网页版（https://kkbin505.github.io/rkfpv/app/ ，先在有网时安装到主屏幕）。
+  - 热点上不能格式化录像卡，也不能把开机模式设成“总是 FPV”（板子会拒绝，网页上这两个按钮是灰的）：这两项只能用 USB 线。
   - 电脑上的 `rkfpvconf.py` 选 **WiFi hotspot** 也一样能改设置、下载录像。
 - **再按住 BOOT 约 2 秒**：回到 FPV（wfb 图传 + 录像）。
 - 每次按住只切换一次，松开后才算下一次。开机过程中按键不起作用；上电时按住 BOOT 会进入烧录（maskrom）模式，不要这样做。板子接在电脑上（调试模式）时按键也不起作用。
@@ -260,7 +261,7 @@ sensor → ISP ─ 主通路 VI 0 (1920x1080) → VENC 1 (H.265 VBR 8 Mbit/s, GO
 - **Mini B / Pro**：录像用卡槽里的 TF 卡，**不会自动格式化**。新卡先格式化一次：网页 DVR 页的 **Format card**，或者 `fpv dvr format --yes`（会清空整张卡）。卡要在上电前插好（Pro 上电后再插的卡认不到；Mini B 用的是同类设备树，应该一样，还没验证）。Mini B 不要用装过系统的卡：可启动的卡会抢在 NAND 前面启动。
 - **格式**：默认 fMP4（分段 MP4），断电后文件仍能播放，最多丢最后 1～2 秒；也可以选 TS。复用 SDK 的 `librkmuxer`，rkipc 录像用的也是它。
 - **切文件**：默认每 10 分钟一个文件，到时间后在下一个关键帧切换。文件名是 `rec_会话_序号.mp4`，例如 `rec_0003_01.mp4`。板子没有实时时钟，所以每次开始录像算一个新会话，会话号递增。
-- **空间**：卡上剩余空间少于 `dvr_min_free` 时，自动删除最旧的录像（`dvr_overwrite = 1`），或者停止录像（`= 0`）。
+- **空间**（`dvr_min_free` 最多取卡容量的一半）：卡上剩余空间少于 `dvr_min_free` 时，自动删除最旧的录像（`dvr_overwrite = 1`），或者停止录像（`= 0`）。
 - **控制**：`dvr = 1` 时开机自动录像；`fpv dvr start|stop`，或者配置工具 DVR 页的按钮，随时开始或停止。
 - **取文件不用拔卡**：板子接电脑开机进入调试模式，DVR 分区同样会挂载。在配置工具的 DVR 页点 **Download**，或者手动执行 `adb pull /mnt/dvr/rec_0003_01.mp4`。
 

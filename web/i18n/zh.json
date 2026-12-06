@@ -199,6 +199,7 @@
  "hs.info": "BOOT 键 {sw}（按住 2 秒） · 网络 {ssid} · 密码 {pass} · 信道 {ch}",
  "hs.ssidLater": "（第一次使用时生成）",
  "hs.clients": " · {n} 个设备 · http://{addr}/",
+ "hs.usbOnly": "只能通过 USB 线操作，热点上不行。",
  "iq.fallback": "已退回：正在用出厂版",
  "iq.custom": "修改版 IQ",
  "iq.stock": "出厂版 IQ",
