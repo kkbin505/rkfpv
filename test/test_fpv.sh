@@ -12,6 +12,8 @@ if [ $# -eq 0 ]; then
 		echo "== $sh"
 		"$0" "$sh" || rc=1
 	done
+	# S99fpv: video watchdog, hotspot / link failure paths
+	"$HERE/test/test_s99fpv.sh" || rc=1
 	exit $rc
 fi
 SH=$1

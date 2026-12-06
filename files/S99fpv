@@ -7,6 +7,7 @@
 #     work; FPV link is not started (debug mode). The PC gets an address
 #     by DHCP and the configurator is at http://10.0.0.1/ (usb_net_start)
 # Override: touch /userdata/fpv.force (always FPV) or /userdata/fpv.off (never).
+# A link that cannot start (no usable WiFi card) always ends in debug mode.
 
 # Rockchip env: LD_LIBRARY_PATH for /oem/usr/lib, PATH for /oem/usr/bin
 [ -f /etc/profile.d/RkEnv.sh ] && . /etc/profile.d/RkEnv.sh
@@ -360,21 +361,68 @@ EOF
 	return 1
 }
 
-hotspot_on() {
-	if [ "$(cat "$MODE_STATUS" 2>/dev/null)" = debug ]; then
-		log "hotspot: button ignored, USB is on a PC (debug mode)"
+# The link could not come up (no usable WiFi card, channel refused): USB
+# back to device mode so ADB and the web configurator work. The board must
+# never end up with neither video nor ADB.
+debug_fallback() {
+	log "$1: debug mode instead (ADB + http://$HS_ADDR/ on USB)"
+	stop_video
+	/usr/bin/wfb.sh stop
+	set_mode debug
+	if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ]; then back_to_device; fi
+	usb_net_start
+}
+
+# wfb.sh start, else debug_fallback; 0 = the link runs
+link_up() {
+	/usr/bin/wfb.sh start && return 0
+	debug_fallback "wfb: link did not start"
+	return 1
+}
+
+# hotspot_restore <mode before>: the hotspot did not come up, go back
+hotspot_restore() {
+	hotspot_stop_services
+	ip addr flush dev "$WLAN" 2>/dev/null
+	ip link set "$WLAN" down 2>/dev/null
+	if [ "$1" = off ]; then
+		# boot override fpv.off: no FPV, the port goes back to the PC side
+		log "hotspot: back to debug mode (fpv.off)"
+		set_mode off
+		if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ]; then back_to_device; fi
+		usb_net_start
 		return 0
 	fi
+	log "hotspot: back to FPV"
+	# the link's regulatory domain again, not the hotspot's country
+	iw reg set 00 2>/dev/null
+	iw dev "$WLAN" set type monitor 2>/dev/null
+	if link_up; then
+		start_video
+		set_mode fpv
+	fi
+}
+
+hotspot_on() {
+	prev=$(cat "$MODE_STATUS" 2>/dev/null)
+	case "$prev" in
+	debug)
+		log "hotspot: button ignored, USB is on a PC (debug mode)"
+		return 0 ;;
+	hotspot)
+		return 0 ;;
+	esac
 	set_mode switching
 	log "hotspot: on"
 	stop_video                      # closes the DVR file cleanly
 	/usr/bin/wfb.sh stop
+	[ "$prev" = off ] && usb_net_stop
 	if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ] && [ "$(cat "$USB_ROLE")" != host ]; then
 		echo host > "$USB_ROLE"
 	fi
 	if ! /usr/bin/wfb.sh adapter; then
-		log "hotspot: no WiFi adapter, staying in FPV"
-		set_mode fpv
+		log "hotspot: no WiFi adapter"
+		hotspot_restore "$prev"
 		return 1
 	fi
 	hotspot_defaults
@@ -395,8 +443,8 @@ hotspot_on() {
 	# on the wrong band can damage the card's amplifier.
 	if ! hostapd_start "$ch" "$ssid" "$pass" "$cc"; then
 		log "hotspot: no access point on channel $ch: $(tail -n 2 /tmp/hostapd-fpv.log 2>/dev/null | tr '\n' ' ')"
-		log "hotspot: the driver refused channel $ch, back to FPV (see iw list: 'no IR' channels cannot host an access point)"
-		hotspot_off
+		log "hotspot: the driver refused channel $ch (see iw list: 'no IR' channels cannot host an access point)"
+		hotspot_restore "$prev"
 		return 1
 	fi
 	# captive portal: every DNS name resolves to the board, so the phone's
@@ -435,10 +483,14 @@ hotspot_off() {
 	sleep 1
 	ip addr flush dev "$WLAN" 2>/dev/null
 	ip link set "$WLAN" down 2>/dev/null
+	# the link's regulatory domain again, not the hotspot's country
+	iw reg set 00 2>/dev/null
 	iw dev "$WLAN" set type monitor 2>/dev/null
-	/usr/bin/wfb.sh start               # monitor mode, channel, TX power
-	start_video
-	set_mode fpv
+	# monitor mode, channel, TX power; no link -> debug mode
+	if link_up; then
+		start_video
+		set_mode fpv
+	fi
 }
 
 # ---- USB cable (debug mode) ----------------------------------------------
@@ -529,7 +581,9 @@ start() {
 		log "no USB role switch found, USB stays as is"
 	fi
 
-	/usr/bin/wfb.sh start
+	# fpv.force, or a card that does not work: debug mode instead of a board
+	# with no link and no ADB
+	link_up || return 0
 	start_video
 	set_mode fpv
 }

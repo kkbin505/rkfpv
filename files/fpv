@@ -695,7 +695,7 @@ cmd_mode() {
 	[ -e "$USERDATA/fpv.off" ] && m=debug
 	[ -e "$USERDATA/fpv.force" ] && m=fpv
 	note=
-	[ "$m" = fpv ] && note="FPV starts at every boot even with a PC attached: ADB will NOT come up. Undo over ssh/serial with 'fpv mode auto'."
+	[ "$m" = fpv ] && note="FPV starts at every boot even with a PC attached: ADB comes up only when no WiFi card works. Undo with 'fpv mode auto' (serial console, or unplug the WiFi card)."
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":true,"mode":"%s","note":"%s"}\n' "$m" "$note"
 	else
