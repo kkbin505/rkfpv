@@ -43,6 +43,8 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_bitrate_kbps = 8000;
 	c->dvr_gop = 30;        /* 1 s: fMP4 fragment and seek granularity */
 	c->dvr_osd = 1;
+	c->dvr_trigger = 0;
+	c->dvr_arm_tail = 5;
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */
 	c->blackbox_baud = 1500000;
 
@@ -169,6 +171,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		if (!strcmp(val, "vbr")) { c->dvr_rc = RC_VBR; return 0; }
 		return -1;
 	}
+	if (!strcmp(key, "dvr_trigger")) {
+		if (!strcmp(val, "always")) { c->dvr_trigger = 0; return 0; }
+		if (!strcmp(val, "arm")) { c->dvr_trigger = 1; return 0; }
+		return -1;
+	}
 	if (!strcmp(key, "dvr_format")) {
 		if (!strcmp(val, "mp4")) { c->dvr_ts = 0; return 0; }
 		if (!strcmp(val, "ts")) { c->dvr_ts = 1; return 0; }
@@ -211,6 +218,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_bitrate", dvr_bitrate_kbps, 500, 50000);
 	INT_KEY("dvr_gop", dvr_gop, 1, 600);
 	INT_KEY("dvr_osd", dvr_osd, 0, 1);
+	INT_KEY("dvr_arm_tail", dvr_arm_tail, 0, 60);
 	INT_KEY("blackbox", blackbox, 0, 1);
 	INT_KEY("blackbox_baud", blackbox_baud, 115200, 2000000);
 	return -1;
@@ -265,7 +273,7 @@ void config_print(const rkfpv_config_t *c)
 		"rkfpv: %dx%d@%d vi_chn=%d iq=%s mirror=%d flip=%d\n"
 		"rkfpv: h265 %s %d kbps (max %d) gop=%d stat=%ds slice=%d ir=%d\n"
 		"rkfpv: rtp -> %s:%d pkt_size=%d pt=%d preview=%d\n"
-		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB\n"
+		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB trigger=%s tail=%ds\n"
 		"rkfpv: dvr stream %s %dx%d %s %d kbps gop=%d\n",
 		c->width, c->height, c->fps, c->vi_chn,
 		c->iq_dir[0] ? c->iq_dir : "(none)", c->mirror, c->flip,
@@ -273,7 +281,7 @@ void config_print(const rkfpv_config_t *c)
 		c->max_bitrate_kbps, c->gop, c->stat_time, c->slice_bytes,
 		c->intra_refresh, c->dst_ip, c->dst_port, c->pkt_size, c->pt, c->preview_port,
 		c->dvr, c->dvr_dir, c->dvr_segment, c->dvr_min_free, c->dvr_overwrite,
-		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb,
+		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb, c->dvr_trigger ? "arm" : "always", c->dvr_arm_tail,
 		c->dvr_width ? "own" : "= link", c->dvr_width, c->dvr_height,
 		c->dvr_rc == RC_CBR ? "cbr" : "vbr", c->dvr_bitrate_kbps, c->dvr_gop);
 }

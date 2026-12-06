@@ -38,12 +38,17 @@ struct dvr {
 	volatile int want_rec;
 	volatile int gen;               /* bumped by every dvr_start */
 	volatile int want_idr;
+	volatile int split;             /* dvr_arm: new file at the next keyframe */
+	volatile int hold;              /* armed: no time-based segments */
+	volatile unsigned opened;       /* files opened */
 
 	/* writer state */
 	void *h;
 	char cur[256];
 	int seen_gen, need_session, session, seg;
 	int64_t seg_start, last_flush, last_space, wait_since, err_at;
+	int64_t file_start;             /* pts of the current file's first frame */
+	int64_t hold_since;             /* pts when the hold began, -1: not yet seen */
 	volatile int state;
 	volatile unsigned long long drops, bytes;
 	volatile long long free_mb;
@@ -75,8 +80,9 @@ static int parse_name(const char *name, int *session, int *seg)
 	if (sscanf(name, "rec_%d_%d.%7s%n", &s, &g, ext, &n) != 3 || name[n] != '\0')
 		return 0;
 	/* .bbl: bblog's flight-controller blackbox log, named after the
-	 * recording it goes with; shares its age and is deleted with it */
-	if (strcmp(ext, "mp4") && strcmp(ext, "ts") && strcmp(ext, "bbl"))
+	 * recording it goes with, and .sync, where in that recording each log
+	 * starts; they share its age and are deleted with it */
+	if (strcmp(ext, "mp4") && strcmp(ext, "ts") && strcmp(ext, "bbl") && strcmp(ext, "sync"))
 		return 0;
 	*session = s;
 	*seg = g;
@@ -113,7 +119,8 @@ static int find_oldest(const dvr_t *d, char *out, size_t n)
 			continue;
 		if (d->h && !strcmp(e->d_name, cur))
 			continue;
-		if (!d->need_session && s == d->session && strstr(e->d_name, ".bbl"))
+		if (!d->need_session && s == d->session &&
+		    (strstr(e->d_name, ".bbl") || strstr(e->d_name, ".sync")))
 			continue;
 		if (!found || s < bs || (s == bs && g < bg)) {
 			bs = s;
@@ -186,7 +193,9 @@ static int open_segment(dvr_t *d, int64_t pts)
 		return -1;
 	}
 	fprintf(stderr, "dvr: recording %s\n", d->cur);
-	d->seg_start = d->last_flush = d->last_space = pts;
+	d->seg_start = d->last_flush = d->last_space = d->file_start = pts;
+	d->split = 0;
+	d->opened++;
 	d->wait_since = -1;
 	d->state = ST_REC;
 	d->err[0] = '\0';
@@ -212,8 +221,16 @@ static void handle_control(dvr_t *d)
 	}
 }
 
+/* armed: time-based segments wait, for at most DVR_HOLD_MAX_S */
+static int held(dvr_t *d, int64_t pts)
+{
+	return d->hold && pts - d->hold_since < (int64_t)DVR_HOLD_MAX_S * US;
+}
+
 static void handle_frame(dvr_t *d, const uint8_t *data, size_t len, int64_t pts, int key)
 {
+	if (d->hold && d->hold_since < 0)
+		d->hold_since = pts;            /* the hold counts from the first frame after arm */
 	if (!d->want_rec || d->state == ST_STOPPED)
 		return;
 	if (d->state == ST_FULL)
@@ -235,7 +252,12 @@ static void handle_frame(dvr_t *d, const uint8_t *data, size_t len, int64_t pts,
 		}
 		if (open_segment(d, pts) < 0)
 			return;
-	} else if (pts - d->seg_start >= (int64_t)d->cfg.segment_s * US) {
+	} else if (d->split && key) {           /* armed: this flight gets its own file */
+		close_file(d);
+		d->seg++;
+		if (open_segment(d, pts) < 0)
+			return;
+	} else if (pts - d->seg_start >= (int64_t)d->cfg.segment_s * US && !held(d, pts)) {
 		if (key) {
 			close_file(d);
 			d->seg++;
@@ -483,12 +505,52 @@ void dvr_start(dvr_t *d)
 	pthread_mutex_unlock(&d->lock);
 }
 
+void dvr_arm(dvr_t *d, int start)
+{
+	if (!d)
+		return;
+	pthread_mutex_lock(&d->lock);
+	if (!d->want_rec && start) {
+		d->gen++;               /* a new session, as dvr_start */
+		d->want_rec = 1;
+		d->drop_until_key = 1;
+	} else if (d->want_rec)
+		d->split = 1;
+	if (d->want_rec) {
+		d->want_idr = 1;
+		d->hold = 1;
+		d->hold_since = -1;
+	}
+	pthread_cond_signal(&d->cond);
+	pthread_mutex_unlock(&d->lock);
+}
+
+void dvr_disarm(dvr_t *d)
+{
+	if (!d)
+		return;
+	pthread_mutex_lock(&d->lock);
+	d->hold = 0;
+	pthread_mutex_unlock(&d->lock);
+}
+
+int dvr_recording(dvr_t *d)
+{
+	return d && d->want_rec;
+}
+
+unsigned dvr_files_opened(dvr_t *d)
+{
+	return d ? d->opened : 0;
+}
+
 void dvr_stop(dvr_t *d)
 {
 	if (!d)
 		return;
 	pthread_mutex_lock(&d->lock);
 	d->want_rec = 0;
+	d->split = d->hold = 0;
 	pthread_cond_signal(&d->cond);
 	pthread_mutex_unlock(&d->lock);
 }
@@ -521,8 +583,11 @@ void dvr_status(dvr_t *d, char *buf, size_t n)
 	}
 	const char *cur = strrchr(d->cur, '/');
 	cur = cur ? cur + 1 : d->cur;
-	snprintf(buf, n, "state=%s file=%s bytes=%llu drops=%llu free_mb=%lld%s%s",
-		 ST_NAME[d->state], d->h ? cur : "-", d->bytes, d->drops, d->free_mb,
+	char start[32] = "";
+	if (d->h)
+		snprintf(start, sizeof start, " start_us=%lld", (long long)d->file_start);
+	snprintf(buf, n, "state=%s file=%s bytes=%llu drops=%llu free_mb=%lld%s%s%s",
+		 ST_NAME[d->state], d->h ? cur : "-", d->bytes, d->drops, d->free_mb, start,
 		 d->err[0] ? " error=" : "", d->err[0] ? d->err : "");
 	/* spaces in the error text would break key=value parsing */
 	for (char *p = strstr(buf, "error="); p && *p; p++)

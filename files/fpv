@@ -130,6 +130,8 @@ frame_tap|rkfpv||bool|0|1|0|video|Video|Grey copy of the camera picture in share
 frame_tap_fps|rkfpv||int|1|30|10|video|Video|Frame tap: pictures per second
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Video|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
 dvr|rkfpv||bool|0|1|0|boot|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
+dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink/MSP telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
+dvr_arm_tail|rkfpv||int|0|60|5|venc|DVR|dvr_trigger = arm: keep recording this many seconds after disarm (landing, crash)
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card
 dvr_overwrite|rkfpv||bool|0|1|1|venc|DVR|When full: 1 = delete the oldest recordings, 0 = stop recording
@@ -705,7 +707,7 @@ dvr_format() {
 }
 
 valid_rec_name() {
-	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl)$'
+	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$'
 }
 
 # key=value from bblog's status line ("state=logging file=... bytes=...")
@@ -755,9 +757,9 @@ dvr_cmd() {
 		cur=$(running rkfpv && dvr_field file)
 		bb=$(bb_busy)
 		# newest first: session, then segment, numerically; a segment's
-		# blackbox log (.bbl) right after its video
-		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl)$/ { print $5, $9 }' \
-			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "bbl" ? 0 : 1), $1, $2 }' | sort -r)
+		# blackbox log (.bbl) and its sync file right after its video
+		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$/ { print $5, $9 }' \
+			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "sync" ? 0 : a[4] == "bbl" ? 1 : 2), $1, $2 }' | sort -r)
 		set -- $(dvr_space)
 		total=${1:-0}; free=${2:-0}
 		if [ "$JSON" = 1 ]; then
@@ -820,16 +822,18 @@ blackbox_status() {
 	[ "$en" = 1 ] && st=stopped
 	running bblog && st=$(bb_field state)
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s"}\n' \
+		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s","offset_ms":"%s"}\n' \
 			"$([ "$en" = 1 ] && echo true || echo false)" "$baud" "$st" "$(bb_field file)" \
 			"$(bb_field log_bytes)" "$(bb_field bytes)" "$(bb_field logs)" "$(bb_field dropped)" \
-			"$(bb_field errors)" "$(bb_field why)"
+			"$(bb_field errors)" "$(bb_field why)" "$(bb_field offset_ms)"
 	else
 		echo "blackbox: $st (blackbox = ${en:-0}, $BB_DEV @ $baud)"
 		if running bblog; then
 			why=$(bb_field why)
 			echo "file:     $(bb_field file)${why:+ (not saved: $why)}"
 			echo "logs:     $(bb_field logs), $(bb_field bytes) bytes, $(bb_field dropped) dropped outside logs, $(bb_field errors) errors"
+			off=$(bb_field offset_ms)
+			[ -n "$off" ] && echo "sync:     last log starts $off ms into its video (.sync)"
 		fi
 	fi
 }

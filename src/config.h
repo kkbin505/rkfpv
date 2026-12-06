@@ -68,6 +68,8 @@ typedef struct {
 	int dvr_bitrate_kbps;
 	int dvr_gop;
 	int dvr_osd;            /* 1: OSD in the recording (own encoder only) */
+	int dvr_trigger;        /* 0 always, 1 arm: record from arm to dvr_arm_tail after disarm */
+	int dvr_arm_tail;       /* s */
 	int blackbox;           /* bblog: FC blackbox on UART4 (read by S99fpv) */
 	int blackbox_baud;
 

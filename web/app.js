@@ -736,7 +736,9 @@ async function loadDvrFiles() {
       updateDelSel();
     };
     const bbl = f.name.endsWith(".bbl");   // flight controller blackbox log (bblog), for Gyroflow
-    tr.children[1].textContent = f.name + (bbl ? "  " + t("dvr.blackbox") : "") + (f.recording ? "  " + t("dvr.recording") : "");
+    const sync = f.name.endsWith(".sync"); // where each .bbl log starts in the video (offset_ms)
+    tr.children[1].textContent = f.name + (bbl ? "  " + t("dvr.blackbox") : sync ? "  " + t("dvr.sync") : "")
+      + (f.recording ? "  " + t("dvr.recording") : "");
     tr.children[2].textContent = fmtMB(f.size);
     const dl = document.createElement("button");
     dl.textContent = t("btn.download");
@@ -748,7 +750,7 @@ async function loadDvrFiles() {
     play.target = "_blank";
     play.rel = "noopener";
     play.href = board.dvrFileUrl(f.name, false);
-    play.hidden = !direct || f.recording || bbl;
+    play.hidden = !direct || f.recording || bbl || sync;
     const del = document.createElement("button");
     del.textContent = t("btn.delete");
     del.className = "ghost danger";

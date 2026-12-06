@@ -19,6 +19,23 @@
  *   - -s -: no DVR pairing, logs go to <dir>/log_001.bbl, log_002.bbl, ...
  *     (the loopback self test).
  *
+ * With -P (rkfpv's pid file) a log start is the flight controller arming:
+ *   - bblog sends rkfpv SIGRTMIN: rkfpv ends the current recording and
+ *     starts the next file at once (an IDR), or starts recording at all
+ *     (dvr_trigger = arm). The log's bytes are kept in RAM until
+ *     /tmp/dvr.status names that new file (at most 2 s, then the file that
+ *     is recording, if any), so a flight and its .bbl begin together;
+ *   - at the log's end (disarm) it sends SIGRTMIN+1;
+ *   - sync: the board's clock (CLOCK_MONOTONIC) is shared by the camera
+ *     timestamps and bblog's reads. bblog notes when the first frame of the
+ *     log (an I frame: loopIteration, time) arrives, and rkfpv puts the
+ *     first video frame's timestamp of the file in dvr.status (start_us).
+ *     Their difference is where the log's first frame lies in the video,
+ *     written as one line per log to rec_SSSS_NN.sync (offset_ms) for
+ *     Gyroflow. A read gets its bytes a little after they arrived; the time
+ *     of each byte is taken back from the end of the read by its position
+ *     at the line's byte time (10 bits / baud).
+ *
  * Data is flushed and fsync'ed every 2 s and at the end of every log, so a
  * power cut loses at most ~2 s.
  *
@@ -48,6 +65,13 @@
 static volatile sig_atomic_t g_quit;
 static void on_signal(int s) { (void)s; g_quit = 1; }
 
+static uint64_t now_us(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
 static uint64_t now_ms(void)
 {
 	struct timespec t;
@@ -55,8 +79,33 @@ static uint64_t now_ms(void)
 	return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
+#define PEND_MAX (384 * 1024)         /* ~2 s at 2 Mbaud while the new file starts */
+#define PEND_MS  2000
+
+/* the first frame after the header: I frame (loopIteration, time) or a
+ * logging-resume event (the same two values) or a sync beep (time) */
+enum { SP_LINE, SP_HLINE, SP_FIELDS, SP_EVTYPE, SP_DONE, SP_FAIL };
+
 typedef struct {
-	const char *dir, *dvr_status, *status;
+	const char *dir, *dvr_status, *status, *pidfile;
+	int baud;
+	/* arm: bytes held until rkfpv's new file is named */
+	int pending;
+	uint8_t *pend;
+	size_t pend_len;
+	uint64_t pend_since;
+	char prev_file[64];             /* recording at arm */
+	long long video_start;          /* start_us of the log's file, -1 unknown */
+	/* sync of the current log */
+	int sp, sp_field, sp_nfields, sp_shift;
+	uint64_t sp_v, loop_it, fc_time;
+	int64_t t_hdr, t_first;         /* board us: header, first frame */
+	int sync_done;
+	double last_offset_ms;
+	int have_offset;
+	/* the read being processed: its end time and length, for byte times */
+	uint64_t rx_us;
+	size_t rx_n;
 	int logging;            /* inside a log (saved or not) */
 	FILE *f;                /* NULL while logging: not saved (no DVR / error) */
 	char name[64];          /* file of the current / last log */
@@ -73,8 +122,10 @@ typedef struct {
 	int seq;                /* -s -: next log_NNN */
 } bb_t;
 
-/* rec_SSSS_GG.<ext> being recorded -> rec_SSSS_GG.bbl; 0 if none */
-static int pair_name(const char *status, char *out, size_t n)
+/* rec_SSSS_GG.<ext> being recorded -> rec_SSSS_GG.bbl; 0 if none.
+ * file / start_us (may be NULL): the recording's name and first frame. */
+static int pair_name2(const char *status, char *out, size_t n, char *file, size_t fn,
+		      long long *start_us)
 {
 	char line[512];
 	FILE *f = fopen(status, "r");
@@ -93,7 +144,42 @@ static int pair_name(const char *status, char *out, size_t n)
 	if (sscanf(p, "rec_%d_%d.%n", &s, &g, &k) != 2 || !k)
 		return 0;
 	snprintf(out, n, "rec_%04d_%02d.bbl", s, g);
+	if (file) {
+		size_t i = 0;
+		while (p[i] && p[i] != ' ' && p[i] != '\n' && i + 1 < fn) {
+			file[i] = p[i];
+			i++;
+		}
+		file[i] = '\0';
+	}
+	if (start_us) {
+		const char *q = strstr(line, " start_us=");
+		*start_us = q ? atoll(q + 10) : -1;
+	}
 	return 1;
+}
+
+/* the file rkfpv is recording now, "-" if none */
+static void recording_file(const char *status, char *file, size_t fn)
+{
+	char name[64];
+	if (!pair_name2(status, name, sizeof name, file, fn, NULL))
+		snprintf(file, fn, "-");
+}
+
+static void signal_rkfpv(bb_t *b, int sig, const char *what)
+{
+	if (!b->pidfile)
+		return;
+	FILE *f = fopen(b->pidfile, "r");
+	int pid = 0;
+	if (f) {
+		if (fscanf(f, "%d", &pid) != 1)
+			pid = 0;
+		fclose(f);
+	}
+	if (pid <= 0 || kill(pid, sig) < 0)
+		fprintf(stderr, "bblog: %s: rkfpv not running (%s)\n", what, b->pidfile);
 }
 
 static void write_status(bb_t *b)
@@ -105,12 +191,16 @@ static void write_status(bb_t *b)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
-	const char *st = !b->logging ? "idle" : b->f ? "logging" : "not-saved";
-	fprintf(f, "state=%s file=%s log_bytes=%llu bytes=%llu logs=%llu dropped=%llu errors=%llu%s%s\n",
+	const char *st = !b->logging ? "idle" : b->pending ? "starting" : b->f ? "logging" : "not-saved";
+	char off[32] = "";
+	if (b->have_offset)
+		snprintf(off, sizeof off, " offset_ms=%.1f", b->last_offset_ms);
+	fprintf(f, "state=%s file=%s log_bytes=%llu bytes=%llu logs=%llu dropped=%llu errors=%llu%s%s%s\n",
 		st, b->name[0] ? b->name : "-", (unsigned long long)b->log_bytes,
 		(unsigned long long)b->total_bytes, (unsigned long long)b->logs,
-		(unsigned long long)b->dropped, (unsigned long long)b->errors,
-		b->logging && !b->f ? " why=" : "", b->logging && !b->f ? b->why : "");
+		(unsigned long long)b->dropped, (unsigned long long)b->errors, off,
+		b->logging && !b->pending && !b->f ? " why=" : "",
+		b->logging && !b->pending && !b->f ? b->why : "");
 	fclose(f);
 	rename(tmp, b->status);
 }
@@ -128,6 +218,119 @@ static void sync_file(bb_t *b)
 }
 
 static void put(bb_t *b, const uint8_t *p, size_t n);
+static void resolve(bb_t *b, int final);
+
+/* board time (us) when byte k of the read w[0..n) arrived: the read ended
+ * at rx_us with its last byte; earlier bytes were one byte time apart */
+static int64_t byte_time(const bb_t *b, size_t k, size_t n)
+{
+	uint64_t back = (uint64_t)(n - 1 - k) * 10000000u / (uint64_t)b->baud;
+	return (int64_t)b->rx_us - (int64_t)back;
+}
+
+/* one line per log in rec_SSSS_NN.sync: where the log lies in the video */
+static void write_sync(bb_t *b)
+{
+	if (b->sync_done || !b->f || b->video_start < 0 || !b->name[0])
+		return;
+	b->sync_done = 1;
+	char path[512], line[256];
+	size_t l = strlen(b->name);
+	if (l < 4)
+		return;
+	snprintf(path, sizeof path, "%s/%.*s.sync", b->dir, (int)(l - 4), b->name);
+	int nlog = 1;
+	FILE *f = fopen(path, "r");
+	if (f) {
+		while (fgets(line, sizeof line, f))
+			nlog++;
+		fclose(f);
+	}
+	double hdr_ms = (b->t_hdr - b->video_start) / 1000.0;
+	if (b->sp == SP_DONE) {
+		b->last_offset_ms = (b->t_first - b->video_start) / 1000.0;
+		snprintf(line, sizeof line,
+			 "log=%d offset_ms=%.1f video_start_us=%lld frame_us=%lld fc_time_us=%llu "
+			 "loop_iteration=%llu header_offset_ms=%.1f baud=%d\n",
+			 nlog, b->last_offset_ms, b->video_start, (long long)b->t_first,
+			 (unsigned long long)b->fc_time, (unsigned long long)b->loop_it, hdr_ms, b->baud);
+	} else {
+		/* no first frame understood: only the header's arrival (coarse) */
+		b->last_offset_ms = hdr_ms;
+		snprintf(line, sizeof line,
+			 "log=%d offset_ms=- video_start_us=%lld header_offset_ms=%.1f baud=%d\n",
+			 nlog, b->video_start, hdr_ms, b->baud);
+	}
+	b->have_offset = 1;
+	f = fopen(path, "a");
+	if (!f) {
+		fprintf(stderr, "bblog: %s: %s\n", path, strerror(errno));
+		return;
+	}
+	fputs(line, f);
+	fflush(f);
+	fsync(fileno(f));
+	fclose(f);
+	fprintf(stderr, "bblog: sync %s: %s", path, line);
+}
+
+/* follow the log from its header to its first frame */
+static void sp_feed(bb_t *b, const uint8_t *w, size_t i, size_t n)
+{
+	for (; i < n && b->sp < SP_DONE; i++) {
+		uint8_t c = w[i];
+		switch (b->sp) {
+		case SP_LINE:
+			if (c == 'H')
+				b->sp = SP_HLINE;
+			else if (c == 'I') {
+				b->sp = SP_FIELDS;
+				b->sp_nfields = 2;      /* loopIteration, time */
+			} else if (c == 'E')
+				b->sp = SP_EVTYPE;
+			else
+				b->sp = SP_FAIL;
+			b->sp_field = b->sp_shift = 0;
+			b->sp_v = 0;
+			break;
+		case SP_HLINE:
+			if (c == '\n')
+				b->sp = SP_LINE;
+			break;
+		case SP_EVTYPE:
+			if (c == 14) {                  /* logging resume: iteration, time */
+				b->sp = SP_FIELDS;
+				b->sp_nfields = 2;
+			} else if (c == 0) {            /* sync beep: time */
+				b->sp = SP_FIELDS;
+				b->sp_nfields = 1;
+			} else
+				b->sp = SP_FAIL;
+			break;
+		case SP_FIELDS:
+			b->sp_v |= (uint64_t)(c & 0x7f) << b->sp_shift;
+			if (c & 0x80) {
+				b->sp_shift += 7;
+				if (b->sp_shift > 56)
+					b->sp = SP_FAIL;
+				break;
+			}
+			if (b->sp_nfields == 2 && b->sp_field == 0)
+				b->loop_it = b->sp_v;
+			else {
+				b->fc_time = b->sp_v;
+				b->t_first = byte_time(b, i, n);
+				b->sp = SP_DONE;
+			}
+			b->sp_field++;
+			b->sp_v = 0;
+			b->sp_shift = 0;
+			break;
+		}
+	}
+	if (b->sp == SP_DONE && !b->pending)
+		write_sync(b);
+}
 
 static void log_end(bb_t *b, const char *how)
 {
@@ -135,6 +338,15 @@ static void log_end(bb_t *b, const char *how)
 		return;
 	put(b, b->hold, b->hold_len);
 	b->hold_len = 0;
+	/* a log shorter than rkfpv's file switch (a quick arm / disarm): wait
+	 * for the new file here, at most what is left of PEND_MS (the FC sends
+	 * nothing after a disarm, so the UART can wait too) */
+	while (b->pending) {
+		resolve(b, g_quit || now_ms() - b->pend_since >= PEND_MS);
+		if (b->pending)
+			usleep(20000);
+	}
+	write_sync(b);
 	if (b->f) {
 		sync_file(b);
 		if (b->f) {
@@ -148,26 +360,13 @@ static void log_end(bb_t *b, const char *how)
 			(unsigned long long)b->logs, how, b->why, (unsigned long long)b->log_bytes);
 	b->logging = 0;
 	b->want_nul = 0;
+	signal_rkfpv(b, SIGRTMIN + 1, "disarm");
 	write_status(b);
 }
 
-static void log_start(bb_t *b)
+static void open_log(bb_t *b)
 {
 	char path[512];
-	b->logging = 1;
-	b->log_bytes = 0;
-	b->logs++;
-	b->f = NULL;
-	if (!b->dvr_status) {
-		snprintf(b->name, sizeof b->name, "log_%03d.bbl", b->seq++);
-	} else if (!pair_name(b->dvr_status, b->name, sizeof b->name)) {
-		b->name[0] = '\0';
-		b->why = "dvr-not-recording";
-		fprintf(stderr, "bblog: log %llu started, DVR not recording: not saved\n",
-			(unsigned long long)b->logs);
-		write_status(b);
-		return;
-	}
 	snprintf(path, sizeof path, "%s/%s", b->dir, b->name);
 	b->f = fopen(path, "ab");
 	if (!b->f) {
@@ -179,6 +378,81 @@ static void log_start(bb_t *b)
 		fprintf(stderr, "bblog: log %llu started -> %s\n", (unsigned long long)b->logs, b->name);
 	}
 	b->last_sync = now_ms();
+}
+
+static void log_start(bb_t *b, int64_t t_hdr)
+{
+	b->logging = 1;
+	b->log_bytes = 0;
+	b->logs++;
+	b->f = NULL;
+	b->sp = SP_LINE;
+	b->sync_done = 0;
+	b->t_hdr = t_hdr;
+	b->t_first = -1;
+	b->video_start = -1;
+	if (b->dvr_status && b->pidfile) {
+		/* arm: rkfpv starts a new file; hold the bytes until it exists */
+		recording_file(b->dvr_status, b->prev_file, sizeof b->prev_file);
+		b->name[0] = '\0';
+		b->pending = 1;
+		b->pend_len = 0;
+		b->pend_since = now_ms();
+		signal_rkfpv(b, SIGRTMIN, "arm");
+		fprintf(stderr, "bblog: log %llu started (armed), waiting for the new recording\n",
+			(unsigned long long)b->logs);
+		write_status(b);
+		return;
+	}
+	if (!b->dvr_status) {
+		snprintf(b->name, sizeof b->name, "log_%03d.bbl", b->seq++);
+	} else if (!pair_name2(b->dvr_status, b->name, sizeof b->name, NULL, 0, &b->video_start)) {
+		b->name[0] = '\0';
+		b->why = "dvr-not-recording";
+		fprintf(stderr, "bblog: log %llu started, DVR not recording: not saved\n",
+			(unsigned long long)b->logs);
+		write_status(b);
+		return;
+	}
+	open_log(b);
+	write_status(b);
+}
+
+/* pending: name the log once rkfpv's new file shows in dvr.status; final
+ * (log over, buffer full, or PEND_MS passed): take what is recording now */
+static void resolve(bb_t *b, int final)
+{
+	char name[64], file[64];
+	long long st = -1;
+	int rec = pair_name2(b->dvr_status, name, sizeof name, file, sizeof file, &st);
+	int fresh = rec && strcmp(file, b->prev_file);
+	if (!fresh && !final && now_ms() - b->pend_since < PEND_MS)
+		return;
+	b->pending = 0;
+	if (rec) {
+		snprintf(b->name, sizeof b->name, "%s", name);
+		b->video_start = st;
+		if (!fresh)
+			fprintf(stderr, "bblog: no new recording within %d ms, log goes to %s\n", PEND_MS, name);
+		open_log(b);
+	} else {
+		b->name[0] = '\0';
+		b->why = "dvr-not-recording";
+		fprintf(stderr, "bblog: log %llu: DVR not recording, not saved\n",
+			(unsigned long long)b->logs);
+	}
+	if (b->f && b->pend_len && fwrite(b->pend, 1, b->pend_len, b->f) != b->pend_len) {
+		fprintf(stderr, "bblog: %s: %s, rest of this log not saved\n", b->name, strerror(errno));
+		fclose(b->f);
+		b->f = NULL;
+		b->why = "write-error";
+		b->errors++;
+	}
+	b->pend_len = 0;
+	free(b->pend);                  /* 384 KB back until the next arm */
+	b->pend = NULL;
+	if (b->sp == SP_DONE)
+		write_sync(b);
 	write_status(b);
 }
 
@@ -188,6 +462,16 @@ static void put(bb_t *b, const uint8_t *p, size_t n)
 		return;
 	b->log_bytes += n;
 	b->total_bytes += n;
+	if (b->pending) {
+		if (!b->pend)
+			b->pend = malloc(PEND_MAX);
+		if (b->pend && b->pend_len + n <= PEND_MAX) {
+			memcpy(b->pend + b->pend_len, p, n);
+			b->pend_len += n;
+			return;
+		}
+		resolve(b, 1);                  /* full: name it now */
+	}
 	if (b->f && fwrite(p, 1, n, b->f) != n) {
 		fprintf(stderr, "bblog: %s: %s, rest of this log not saved\n", b->name, strerror(errno));
 		fclose(b->f);
@@ -211,6 +495,8 @@ static void process(bb_t *b, uint8_t *w, size_t n, size_t t)
 {
 	size_t pos = t - b->hold_len;   /* first byte not yet written / dropped */
 	b->hold_len = 0;
+	if (b->logging && b->sp < SP_DONE)
+		sp_feed(b, w, t, n);
 	size_t from = 0;        /* markers are searched from here ... */
 	size_t after = t;       /* ... and must end in the new bytes */
 	if (b->want_nul && pos < n) {
@@ -234,7 +520,8 @@ static void process(bb_t *b, uint8_t *w, size_t n, size_t t)
 				b->dropped += (size_t)h - pos;
 			else
 				b->dropped -= b->dropped < pos - (size_t)h ? b->dropped : pos - (size_t)h;
-			log_start(b);
+			log_start(b, byte_time(b, (size_t)h, n));
+			sp_feed(b, w, (size_t)h, n);
 			pos = (size_t)h;
 			from = (size_t)h + 1;
 			after = from;
@@ -277,13 +564,15 @@ static void process(bb_t *b, uint8_t *w, size_t n, size_t t)
 static void usage(const char *p)
 {
 	fprintf(stderr,
-		"usage: %s [-d dev] [-b baud] [-o dir] [-s dvr_status|-] [-S status] [-t ms] [-n logs]\n"
+		"usage: %s [-d dev] [-b baud] [-o dir] [-s dvr_status|-] [-S status] [-P pidfile] [-t ms] [-n logs]\n"
 		"  -d dev       flight-controller blackbox UART     (/dev/ttyS4)\n"
 		"  -b baud      115200 .. 2000000                    (1500000)\n"
 		"  -o dir       where the .bbl files go              (/mnt/dvr)\n"
 		"  -s file      rkfpv's DVR status, names the files  (/tmp/dvr.status)\n"
 		"               '-': no DVR, log_001.bbl, log_002.bbl, ...\n"
 		"  -S file      own status, key=value                (/tmp/bblog.status)\n"
+		"  -P file      rkfpv's pid file: a log start (arm) starts a new\n"
+		"               recording, signalled to rkfpv; .sync written      (off)\n"
 		"  -t ms        silence that ends a log              (2000)\n"
 		"  -n logs      exit after this many logs, 0 = never (0)\n", p);
 }
@@ -298,13 +587,14 @@ int main(int argc, char **argv)
 	b.dvr_status = "/tmp/dvr.status";
 	b.status = "/tmp/bblog.status";
 	b.seq = 1;
-	while ((opt = getopt(argc, argv, "d:b:o:s:S:t:n:h")) != -1) {
+	while ((opt = getopt(argc, argv, "d:b:o:s:S:P:t:n:h")) != -1) {
 		switch (opt) {
 		case 'd': dev = optarg; break;
 		case 'b': baud = atoi(optarg); break;
 		case 'o': b.dir = optarg; break;
 		case 's': b.dvr_status = strcmp(optarg, "-") ? optarg : NULL; break;
 		case 'S': b.status = *optarg ? optarg : NULL; break;
+		case 'P': b.pidfile = *optarg ? optarg : NULL; break;
 		case 't': idle_ms = atoi(optarg); break;
 		case 'n': max_logs = atoi(optarg); break;
 		default: usage(argv[0]); return 2;
@@ -312,6 +602,7 @@ int main(int argc, char **argv)
 	}
 	if (idle_ms < 100)
 		idle_ms = 100;
+	b.baud = baud > 0 ? baud : 1500000;
 
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
@@ -333,12 +624,13 @@ int main(int argc, char **argv)
 	b.last_rx = now_ms();
 	while (!g_quit) {
 		struct pollfd p = { .fd = fd, .events = POLLIN };
-		int r = poll(&p, 1, 200);
+		int r = poll(&p, 1, b.pending ? 20 : 200);
 		uint64_t now = now_ms();
 		if (r > 0 && (p.revents & POLLIN)) {
 			ssize_t n = read(fd, w + tail, CHUNK);
 			if (n > 0) {
 				b.last_rx = now;
+				b.rx_us = now_us();
 				process(&b, w, tail + (size_t)n, tail);
 				size_t all = tail + (size_t)n;
 				tail = all < TAIL ? all : TAIL;
@@ -352,6 +644,8 @@ int main(int argc, char **argv)
 		} else if (r > 0 && (p.revents & (POLLHUP | POLLERR))) {
 			usleep(50000);
 		}
+		if (b.pending)
+			resolve(&b, 0);
 		if (b.logging && now - b.last_rx >= (uint64_t)idle_ms)
 			log_end(&b, "timeout");
 		if (b.logging && b.f && now - b.last_sync >= 2000)
