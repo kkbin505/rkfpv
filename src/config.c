@@ -138,7 +138,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->isp.ev = c->isp.ae_strategy = c->isp.oe_ctrl = ISP_IQ;
 	c->isp.drc = c->isp.gamma = ISP_IQ;
 
-	c->osd = 0;             /* experimental, off until tested on hardware */
+	c->osd = 1;             /* OSD on by default (release default) */
 	c->osd_ext_port = 0;    /* other programs draw into the OSD (osd_ext.h) */
 	c->osd_ext_ttl_ms = 500;
 	c->frame_tap = 0;       /* small grey copy in shared memory (frametap.h) */

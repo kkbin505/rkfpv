@@ -6,7 +6,6 @@
  "conn.adb": "ADB (USB)",
  "conn.hotspot": "Network (USB cable / WiFi)",
  "conn.fpvd": "fpvd (UDP)",
- "conn.ssh": "SSH (wfb tunnel)",
  "conn.device.title": "ADB device",
  "conn.host.title": "Board address (host or host:port)",
  "conn.refresh.title": "Rescan ADB devices",

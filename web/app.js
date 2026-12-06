@@ -459,7 +459,7 @@ function updateSaveBar() {
 // which settings were saved and which were not.
 const SET_CHUNK = 12;
 // keys fpv checks against each other in one call: keep them together
-const SET_TOGETHER = [["fec_k", "fec_n"]];
+const SET_TOGETHER = [["fec_k", "fec_n"], ["sensor", "size", "fps"]];
 
 function setChunks(values) {
   const entries = Object.entries(values);
@@ -1392,7 +1392,7 @@ function liveFullscreen() {
   }).catch(() => {});
 }
 
-const DEFAULT_HOST = { fpvd: "10.0.0.1", ssh: "10.5.0.10", hotspot: "10.0.0.1" };
+const DEFAULT_HOST = { fpvd: "10.0.0.1", hotspot: "10.0.0.1" };
 $("#transport").onchange = () => {
   const tr = $("#transport").value;
   if (board.hosted) return hostedTransport(tr);

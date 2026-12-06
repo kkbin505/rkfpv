@@ -143,25 +143,25 @@ build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
-	./build-host/test_preview 2>/dev/null | tail -1
+	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
 	./build-host/test_config files/rkfpv.conf
 	./build-host/test_osd build-host/osd.pgm > /dev/null && echo "osd drawing ok"
 	./build-host/test_osd_ext > build-host/osd_ext.log || { cat build-host/osd_ext.log; exit 1; }; tail -1 build-host/osd_ext.log
 	test/check_osd_default.sh build-host/test_osd files/fpv
-	python3 -I test/test_telem.py build-host/test_telem | tail -1
+	python3 -I test/test_telem.py build-host/test_telem > build-host/t2.log 2>&1 || { cat build-host/t2.log; exit 1; }; tail -1 build-host/t2.log
 	python3 -I test/test_mavbridge.py build-host/mavbridge
-	python3 -I test/test_mavbridge_req.py build-host/mavbridge | tail -1
+	python3 -I test/test_mavbridge_req.py build-host/mavbridge > build-host/t3.log 2>&1 || { cat build-host/t3.log; exit 1; }; tail -1 build-host/t3.log
 	test/test_fpv.sh
 	mkdir -p build-host/fpvcmd && ./build-host/test_fpvcmd build-host/fpvcmd > build-host/fpvcmd.log || { cat build-host/fpvcmd.log; exit 1; }; tail -1 build-host/fpvcmd.log
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv
-	python3 -I test/test_switch.py build-host/fpvd | tail -1
-	python3 -I test/test_dvrhttpd.py build-host/dvrhttpd | tail -1
-	python3 -I test/test_bbdec.py build-host/test_bbdec | tail -1
-	python3 -I test/test_bblog.py build-host/bblog build-host/bbsend | tail -1
+	python3 -I test/test_switch.py build-host/fpvd > build-host/t4.log 2>&1 || { cat build-host/t4.log; exit 1; }; tail -1 build-host/t4.log
+	python3 -I test/test_dvrhttpd.py build-host/dvrhttpd > build-host/t5.log 2>&1 || { cat build-host/t5.log; exit 1; }; tail -1 build-host/t5.log
+	python3 -I test/test_bbdec.py build-host/test_bbdec > build-host/t6.log 2>&1 || { cat build-host/t6.log; exit 1; }; tail -1 build-host/t6.log
+	python3 -I test/test_bblog.py build-host/bblog build-host/bbsend > build-host/t7.log 2>&1 || { cat build-host/t7.log; exit 1; }; tail -1 build-host/t7.log
 	test/test_bbsim.sh build-host/bbsim build-host/bblog > build-host/bbsim.log || { cat build-host/bbsim.log; exit 1; }; tail -1 build-host/bbsim.log
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log
 	test/test_plugins.sh > build-host/plugins.log || { cat build-host/plugins.log; exit 1; }; grep "all passed" build-host/plugins.log
-	python3 -I test/test_preview_relay.py | tail -1
+	python3 -I test/test_preview_relay.py > build-host/t8.log 2>&1 || { cat build-host/t8.log; exit 1; }; tail -1 build-host/t8.log
 
 clean:
 	rm -rf build build-host

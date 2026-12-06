@@ -6,7 +6,6 @@
  "conn.adb": "ADB（USB）",
  "conn.hotspot": "网络（USB 线 / WiFi）",
  "conn.fpvd": "fpvd（UDP）",
- "conn.ssh": "SSH（wfb 隧道）",
  "conn.device.title": "ADB 设备",
  "conn.host.title": "板子地址（主机或 主机:端口）",
  "conn.refresh.title": "重新扫描 ADB 设备",
