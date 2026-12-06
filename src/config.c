@@ -65,6 +65,8 @@ void config_defaults(rkfpv_config_t *c)
 	c->isp.nr_temporal = 0;
 	c->isp.dehaze = ISP_IQ;
 	c->isp.wb = WB_AUTO;
+	c->isp.ev = c->isp.ae_strategy = c->isp.oe_ctrl = ISP_IQ;
+	c->isp.drc = c->isp.gamma = ISP_IQ;
 
 	c->osd = 0;             /* experimental, off until tested on hardware */
 	c->osd_ext_port = 0;    /* other programs draw into the OSD (osd_ext.h) */
@@ -114,6 +116,9 @@ static const char *const WB_NAMES[] = {
 /* index = METER_* value; [0] is "iq" (ISP_IQ) */
 static const char *const METER_NAMES[] = { "iq", "average", "bottom", "bottom_strong", NULL };
 
+/* index = AE_STRAT_* value; [0] is "iq" (ISP_IQ) */
+static const char *const STRAT_NAMES[] = { "iq", "highlight", "lowlight", NULL };
+
 #define ISP_KEY(name, field, lo, hi, off) \
 	if (!strcmp(key, name)) return parse_isp(val, lo, hi, off, &c->isp.field)
 
@@ -143,6 +148,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 			if (!strcmp(val, METER_NAMES[i])) { c->isp.metering = i ? i : ISP_IQ; return 0; }
 		return -1;
 	}
+	if (!strcmp(key, "isp_ae_strategy")) {
+		for (int i = 0; STRAT_NAMES[i]; i++)
+			if (!strcmp(val, STRAT_NAMES[i])) { c->isp.ae_strategy = i ? i : ISP_IQ; return 0; }
+		return -1;
+	}
 	if (!strcmp(key, "isp_antiflicker")) {
 		if (!strcmp(val, "50")) { c->isp.antiflicker = 50; return 0; }
 		if (!strcmp(val, "60")) { c->isp.antiflicker = 60; return 0; }
@@ -162,6 +172,10 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	ISP_KEY("isp_nr_spatial", nr_spatial, 1, 100, 1);
 	ISP_KEY("isp_nr_temporal", nr_temporal, 1, 100, 1);
 	ISP_KEY("isp_dehaze", dehaze, 1, 100, 1);
+	ISP_KEY("isp_ev", ev, -100, 100, 0);
+	ISP_KEY("isp_oe_ctrl", oe_ctrl, 1, 100, 1);
+	ISP_KEY("isp_drc", drc, 1, 100, 1);
+	ISP_KEY("isp_gamma", gamma, 0, 100, 0);
 	if (!strcmp(key, "dvr_size")) {
 		if (!strcmp(val, "link")) { c->dvr_width = c->dvr_height = 0; return 0; }
 		return parse_size(val, &c->dvr_width, &c->dvr_height);

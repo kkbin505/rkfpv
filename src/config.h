@@ -6,10 +6,12 @@
 typedef enum { RC_CBR = 0, RC_VBR = 1 } rc_mode_t;
 
 /* ISP (rkaiq) runtime controls. ISP_IQ = keep the IQ file's value. */
-#define ISP_IQ (-1)
+#define ISP_IQ (-1000)   /* outside every range, incl. negative isp_ev */
 enum { WB_AUTO = 0, WB_DAYLIGHT, WB_CLOUDY, WB_SHADE, WB_TWILIGHT, WB_FLUORESCENT, WB_INCANDESCENT };
 /* AE metering grid; ISP_IQ = the IQ file's grid (SC3336: center-weighted) */
 enum { METER_AVERAGE = 1, METER_BOTTOM, METER_BOTTOM_STRONG };
+/* AE strategy; ISP_IQ = the IQ file's (SC3336: lowlight) */
+enum { AE_STRAT_HIGHLIGHT = 1, AE_STRAT_LOWLIGHT };
 
 typedef struct {
 	int brightness, contrast, saturation, hue;  /* iq | 0..255 (128 = neutral) */
@@ -25,6 +27,11 @@ typedef struct {
 	int nr_temporal;        /* iq | 0 off | 1..100 */
 	int dehaze;             /* iq | 0 off | 1..100 */
 	int wb;                 /* WB_* */
+	int ev;                 /* iq | -100..100: AE target bias, % (negative = darker) */
+	int ae_strategy;        /* iq | AE_STRAT_*: protect highlights or shadows */
+	int oe_ctrl;            /* iq | 0 off | 1..100: lower exposure when much of the picture clips */
+	int drc;                /* iq | 0 off | 1..100: local tone mapping strength */
+	int gamma;              /* iq | 0..100: gamma coefficient (lower = flatter) */
 } isp_settings_t;
 
 typedef struct {
