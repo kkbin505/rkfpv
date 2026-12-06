@@ -152,8 +152,7 @@ async function connect() {
     if (!r.ok) {
       if (r.missing_fpv && board.caps.install) {
         toast(t("toast.noFpv"), "err", [[t("toast.installNow"), async () => {
-          const i = await board.install();
-          i.ok ? (toast(t("toast.installed", { files: i.installed.join(", ") }), "ok"), connect()) : toast(i.error, "err");
+          if (await installScripts(false)) connect();
         }]]);
       } else toast(r.error, "err");
       return;
@@ -584,6 +583,37 @@ function revert() {
   state.edits = {};
   updateSaveBar();
   rerenderForms();
+}
+
+// ---------------------------------------------------------------- install
+
+// "Install / update on board": the scripts (fpv, S99fpv, wfb.sh) have to match
+// the binaries in the image (rkfpv, fpvd, dvrhttpd, ...). Say which firmware
+// the board runs and which one this page's files come from; when they differ,
+// the user must type a word to go on. A NAND board (Mini B, Pro) that no longer
+// boots cannot be fixed by pulling a card: it needs reflashing.
+async function installScripts(haveFpv) {
+  const [bv, fv] = await Promise.all([
+    haveFpv ? fpv("version") : Promise.resolve({ ok: false }),
+    board.filesVersion(),
+  ]);
+  const boardVer = bv.ok ? `${bv.version || "unknown"} (${bv.rkfpv_commit || "?"})` : t("install.unknown");
+  const filesVer = fv.ok ? `${fv.version} (${fv.commit || "?"})` : t("install.unknown");
+  const short = (c) => String(c || "").slice(0, 9);
+  const same = bv.ok && fv.ok && bv.version && bv.version === fv.version &&
+    short(bv.rkfpv_commit) === short(fv.commit) && !/unknown|dirty/.test(bv.version + fv.version);
+  const vars = { board: boardVer, files: filesVer, kind: bv.board || "?" };
+  if (same) {
+    if (!confirm(t("install.confirmSame", vars))) return false;
+  } else {
+    const word = t("install.word");
+    const a = prompt(t("install.confirmDiff", { ...vars, word }));
+    if (a === null) return false;
+    if (a.trim().toLowerCase() !== word.toLowerCase()) { toast(t("install.cancelled"), "err"); return false; }
+  }
+  const r = await board.install();
+  r.ok ? toast(t("toast.installed", { files: r.installed.join(", ") }), "ok") : toast(r.error, "err");
+  return r.ok;
 }
 
 // ---------------------------------------------------------------- hotspot
@@ -1365,10 +1395,7 @@ $("#pvFfplay").onclick = previewFfplay;
 $("#connect").onclick = connect;
 $$("#tabs a").forEach((a) => (a.onclick = () => showTab(a.dataset.tab)));
 $$("#bootMode button").forEach((b) => (b.onclick = () => setBootMode(b.dataset.mode)));
-$("#install").onclick = async () => {
-  const r = await board.install();
-  r.ok ? toast(t("toast.installed", { files: r.installed.join(", ") }), "ok") : toast(r.error, "err");
-};
+$("#install").onclick = () => installScripts(true);
 $$("#logSel button").forEach((b) => (b.onclick = () => {
   state.log = b.dataset.log;
   $$("#logSel button").forEach((x) => x.classList.toggle("on", x === b));

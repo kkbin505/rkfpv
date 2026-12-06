@@ -547,6 +547,19 @@ def open_folder():
     return {"ok": True, "path": dvr_local_dir}
 
 
+def files_version():
+    """The firmware version of this checkout (as luckfox/version.sh names it): the
+    scripts `install` copies come from here and must match the board's binaries."""
+    def git(*args):
+        try:
+            return subprocess.check_output(["git", "-C", REPO] + list(args), text=True,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+    return {"ok": True, "commit": git("rev-parse", "--short=9", "HEAD") or "unknown",
+            "version": git("describe", "--tags", "--always", "--dirty", "--abbrev=9") or "unknown"}
+
+
 def install(t):
     if isinstance(t, Fpvd):
         raise TransportError("installing files needs ADB")
@@ -598,6 +611,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Token") != TOKEN:
                 return self._json({"ok": False, "error": "bad token"}, 403)
             return self._preview_stream()
+        if path == "/api/files-version":
+            if self.headers.get("X-Token") != TOKEN:
+                return self._json({"ok": False, "error": "bad token"}, 403)
+            return self._json(files_version())
         if path in ("/api/devices", "/api/presets"):
             if self.headers.get("X-Token") != TOKEN:
                 return self._json({"ok": False, "error": "bad token"}, 403)
