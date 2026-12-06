@@ -53,6 +53,11 @@ struct dvr {
 	volatile unsigned long long drops, bytes;
 	volatile long long free_mb;
 	char err[64];
+	int min_free_capped;            /* logged once: min_free > half the card */
+	/* producer: a frame larger than the ring (KB, 0 = none since the last
+	 * frame that fit); shown in the status as an error */
+	volatile unsigned big_kb;
+	int big_logged;
 };
 
 static size_t align8(size_t n) { return (n + 7) & ~(size_t)7; }
@@ -94,7 +99,7 @@ int dvr_next_session(const char *dir)
 	int max = 0, s, g;
 	DIR *dp = opendir(dir);
 	if (!dp)
-		return 1;
+		return -1;      /* never guess 1: rec_0001_* may exist and be overwritten */
 	struct dirent *e;
 	while ((e = readdir(dp)))
 		if (parse_name(e->d_name, &s, &g) && s > max)
@@ -138,9 +143,20 @@ static int ensure_space(dvr_t *d)
 {
 	if (!d->w.free_mb)
 		return 0;
+	long long min_free = d->cfg.min_free_mb;
+	long long total = d->w.total_mb ? d->w.total_mb(d->cfg.dir) : -1;
+	if (total > 0 && min_free > total / 2) {
+		/* e.g. 300 MB on a 256 MB card: deleting would never reach it
+		 * and would take every recording with it */
+		if (!d->min_free_capped)
+			fprintf(stderr, "dvr: dvr_min_free %lld MB is more than half the card (%lld MB), "
+				"using %lld MB\n", min_free, total, total / 2);
+		d->min_free_capped = 1;
+		min_free = total / 2;
+	}
 	long long f = d->w.free_mb(d->cfg.dir);
 	d->free_mb = f;
-	while (f >= 0 && f < d->cfg.min_free_mb) {
+	while (f >= 0 && f < min_free) {
 		char old[512];
 		if (!d->cfg.overwrite || !find_oldest(d, old, sizeof old))
 			return -1;
@@ -165,6 +181,7 @@ static void close_file(dvr_t *d)
 static void set_error(dvr_t *d, const char *msg, int64_t pts)
 {
 	close_file(d);
+	d->seg++;               /* the retry opens a new file, never this one again */
 	snprintf(d->err, sizeof d->err, "%s", msg);
 	d->state = ST_ERROR;
 	d->err_at = pts;
@@ -174,7 +191,12 @@ static void set_error(dvr_t *d, const char *msg, int64_t pts)
 static int open_segment(dvr_t *d, int64_t pts)
 {
 	if (d->need_session) {
-		d->session = dvr_next_session(d->cfg.dir);
+		int s = dvr_next_session(d->cfg.dir);
+		if (s < 0) {
+			set_error(d, "cannot read the DVR directory", pts);
+			return -1;      /* need_session stays: retried in 5 s */
+		}
+		d->session = s;
 		d->seg = 0;
 		d->need_session = 0;
 	}
@@ -353,13 +375,39 @@ static void *writer_thread(void *arg)
 
 /* ------------------------------------------------------------- producer */
 
-/* copy one whole frame into the ring; 0 = queued, -1 = no room */
+/* A frame larger than the whole ring (lock held): replace the ring by a
+ * larger one, up to DVR_RING_MAX. Only while it is empty: the writer reads
+ * a record outside the lock as long as it counts in `used`. */
+static int ring_grow(dvr_t *d, size_t need)
+{
+	if (d->used || need > DVR_RING_MAX)
+		return -1;
+	size_t nc = need * 2;           /* the keyframe and what follows it */
+	if (nc > DVR_RING_MAX)
+		nc = DVR_RING_MAX;
+	nc &= ~(size_t)7;
+	uint8_t *r = malloc(nc);
+	if (!r)
+		return -1;
+	fprintf(stderr, "dvr: ring buffer grown from %zu to %zu KB for a %zu KB frame\n",
+		d->cap / 1024, nc / 1024, need / 1024);
+	free(d->ring);
+	d->ring = r;
+	d->cap = nc;
+	d->head = d->tail = 0;
+	return 0;
+}
+
+/* copy one whole frame into the ring; 0 = queued, -1 = no room now,
+ * -2 = larger than the ring can be */
 static int ring_put(dvr_t *d, const uint8_t *data, size_t len, int64_t pts, int key)
 {
 	size_t need = REC_HDR + align8(len);
 	int ret = -1;
 	pthread_mutex_lock(&d->lock);
-	if (need <= d->cap) {
+	if (need > d->cap && ring_grow(d, need) < 0)
+		ret = need > DVR_RING_MAX ? -2 : -1;
+	else if (need <= d->cap) {
 		size_t skip = 0;
 		if (d->cap - d->head < need)
 			skip = d->cap - d->head;        /* record must be contiguous */
@@ -398,13 +446,26 @@ static void push_frame(dvr_t *d, const uint8_t *data, size_t len, int64_t pts)
 		d->drops++;
 		return;
 	}
-	if (ring_put(d, data, len, pts, key) < 0) {
+	size_t cap = d->cap;
+	int r = ring_put(d, data, len, pts, key);
+	if (r < 0) {
 		/* card too slow: drop up to the next keyframe so files stay decodable */
 		d->drops++;
 		d->drop_until_key = 1;
+		/* a frame the ring cannot hold (yet): dropping it silently would
+		 * look like recording with nothing written */
+		if (REC_HDR + align8(len) > cap) {
+			d->big_kb = (unsigned)((len + 1023) / 1024);
+			if (!d->big_logged)
+				fprintf(stderr, "dvr: dvr_buffer_kb too small for %sframes of %u KB (buffer %zu KB)%s\n",
+					key ? "key" : "", d->big_kb, cap / 1024,
+					r == -2 ? ", larger than the most it can grow to: not recorded" : "");
+			d->big_logged = 1;
+		}
 		return;
 	}
 	d->drop_until_key = 0;
+	d->big_kb = 0;
 }
 
 void dvr_push(dvr_t *d, const uint8_t *data, size_t len, uint64_t pts_us, int frame_end)
@@ -583,12 +644,20 @@ void dvr_status(dvr_t *d, char *buf, size_t n)
 	}
 	const char *cur = strrchr(d->cur, '/');
 	cur = cur ? cur + 1 : d->cur;
-	char start[32] = "";
+	char start[32] = "", big[64] = "";
 	if (d->h)
 		snprintf(start, sizeof start, " start_us=%lld", (long long)d->file_start);
+	unsigned bk = d->big_kb;
+	int state = d->state;
+	if (bk && d->want_rec) {
+		/* frames dropped for being larger than the ring: not "recording" */
+		snprintf(big, sizeof big, "frame of %u KB larger than dvr_buffer_kb", bk);
+		state = ST_ERROR;
+	}
+	const char *err = big[0] ? big : d->err;
 	snprintf(buf, n, "state=%s file=%s bytes=%llu drops=%llu free_mb=%lld%s%s%s",
-		 ST_NAME[d->state], d->h ? cur : "-", d->bytes, d->drops, d->free_mb, start,
-		 d->err[0] ? " error=" : "", d->err[0] ? d->err : "");
+		 ST_NAME[state], d->h ? cur : "-", d->bytes, d->drops, d->free_mb, start,
+		 err[0] ? " error=" : "", err[0] ? err : "");
 	/* spaces in the error text would break key=value parsing */
 	for (char *p = strstr(buf, "error="); p && *p; p++)
 		if (*p == ' ')

@@ -8,6 +8,8 @@
  *
  * Files: <dir>/rec_SSSS_NN.<ext>, SSSS = session (one per start), NN =
  * segment. A new segment starts at the first keyframe after `segment_s`.
+ * After a write error the next try (5 s later) opens the next segment: an
+ * existing file is never opened again (that would truncate it).
  * Segment timing uses the frames' own timestamps, not the wall clock.
  */
 #ifndef DVR_H
@@ -31,7 +33,15 @@ typedef struct {
 	void (*close)(void *h);
 	/* free space of the DVR directory in MB, < 0 if unknown */
 	long long (*free_mb)(const char *dir);
+	/* size of its filesystem in MB, < 0 if unknown; may be NULL. min_free
+	 * is capped at half of it, so a min_free larger than the card never
+	 * deletes every recording */
+	long long (*total_mb)(const char *dir);
 } dvr_writer;
+
+/* the ring grows (once per too-large frame, while it is empty) up to this
+ * when a keyframe does not fit in ring_bytes */
+#define DVR_RING_MAX (4u << 20)
 
 typedef struct {
 	char dir[128];
@@ -85,6 +95,7 @@ void dvr_status(dvr_t *d, char *buf, size_t n);
 
 /* helpers, exposed for tests */
 int dvr_is_keyframe(const uint8_t *data, size_t len);
+/* next free session number in dir, -1 if dir cannot be read */
 int dvr_next_session(const char *dir);
 
 #endif

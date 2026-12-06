@@ -95,4 +95,12 @@ static long long rkm_free_mb(const char *dir)
 	return (long long)s.f_bavail * (long long)s.f_frsize / (1024 * 1024);
 }
 
-const dvr_writer dvr_rkmuxer = { rkm_open, rkm_write, rkm_flush, rkm_close, rkm_free_mb };
+static long long rkm_total_mb(const char *dir)
+{
+	struct statvfs s;
+	if (statvfs(dir, &s) != 0)
+		return -1;
+	return (long long)s.f_blocks * (long long)s.f_frsize / (1024 * 1024);
+}
+
+const dvr_writer dvr_rkmuxer = { rkm_open, rkm_write, rkm_flush, rkm_close, rkm_free_mb, rkm_total_mb };
