@@ -471,8 +471,9 @@ hotspot_on() {
 		--dhcp-option=114,"http://$HS_ADDR/" \
 		--dhcp-range=10.0.0.10,10.0.0.50,255.255.255.0,12h \
 		--dhcp-leasefile=/tmp/dnsmasq-fpv.leases --pid-file=/var/run/dnsmasq-fpv.pid
+	# -H: hotspot rules (no dvr format, no mode fpv), also before mode.status says so
 	start-stop-daemon -S -q -b -m -p /var/run/dvrhttpd.pid -x /usr/bin/dvrhttpd -- \
-		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
+		-H -b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
 	set_mode hotspot
 	log "hotspot: '$ssid' channel $ch, http://$HS_ADDR/ for recordings"
 }
