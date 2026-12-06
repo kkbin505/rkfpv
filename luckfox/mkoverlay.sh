@@ -96,6 +96,14 @@ fi
 chmod 644 "$OV/etc/fpv/version"
 sed 's/^/  /' "$OV/etc/fpv/version"
 install -m 644 "$HERE"/luckfox/out/*.ko "$OV/oem/usr/ko/"
+# SC3336 IQ file with 1152x648 lens-shading entries (sensor = 1152x648, 60 fps;
+# without them AE runs to full exposure). The overlay copy replaces the SDK's.
+IQ_NAME=sc3336_CMK-OT2119-PC1_30IRC-F16.json
+IQ_SRC=$SDK/media/isp/release_camera_engine_rkaiq_rv1106_arm-rockchip830-linux-uclibcgnueabihf/isp_iqfiles/$IQ_NAME
+need "$IQ_SRC"
+install -d "$OV/oem/usr/share/iqfiles"
+python3 "$HERE/luckfox/iq-add-binned-lsc.py" "$IQ_SRC" "$OV/oem/usr/share/iqfiles/$IQ_NAME"
+grep -q '"1152x648"' "$OV/oem/usr/share/iqfiles/$IQ_NAME" || { echo "IQ: 1152x648 LSC not added" >&2; exit 1; }
 # the web configurator, served by dvrhttpd at http://10.0.0.1/ (USB cable,
 # hotspot): the UI that matches this firmware, also without internet
 python3 "$HERE/configurator/build_site.py" --board "$OV/usr/share/fpv/web"
