@@ -1,6 +1,6 @@
 # Making a release
 
-A release is a git tag, two firmware images, and the source archive for those images, published together as a GitHub release. Alphas and betas are marked as pre-releases.
+A release is a git tag, three firmware images (Pico Mini A on a TF card, Pico Mini B on its SPI NAND, Pico Pro/Max on its SPI NAND), and the source archive for those images, published together as a GitHub release. Alphas and betas are marked as pre-releases.
 
 Version names: `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, ..., `v0.1.0-beta.1`, `v0.1.0`.
 
@@ -30,7 +30,7 @@ The SDK builds one board at a time. For each board:
 
 ```sh
 cd ../luckfox-pico && ./build.sh lunch && cd ../rkfpv    # Mini: SD card; Pro: Pro_Max SPI NAND
-RKFPV_VERSION=$VER BOARD=mini luckfox/mkoverlay.sh       # BOARD=pro for the Pro
+RKFPV_VERSION=$VER BOARD=mini luckfox/mkoverlay.sh       # BOARD=mini-b / pro for the others
 cd ../luckfox-pico && ./build.sh && cd ../rkfpv
 ```
 
@@ -44,6 +44,7 @@ Copy each image out before building the other board:
 ```sh
 mkdir -p release
 cp ../luckfox-pico/output/image/sd_update.img release/rkfpv-$VER-mini-sd_update.img   # Mini
+cp ../luckfox-pico/output/image/update.img    release/rkfpv-$VER-mini-b-update.img    # Mini B
 cp ../luckfox-pico/output/image/update.img    release/rkfpv-$VER-pro-update.img       # Pro
 ```
 

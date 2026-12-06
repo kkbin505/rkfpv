@@ -3,7 +3,7 @@
 # SDK from rkfpv build outputs, and adds it to the board config.
 # Run after `make` here and after luckfox/build-deps.sh.
 #
-#   DRONE_KEY=/path/to/drone.key [BOARD=mini|pro] [EXTRA_OVERLAY=dir[:dir...]] \
+#   DRONE_KEY=/path/to/drone.key [BOARD=mini|mini-b|pro] [EXTRA_OVERLAY=dir[:dir...]] \
 #       [RKFPV_VERSION=v0.1.0-alpha.1] luckfox/mkoverlay.sh [SDK]
 #
 #   RKFPV_VERSION: version string in the image (`fpv version`). Default:
@@ -18,8 +18,11 @@
 #                  SDK's /oem/usr/lib either way). Off: the driver is not
 #                  loaded, as before.
 #
-#   mini (default): Pico Mini, RV1103, boots from the TF card, recordings on
-#                   the card's "dvr" partition
+#   mini (default): Pico Mini A (or B), RV1103, boots from the TF card,
+#                   recordings on the card's "dvr" partition
+#   mini-b:         Pico Mini B, RV1103, boots from its 128 MB SPI NAND,
+#                   recordings on a TF card in the slot (ext4,
+#                   `fpv dvr format --yes`)
 #   pro:            Pico Pro/Max, RV1106, boots from SPI NAND, recordings on
 #                   a TF card in the slot (ext4, `fpv dvr format --yes`)
 #
@@ -34,8 +37,9 @@ SDK=${1:-${SDK:-$(cd "$HERE/.." && pwd)/luckfox-pico}}
 BOARD=${BOARD:-mini}
 case "$BOARD" in
 mini) BOARD_CFG=$SDK/project/cfg/BoardConfig_IPC/BoardConfig-SD_CARD-Buildroot-RV1103_Luckfox_Pico_Mini-IPC.mk ;;
+mini-b) BOARD_CFG=$SDK/project/cfg/BoardConfig_IPC/BoardConfig-SPI_NAND-Buildroot-RV1103_Luckfox_Pico_Mini-IPC.mk ;;
 pro)  BOARD_CFG=$SDK/project/cfg/BoardConfig_IPC/BoardConfig-SPI_NAND-Buildroot-RV1106_Luckfox_Pico_Pro_Max-IPC.mk ;;
-*)    echo "BOARD must be mini or pro" >&2; exit 1 ;;
+*)    echo "BOARD must be mini, mini-b or pro" >&2; exit 1 ;;
 esac
 OV=$SDK/project/cfg/BoardConfig_IPC/overlay/overlay-rkfpv
 WFB=$HERE/luckfox/out/wfb
@@ -143,6 +147,22 @@ if [ "$BOARD" = mini ]; then
 	# so S99fpv formats it on first boot.
 	install -d "$SDK/output/image"
 	head -c 65536 /dev/zero > "$SDK/output/image/dvr.img"
+elif [ "$BOARD" = mini-b ]; then
+	# Mini B on SPI NAND (128 MB): oem merged into rootfs as on the Pro (the
+	# SDK would empty rootfs/oem and drop our drivers); its 30M oem goes to
+	# rootfs: ...4M(boot),6M(userdata),116M(rootfs). No SDIO WiFi stack.
+	# CMA stays 24M (64 MB RAM, as the Mini A). Recordings: TF card slot.
+	sed -i \
+		-e 's/^export RK_BUILD_APP_TO_OEM_PARTITION=y/# rkfpv: oem merged into rootfs\n# export RK_BUILD_APP_TO_OEM_PARTITION=y/' \
+		-e 's/4M(boot),30M(oem),6M(userdata),85M(rootfs)"/4M(boot),6M(userdata),116M(rootfs)"/' \
+		-e 's/^export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ubifs,oem@\/oem@ubifs,userdata@\/userdata@ubifs/export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ubifs,userdata@\/userdata@ubifs/' \
+		-e 's/^export RK_ENABLE_WIFI=y/# export RK_ENABLE_WIFI=y/' \
+		-e 's/ overlay-luckfox-buildroot-webbee//' \
+		-e 's/ overlay-luckfox-wifibt-firmware"/"/' \
+		"$BOARD_CFG"
+	grep -q '^export RK_BUILD_APP_TO_OEM_PARTITION=y' "$BOARD_CFG" && { echo "oem partition still on" >&2; exit 1; }
+	grep -q '(oem)' "$BOARD_CFG" && { echo "oem partition still in the table" >&2; exit 1; }
+	grep -E '^export (RK_PARTITION_FS_TYPE_CFG|RK_BOOTARGS_CMA_SIZE)' "$BOARD_CFG"
 else
 	# Pro on SPI NAND (256 MB):
 	# - no separate oem partition: the SDK packs a separate oem image from
