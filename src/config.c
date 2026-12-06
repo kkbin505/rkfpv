@@ -5,6 +5,73 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* --------------------------------------------------------------- OSD layout */
+
+const char *const osd_elem_name[OSD_N] = {
+	"mode", "armed", "rec", "timer", "temp", "battery", "mah",
+	"video", "uplink", "lq", "cross",
+};
+
+/* longest text of each element, in characters (keep in sync with the
+ * configurator's OSD tab) */
+const int osd_elem_chars[OSD_N] = {
+	12,     /* GUIDED NOGPS: longest flight mode */
+	8,      /* DISARMED */
+	9,      /* CARD FULL */
+	7,      /* T 00:00 */
+	8,      /* CPU 100C */
+	17,     /* 25.2V 123.4A 100% */
+	9,      /* 12345 mAh */
+	16,     /* 2304x1296 120fps */
+	15,     /* UL -100dBm 100% */
+	7,      /* LQ 100% */
+	1,      /* crosshair */
+};
+
+/* the layout before it could be moved (1280x720, 20 px font) */
+const osd_pos_t osd_default_layout[OSD_N] = {
+	{ 1, 25, 44 },   /* mode       top left */
+	{ 1, 25, 81 },   /* armed      below it */
+	{ 1, 457, 44 },  /* rec        top centre */
+	{ 1, 908, 44 },  /* timer      top right */
+	{ 1, 898, 81 },  /* temp       below it */
+	{ 1, 25, 919 },  /* battery    bottom left */
+	{ 1, 25, 883 },  /* mah        above it */
+	{ 1, 833, 847 }, /* video      bottom right, 3rd line */
+	{ 1, 833, 883 }, /* uplink     2nd line */
+	{ 1, 908, 919 }, /* lq         bottom line */
+	{ 1, 500, 500 }, /* cross      centre */
+};
+
+int osd_layout_parse(const char *s, osd_pos_t pos[OSD_N])
+{
+	osd_pos_t p[OSD_N];
+	memcpy(p, osd_default_layout, sizeof p);
+	while (*s) {
+		char name[16];
+		int on, x, y, n = 0;
+		if (sscanf(s, "%15[a-z]:%d:%d:%d%n", name, &on, &x, &y, &n) != 4 || n == 0)
+			return -1;
+		if (on < 0 || on > 1 || x < 0 || x > 1000 || y < 0 || y > 1000)
+			return -1;
+		int i;
+		for (i = 0; i < OSD_N && strcmp(name, osd_elem_name[i]); i++)
+			;
+		if (i < OSD_N) {        /* unknown names: from a newer version, skip */
+			p[i].on = on;
+			p[i].x = x;
+			p[i].y = y;
+		}
+		s += n;
+		if (*s == ',')
+			s++;
+		else if (*s)
+			return -1;
+	}
+	memcpy(pos, p, sizeof p);
+	return 0;
+}
+
 void config_defaults(rkfpv_config_t *c)
 {
 	memset(c, 0, sizeof(*c));
@@ -43,8 +110,11 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_bitrate_kbps = 8000;
 	c->dvr_gop = 30;        /* 1 s: fMP4 fragment and seek granularity */
 	c->dvr_osd = 1;
+	c->dvr_trigger = 0;
+	c->dvr_arm_tail = 5;
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */
 	c->blackbox_baud = 1500000;
+	c->blackbox_osd = 1;
 
 	/* iq = whatever the active IQ file sets (a custom IQ may set its own) */
 	c->isp.brightness = c->isp.contrast = c->isp.saturation = c->isp.hue = ISP_IQ;
@@ -63,6 +133,8 @@ void config_defaults(rkfpv_config_t *c)
 	c->isp.nr_temporal = 0;
 	c->isp.dehaze = ISP_IQ;
 	c->isp.wb = WB_AUTO;
+	c->isp.ev = c->isp.ae_strategy = c->isp.oe_ctrl = ISP_IQ;
+	c->isp.drc = c->isp.gamma = ISP_IQ;
 
 	c->osd = 0;             /* experimental, off until tested on hardware */
 	c->osd_ext_port = 0;    /* other programs draw into the OSD (osd_ext.h) */
@@ -70,6 +142,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->frame_tap = 0;       /* small grey copy in shared memory (frametap.h) */
 	c->frame_tap_fps = 10;
 	c->frame_tap_scale = 2;
+	memcpy(c->osd_pos, osd_default_layout, sizeof c->osd_pos);
 
 	c->stats_interval = 5;
 }
@@ -112,6 +185,9 @@ static const char *const WB_NAMES[] = {
 /* index = METER_* value; [0] is "iq" (ISP_IQ) */
 static const char *const METER_NAMES[] = { "iq", "average", "bottom", "bottom_strong", NULL };
 
+/* index = AE_STRAT_* value; [0] is "iq" (ISP_IQ) */
+static const char *const STRAT_NAMES[] = { "iq", "highlight", "lowlight", NULL };
+
 #define ISP_KEY(name, field, lo, hi, off) \
 	if (!strcmp(key, name)) return parse_isp(val, lo, hi, off, &c->isp.field)
 
@@ -122,6 +198,16 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 {
 	if (!strcmp(key, "size"))
 		return parse_size(val, &c->width, &c->height);
+	if (!strcmp(key, "osd_layout")) {
+		/* never fatal: a bad layout must not stop the video */
+		if (osd_layout_parse(val, c->osd_pos))
+			fprintf(stderr, "config: bad osd_layout, using the default layout\n");
+		return 0;
+	}
+	if (!strcmp(key, "sensor")) {
+		if (!strcmp(val, "auto")) { c->sensor_w = c->sensor_h = 0; return 0; }
+		return parse_size(val, &c->sensor_w, &c->sensor_h);
+	}
 	if (!strcmp(key, "rc")) {
 		if (!strcmp(val, "cbr")) { c->rc = RC_CBR; return 0; }
 		if (!strcmp(val, "vbr")) { c->rc = RC_VBR; return 0; }
@@ -139,6 +225,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	if (!strcmp(key, "isp_metering")) {
 		for (int i = 0; METER_NAMES[i]; i++)
 			if (!strcmp(val, METER_NAMES[i])) { c->isp.metering = i ? i : ISP_IQ; return 0; }
+		return -1;
+	}
+	if (!strcmp(key, "isp_ae_strategy")) {
+		for (int i = 0; STRAT_NAMES[i]; i++)
+			if (!strcmp(val, STRAT_NAMES[i])) { c->isp.ae_strategy = i ? i : ISP_IQ; return 0; }
 		return -1;
 	}
 	if (!strcmp(key, "isp_antiflicker")) {
@@ -160,6 +251,10 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	ISP_KEY("isp_nr_spatial", nr_spatial, 1, 100, 1);
 	ISP_KEY("isp_nr_temporal", nr_temporal, 1, 100, 1);
 	ISP_KEY("isp_dehaze", dehaze, 1, 100, 1);
+	ISP_KEY("isp_ev", ev, -100, 100, 0);
+	ISP_KEY("isp_oe_ctrl", oe_ctrl, 1, 100, 1);
+	ISP_KEY("isp_drc", drc, 1, 100, 1);
+	ISP_KEY("isp_gamma", gamma, 0, 100, 0);
 	if (!strcmp(key, "dvr_size")) {
 		if (!strcmp(val, "link")) { c->dvr_width = c->dvr_height = 0; return 0; }
 		return parse_size(val, &c->dvr_width, &c->dvr_height);
@@ -167,6 +262,13 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	if (!strcmp(key, "dvr_rc")) {
 		if (!strcmp(val, "cbr")) { c->dvr_rc = RC_CBR; return 0; }
 		if (!strcmp(val, "vbr")) { c->dvr_rc = RC_VBR; return 0; }
+		return -1;
+	}
+	INT_KEY("dvr_usb", dvr_usb, 0, 1);
+	INT_KEY("dvr_idle", dvr_idle, 0, 1);
+	if (!strcmp(key, "dvr_trigger")) {
+		if (!strcmp(val, "always")) { c->dvr_trigger = 0; return 0; }
+		if (!strcmp(val, "arm")) { c->dvr_trigger = 1; return 0; }
 		return -1;
 	}
 	if (!strcmp(key, "dvr_format")) {
@@ -211,8 +313,10 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_bitrate", dvr_bitrate_kbps, 500, 50000);
 	INT_KEY("dvr_gop", dvr_gop, 1, 600);
 	INT_KEY("dvr_osd", dvr_osd, 0, 1);
+	INT_KEY("dvr_arm_tail", dvr_arm_tail, 0, 60);
 	INT_KEY("blackbox", blackbox, 0, 1);
 	INT_KEY("blackbox_baud", blackbox_baud, 115200, 2000000);
+	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
 	return -1;
 }
 
@@ -232,7 +336,7 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 	if (!f)
 		return 0;
 
-	char line[256];
+	char line[512];         /* longer than any value fpv accepts (osd_layout: 400) */
 	int lineno = 0, rc = 0;
 	while (fgets(line, sizeof(line), f)) {
 		lineno++;
@@ -262,18 +366,18 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 void config_print(const rkfpv_config_t *c)
 {
 	fprintf(stderr,
-		"rkfpv: %dx%d@%d vi_chn=%d iq=%s mirror=%d flip=%d\n"
+		"rkfpv: %dx%d@%d sensor=%dx%d vi_chn=%d iq=%s mirror=%d flip=%d\n"
 		"rkfpv: h265 %s %d kbps (max %d) gop=%d stat=%ds slice=%d ir=%d\n"
 		"rkfpv: rtp -> %s:%d pkt_size=%d pt=%d preview=%d\n"
-		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB\n"
+		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB trigger=%s tail=%ds\n"
 		"rkfpv: dvr stream %s %dx%d %s %d kbps gop=%d\n",
-		c->width, c->height, c->fps, c->vi_chn,
+		c->width, c->height, c->fps, c->sensor_w, c->sensor_h, c->vi_chn,
 		c->iq_dir[0] ? c->iq_dir : "(none)", c->mirror, c->flip,
 		c->rc == RC_CBR ? "cbr" : "vbr", c->bitrate_kbps,
 		c->max_bitrate_kbps, c->gop, c->stat_time, c->slice_bytes,
 		c->intra_refresh, c->dst_ip, c->dst_port, c->pkt_size, c->pt, c->preview_port,
 		c->dvr, c->dvr_dir, c->dvr_segment, c->dvr_min_free, c->dvr_overwrite,
-		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb,
+		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb, c->dvr_trigger ? "arm" : "always", c->dvr_arm_tail,
 		c->dvr_width ? "own" : "= link", c->dvr_width, c->dvr_height,
 		c->dvr_rc == RC_CBR ? "cbr" : "vbr", c->dvr_bitrate_kbps, c->dvr_gop);
 }

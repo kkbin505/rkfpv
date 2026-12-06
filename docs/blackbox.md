@@ -5,16 +5,56 @@
 ```
 飞控 UART TX ──► 板子 UART4 RX ──► bblog ──► /mnt/dvr/rec_0012_03.bbl
                                               /mnt/dvr/rec_0012_03.mp4（同一段录像）
+                                              /mnt/dvr/rec_0012_03.sync（日志在录像里从第几毫秒开始）
 ```
 
 ## 文件怎么命名
 - **一次解锁一个日志。** 日志从 BF 的第一行头 `H Product:Blackbox flight data recorder` 开始，到日志结束标记 `End of log` 结束。下一个日志头出现，或者超过 2 秒没有数据（断电、拔线），也算结束。日志头之前的杂字节丢掉。
-- **和录像配对。** 日志开始时正在录哪一段（rkfpv 的 `/tmp/dvr.status`），就叫什么名字。比如正在录 `rec_0012_03.mp4`，日志就存为 `rec_0012_03.bbl`。
-- **同一段里解锁两次，追加到同一个文件。** 一个 `.bbl` 文件本来就可以包含多个日志，Blackbox Explorer 和 Gyroflow 都能读。
+- **每次解锁开一个新录像文件。** 日志头一到，bblog 就通知 rkfpv（SIGRTMIN）：rkfpv 马上要一个关键帧，结束当前文件，从这个关键帧开始下一段（同一个 session，段号 +1）。bblog 先把日志字节留在内存里，等 `/tmp/dvr.status` 里出现这个新文件（一般几十毫秒，最多等 2 秒），再存成同名的 `.bbl`。所以一次飞行 = 一个 mp4 + 一个 `.bbl` + 一个 `.sync`，都从解锁开始。
+- **解锁期间不按时间分段。** 飞行中 `dvr_segment` 不切文件（最长 30 分钟，防止一直等不到上锁），上锁（`End of log`）后恢复。
+- **2 秒内没等到新文件**（rkfpv 没在跑、DVR 停了）：日志追加到当时正在录的文件后面，`.sync` 里记成第 2、3…个日志（`log=2`）；没在录像就不保存。
 - **没在录像时（没插卡、DVR 已停止），日志不保存。** `fpv blackbox status` 会显示 `not-saved`。
 - 每 2 秒和每个日志结束时 `fsync` 一次，突然断电最多丢约 2 秒。
 - **卡满时**，`.bbl` 和录像一起按时间从旧到新删除，正在录的那一段的 `.bbl` 不会删。
 - **下载**：`.bbl` 和录像一样，可以在配置工具 DVR 页、热点页面下载，也能用 `fpv dvr list/delete` 管理。
+
+## 和录像对时（毫秒级）
+
+录像和黑匣子在板子上用同一个时钟（CLOCK_MONOTONIC，微秒）：
+
+- **录像：** 每一帧都带摄像头的采集时间戳。rkfpv 把当前文件第一帧的时间写进 `/tmp/dvr.status`（`start_us=`）。
+- **黑匣子：** 日志头后面第一帧是 I 帧，开头两个字段是 `loopIteration` 和 `time`（飞控自己的微秒时间）。bblog 记下这一帧最后一个字节到达板子的时间。一次 `read()` 拿到的是一串字节，每个字节的到达时间从这次读的结束时间按位置往回推（1.5 Mbaud 时一个字节 6.7 µs）。串口传输小于 0.5 ms，飞控发送缓冲里排在日志头后面最多再加约 2 ms。
+- **`.sync`：** 两者相减，就是这个日志第一帧在 mp4 里的位置，一个日志一行：
+
+  ```
+  log=1 offset_ms=36.4 video_start_us=... frame_us=... fc_time_us=123456789 loop_iteration=0 header_offset_ms=12.0 baud=1500000
+  ```
+
+  `offset_ms` 为正，表示日志在录像开始之后这么多毫秒开始。每次解锁开新文件时，它一般是几十毫秒（等关键帧的时间加上编码管线的延迟）。
+- **Gyroflow：** 把 mp4 和同名 `.bbl` 拖进去，用 `offset_ms` 作为初始偏移，再让 Gyroflow 的自动同步（光流对陀螺仪）细调到亚毫秒，飞控和板子之间的时钟漂移（±50 ppm，5 分钟约 15 ms）也由 Gyroflow 的多个同步点修正。
+  - 偏移的正负号在 Gyroflow 里的约定还要在实机上确认一次，和下面的固定延迟一起测。
+- **摄像头的固定延迟：** 帧时间戳是 VI 拿到这一帧的时间，不是曝光中心：每种分辨率/帧率有一个固定差（曝光时间、卷帘读出）。实测后填在下表，用时把它加到 `offset_ms` 上：
+
+  | 模式 | 固定差（ms） |
+  |---|---|
+  | 1280x720 30 fps | 待测 |
+  | 1152x648 60 fps | 待测 |
+  | 1920x1080 30 fps | 待测 |
+
+  测法：解锁后把飞机在镜头前快速一甩，Gyroflow 自动同步得到的偏移减去 `offset_ms`，三次飞行的差应该在 2 ms 以内。
+
+`fpv blackbox status` 的最后一行显示最近一个日志的 `offset_ms`。
+
+## 只在解锁时录像（dvr_trigger）
+
+```sh
+fpv set dvr_trigger arm dvr_arm_tail 5
+```
+
+- `always`（默认）：FPV 一启动就录，按 `dvr_segment` 分段；开了黑匣子时每次解锁照样开新文件。
+- `arm`：只从解锁录到上锁后 `dvr_arm_tail` 秒（默认 5 秒，留住降落和炸机画面）。解锁前没有画面（板子内存不够做预录）。
+- 解锁信号来自黑匣子日志头（`blackbox = 1`）；没开黑匣子时来自遥测的 armed 标志（MAVLink，或 `fc_protocol msp`），这时没有 `.sync`。从遥测触发需要 rkfpv 启动时就是 `dvr_trigger = arm`（改了以后 `fpv restart video`）。
+- **Betaflight 的 `blackbox_mode` 要用 `NORMAL`**（只在解锁时记录）。`ALWAYS` 一上电就发日志头，那时板子还没启动完，头会丢，这一整段日志都存不下来，也触发不了录像。
 
 ## 接线
 只接一根信号线加地线：飞控空闲 UART 的 TX 接板子的 UART4 RX。
@@ -70,6 +110,8 @@ test/bb_hil.sh
    - Ports 页：把一个空闲 UART 设成 **Blackbox logging**，波特率和 `blackbox_baud` 相同；
    - Blackbox 页：Logging device 选 **Serial port**，也就是 `blackbox_device = SERIAL`；
    - 采样率设成 1–2 kHz，比如 8k 陀螺仪用 `blackbox_sample_rate = 1/4`；
+   - CLI：`set blackbox_mode = NORMAL`（只在解锁时记录，见上面）；
+   - 这个 UART 只开 Blackbox logging，不要同时开 MSP：同一个口上 MSP 和黑匣子共用时，上锁状态下它是 115200 的 MSP 口，线上没有数据；
    - BF 4.3 以后默认会记未滤波的陀螺仪数据（gyroUnfilt），Gyroflow 用的就是它。
 2. **rkfpv 设置：**
    ```sh
@@ -80,7 +122,17 @@ test/bb_hil.sh
    ```
    `dvr_osd = 0` 只有录像用单独的编码器时（`dvr_size` 不是 `link`）才有效；录的如果是图传那一路，画面里一定有 OSD。
 3. **检查：** 解锁后 `fpv blackbox status` 显示 `logging`；上锁后卡上出现和录像同名的 `.bbl`，可以先在 Blackbox Explorer 里打开看看。
-4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，用光流自动对齐时间。Gyroflow 还需要这颗镜头的标定文件，可以用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
+4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，`.sync` 里的 `offset_ms` 作为初始偏移，再用光流自动对齐时间。Gyroflow 还需要这颗镜头的标定文件，可以用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
+
+## 用黑匣子给 OSD 提供遥测（blackbox_osd）
+飞控只有两个串口（一个接 ELRS、一个接黑匣子）时，没有空余串口接 MAVLink，OSD 只显示 `NO FC DATA`。`blackbox_osd = 1`（默认开）时，bblog 一边保存日志，一边解码它，把里面的电池电压、电流、mAh、RSSI 和飞行模式每秒 5 次发给 OSD。不需要多接线。
+
+- **Betaflight：** Blackbox 页勾选记录 **Battery** 和 **RSSI**（CLI：`set blackbox_disable_bat = OFF`、`set blackbox_disable_rssi = OFF`），然后 `save`。没勾选的值 OSD 上不显示；飞行模式和解锁状态不需要额外设置。
+- **只在解锁时有数据：** `blackbox_mode = NORMAL` 时飞控只在解锁时发日志，所以上锁后 OSD 回到 `NO FC DATA`。日志在跑就当作已解锁，飞行计时也从这里开始。
+- **飞行模式：** 和 Betaflight 自己的 MAVLink 一样显示：ANGLE / HORIZON 显示 `STABILIZE`，其他显示 `ACRO`，GPS 救援显示 `RTL`。
+- **mAh** 是 bblog 用电流积分算出来的，每次解锁从 0 开始，不是飞控里的值。
+- **检查：** 解锁后 `fpv blackbox status` 里的 `decoded:` 一行显示解码的帧数、损坏帧数和当前电压等。`corrupt` 应该是 0 或很小。
+- UART3 上同时接了 MAVLink / MSP 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
 
 ## 命令
 ```sh

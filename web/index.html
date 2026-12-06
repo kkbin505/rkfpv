@@ -61,6 +61,7 @@
     <a data-tab="status" class="active" data-i18n="tab.status"></a>
     <a data-tab="live" data-i18n="tab.live"></a>
     <a data-tab="Video" data-i18n="group.Video"></a>
+    <a data-tab="osd" data-i18n="tab.osd"></a>
     <a data-tab="Camera" data-i18n="group.Camera"></a>
     <a data-tab="image" data-i18n="tab.image"></a>
     <a data-tab="Radio" data-i18n="group.Radio"></a>
@@ -122,6 +123,31 @@ sudo udevadm control --reload-rules</pre>
         <p class="muted" data-i18n-html="nc.hs.note.html"></p>
       </div>
     </div>
+
+    <section id="tab-osd" class="tab" hidden>
+      <div id="osdOld" class="box warnbox" hidden>
+        This board's firmware has no OSD layout setting (<code>osd_layout</code>). Update the board to move OSD elements.
+      </div>
+      <div id="osdOff" class="box warnbox" hidden>
+        The OSD is off on the board (<code>osd = 0</code>), so the picture has none.
+        <button id="osdOn" class="primary">Turn the OSD on</button>
+      </div>
+      <div class="osdWrap">
+        <div class="box osdList">
+          <h3>Elements</h3>
+          <div id="osdItems"></div>
+          <div class="row">
+            <button id="osdReset" class="ghost">Default layout</button>
+          </div>
+          <p class="sub">Tick to show, drag on the picture to move. Each change is saved on the board at once and shows live in the preview while FPV or the preview runs.</p>
+          <p id="osdInfo" class="sub"></p>
+        </div>
+        <div class="osdStageBox">
+          <div id="osdStage"><div id="osdBoxes"></div></div>
+          <p id="osdBgNote" class="sub"></p>
+        </div>
+      </div>
+    </section>
 
     <section id="tab-status" class="tab" hidden>
       <div class="grid">

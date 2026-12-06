@@ -39,6 +39,8 @@ IQ_CUSTOM=$R/userdata/iq
 ISP_STATUS=$R/tmp/isp.status
 IQ_HISTORY_KEEP=5
 DVR_DIR=$R/mnt/dvr
+# OSD element names, as in rkfpv (src/config.c osd_elem_name)
+OSD_ELEMS="mode|armed|rec|timer|temp|battery|mah|video|uplink|lq|cross"
 DVR_STATUS=$R/tmp/dvr.status
 BB_STATUS=$R/tmp/bblog.status
 PLUGIN_DIR=$R/etc/fpv/plugins.d
@@ -60,6 +62,7 @@ WLAN=wlan0
 #         wfb   -> /etc/wfb.yaml under <section>: (key: value)
 # type:   int (min..max) | bool (0/1) | enum (choices in min, comma separated)
 #         str (length min..max, letters digits _ . -)
+#         layout (OSD: name:on:x:y,... length up to max; names in OSD_ELEMS)
 #         a type like int+iq+off also accepts those words besides a number:
 #           auto (wfb keys: written commented out = adapter default)
 #           iq   (keep the IQ file's value)   off
@@ -72,7 +75,8 @@ WLAN=wlan0
 #         boot    next boot
 params() {
 	cat <<'EOF'
-size|rkfpv||enum|1280x720,1920x1080,2304x1296||1280x720|video|Video|Capture resolution
+size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Video|Capture resolution (1152x648 with sensor = 1152x648 for 60 fps)
+sensor|rkfpv||enum|auto,1152x648||auto|video|Video|Sensor mode. auto = 2304x1296 up to 30 fps; 1152x648 = 2x2 binning up to 60 fps (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC)
 fps|rkfpv||int|1|60|30|video|Video|Frame rate
 rc|rkfpv||enum|cbr,vbr||cbr|venc|Video|Rate control: cbr = constant, vbr = variable
 bitrate|rkfpv||int|100|50000|3500|venc|Video|Target bitrate, kbit/s
@@ -115,6 +119,11 @@ isp_ae_delay|rkfpv||int+iq|0|4|iq|venc|Exposure|Frames before auto-exposure reac
 isp_ae_damp|rkfpv||int+iq|0|100|iq|venc|Exposure|AE damping bright-to-dark, x0.01 (IQ: 0.45). Which way is faster is still to be checked on the board
 isp_blc|rkfpv||int+off|1|100|off|venc|Exposure|Backlight compensation: much brighter ground, but a quarter of the picture clips and it replaces the metering setting (do not combine with highlight comp)
 isp_hlc|rkfpv||int+off|1|100|50|venc|Exposure|Highlight compensation: hold back bright areas such as sky; 50 (default) together with bottom metering. Alone with iq metering the ground goes dark (do not combine with backlight comp)
+isp_ev|rkfpv||int+iq|-100|100|iq|venc|Exposure|Exposure compensation, % of the AE target: negative = darker (try -30 outdoors), positive = brighter
+isp_ae_strategy|rkfpv||enum|iq,highlight,lowlight||iq|venc|Exposure|What auto-exposure protects: highlight = keep sky and sunlit areas from clipping (outdoors), lowlight = keep shadows visible; iq = the IQ file (SC3336: lowlight)
+isp_oe_ctrl|rkfpv||int+iq+off|1|100|iq|venc|Exposure|Overexposure control: lowers exposure when much of the picture clips; 50 = the IQ file's strength, higher = stronger
+isp_drc|rkfpv||int+iq+off|1|100|iq|venc|Exposure|DRC (local tone mapping): holds back bright areas and lifts shadows in the same picture; higher = stronger, may add noise or halos
+isp_gamma|rkfpv||int+iq|0|100|iq|venc|Exposure|Gamma coefficient: lower = flatter picture with more highlight detail, higher = more contrast (going back to iq needs a video restart)
 isp_nr_spatial|rkfpv||int+iq+off|1|100|off|venc|Noise & detail|Spatial noise reduction. off = sharpest, noisier in low light
 isp_nr_temporal|rkfpv||int+iq+off|1|100|off|venc|Noise & detail|Temporal noise reduction (3DNR). Smears / ghosts on fast motion; off by default
 isp_dehaze|rkfpv||int+iq+off|1|100|iq|venc|Noise & detail|Dehaze strength (going back to iq needs a video restart)
@@ -129,7 +138,11 @@ osd_ext_ttl_ms|rkfpv||int|100|10000|500|video|Video|Shapes from other programs d
 frame_tap|rkfpv||bool|0|1|0|video|Video|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
 frame_tap_fps|rkfpv||int|1|30|10|video|Video|Frame tap: pictures per second
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Video|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
+osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
 dvr|rkfpv||bool|0|1|0|boot|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
+dvr_usb|rkfpv||bool|0|1|0|video|DVR|Record also when the board is on a PC (debug mode, preview). Off (default): no recording on the bench, Start in the DVR tab (fpv dvr start) still records by hand
+dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink/MSP telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
+dvr_arm_tail|rkfpv||int|0|60|5|venc|DVR|dvr_trigger = arm: keep recording this many seconds after disarm (landing, crash)
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card
 dvr_overwrite|rkfpv||bool|0|1|1|venc|DVR|When full: 1 = delete the oldest recordings, 0 = stop recording
@@ -141,6 +154,7 @@ dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a 
 dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)
 blackbox|rkfpv||bool|0|1|0|video|DVR|Save the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL) as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow
 blackbox_baud|rkfpv||enum|1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
+blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink / MSP on UART3 also feeds the OSD
 EOF
 }
 
@@ -264,12 +278,19 @@ EOF
 	esac
 	case "${type%%+*}" in
 		int|bool)
-			case "$2" in ''|*[!0-9]*) echo "$1: '$2' is not a number"; return 1 ;; esac
+			case "${2#-}" in ''|*[!0-9]*) echo "$1: '$2' is not a number"; return 1 ;; esac
 			if [ "$2" -lt "$min" ] || [ "$2" -gt "$max" ]; then
 				echo "$1: $2 out of range $min..$max"; return 1
 			fi ;;
 		enum)
 			case ",$min," in *",$2,"*) ;; *) echo "$1: '$2' not one of $min"; return 1 ;; esac ;;
+		layout)
+			case "$2" in *[!a-z0-9:,]*) echo "$1: only name:on:x:y items separated by commas"; return 1 ;; esac
+			[ ${#2} -le "$max" ] || { echo "$1: longer than $max characters"; return 1; }
+			case "$2" in ''|,*|*,|*,,*) echo "$1: empty item (name:on:x:y items separated by single commas)"; return 1 ;; esac
+			n='([0-9]|[1-9][0-9]|[1-9][0-9][0-9]|1000)'
+			bad=$(echo "$2" | tr ',' '\n' | grep -Ev "^($OSD_ELEMS):[01]:$n:$n\$" | head -1)
+			[ -z "$bad" ] || { echo "$1: bad item '$bad' (name:on:x:y, on 0/1, x y 0..1000, names: $(echo "$OSD_ELEMS" | tr '|' ' '))"; return 1; } ;;
 		str)
 			case "$2" in *[!A-Za-z0-9_.-]*) echo "$1: only letters, digits and _ . - are allowed"; return 1 ;; esac
 			if [ ${#2} -lt "$min" ] || [ ${#2} -gt "$max" ]; then
@@ -705,7 +726,7 @@ dvr_format() {
 }
 
 valid_rec_name() {
-	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl)$'
+	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$'
 }
 
 # key=value from bblog's status line ("state=logging file=... bytes=...")
@@ -755,9 +776,9 @@ dvr_cmd() {
 		cur=$(running rkfpv && dvr_field file)
 		bb=$(bb_busy)
 		# newest first: session, then segment, numerically; a segment's
-		# blackbox log (.bbl) right after its video
-		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl)$/ { print $5, $9 }' \
-			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "bbl" ? 0 : 1), $1, $2 }' | sort -r)
+		# blackbox log (.bbl) and its sync file right after its video
+		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$/ { print $5, $9 }' \
+			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "sync" ? 0 : a[4] == "bbl" ? 1 : 2), $1, $2 }' | sort -r)
 		set -- $(dvr_space)
 		total=${1:-0}; free=${2:-0}
 		if [ "$JSON" = 1 ]; then
@@ -820,16 +841,21 @@ blackbox_status() {
 	[ "$en" = 1 ] && st=stopped
 	running bblog && st=$(bb_field state)
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s"}\n' \
+		printf '{"ok":true,"enabled":%s,"baud":"%s","state":"%s","file":"%s","log_bytes":"%s","bytes":"%s","logs":"%s","dropped":"%s","errors":"%s","why":"%s","offset_ms":"%s","frames":"%s","corrupt":"%s","volts":"%s","amps":"%s","mah":"%s","rssi":"%s"}\n' \
 			"$([ "$en" = 1 ] && echo true || echo false)" "$baud" "$st" "$(bb_field file)" \
 			"$(bb_field log_bytes)" "$(bb_field bytes)" "$(bb_field logs)" "$(bb_field dropped)" \
-			"$(bb_field errors)" "$(bb_field why)"
+			"$(bb_field errors)" "$(bb_field why)" "$(bb_field offset_ms)" "$(bb_field frames)" \
+			"$(bb_field corrupt)" "$(bb_field volts)" "$(bb_field amps)" "$(bb_field mah)" "$(bb_field rssi)"
 	else
 		echo "blackbox: $st (blackbox = ${en:-0}, $BB_DEV @ $baud)"
 		if running bblog; then
 			why=$(bb_field why)
 			echo "file:     $(bb_field file)${why:+ (not saved: $why)}"
 			echo "logs:     $(bb_field logs), $(bb_field bytes) bytes, $(bb_field dropped) dropped outside logs, $(bb_field errors) errors"
+			off=$(bb_field offset_ms)
+			[ -n "$off" ] && echo "sync:     last log starts $off ms into its video (.sync)"
+			fr=$(bb_field frames)
+			[ -n "$fr" ] && echo "decoded:  $fr frames, $(bb_field corrupt) corrupt; volts $(bb_field volts) amps $(bb_field amps) mah $(bb_field mah) rssi $(bb_field rssi) (empty: not in the log)"
 		fi
 	fi
 }

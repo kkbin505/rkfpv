@@ -135,7 +135,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 69 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -189,6 +189,11 @@ fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null
 check "blackbox settings written" "dvr_osd = 0|blackbox = 1|blackbox_baud = 2000000" \
 	"$(grep -E '^(dvr_osd|blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
 fpv set blackbox_baud 115200 > /dev/null 2>&1 && bad "blackbox_baud 115200 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set dvr_trigger arm dvr_arm_tail 10 > /dev/null
+check "arm trigger settings written" "dvr_trigger = arm|dvr_arm_tail = 10" \
+	"$(grep -E '^(dvr_trigger|dvr_arm_tail) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
+fpv set dvr_trigger land > /dev/null 2>&1 && bad "dvr_trigger land accepted" || ok "bad dvr_trigger rejected"
+fpv set dvr_arm_tail 61 > /dev/null 2>&1 && bad "dvr_arm_tail 61 accepted" || ok "dvr_arm_tail above 60 rejected"
 check "blackbox status: enabled, not running" "True 2000000 stopped" \
 	"$(fpv blackbox status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["enabled"], d["baud"], d["state"])')"
 check "fpv status has blackbox" "stopped" \
@@ -246,6 +251,16 @@ rm -rf "$B/mmcblk0" "$B/mmcblk0p1"
 fpvp dvr format --yes > /dev/null 2>&1 && bad "format without a card accepted" || ok "format refuses with no card"
 check "pro: no card -> no-card" "no-card" "$(rm -rf "$T/root/mnt"; dstate)"
 
+# OSD layout
+setup
+check "osd_layout default" "osd_layout = mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500" "$(fpv get osd_layout)"
+fpv set osd_layout "timer:0:10:20,lq:1:0:1000" > /dev/null && ok "osd_layout partial set" || bad "osd_layout partial set"
+check "osd_layout written" "osd_layout = timer:0:10:20,lq:1:0:1000" "$(grep '^osd_layout' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//')"
+for v in "timer:1:10:20,,lq:1:0:1000" ",timer:1:10:20" "timer:1:10:20," "timer:2:1:1" "timer:1:1001:1" "nope:1:1:1" "timer:1:1" "timer:1:1:1;x" "TIMER:1:1:1" "timer:1:01:1x"; do
+	fpv set osd_layout "$v" > /dev/null 2>&1 && bad "osd_layout '$v' accepted" || ok "osd_layout '$v' rejected"
+done
+check "rejects leave the file" "osd_layout = timer:0:10:20,lq:1:0:1000" "$(grep '^osd_layout' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//')"
+
 # ISP settings: words and ranges
 setup
 fpv set isp_exp_max 4 isp_nr_temporal iq isp_blc off isp_antiflicker 60 isp_wb shade > /dev/null
@@ -257,6 +272,15 @@ fpv set isp_exp_max off > /dev/null 2>&1 && bad "off accepted where not allowed"
 fpv set isp_sharpness auto > /dev/null 2>&1 && bad "auto accepted on an iq key" || ok "auto only on auto keys"
 fpv set txpower_8812cu iq > /dev/null 2>&1 && bad "iq accepted on txpower" || ok "iq only on iq keys"
 fpv set isp_antiflicker 55 > /dev/null 2>&1 && bad "antiflicker 55 accepted" || ok "antiflicker 55 rejected"
+fpv set isp_ev -30 isp_ae_strategy highlight isp_drc 50 isp_oe_ctrl off isp_gamma 0 > /dev/null
+check "outdoor exposure values stored" "isp_ev = -30|isp_ae_strategy = highlight|isp_drc = 50|isp_oe_ctrl = off|isp_gamma = 0" \
+	"$(fpv get isp_ev isp_ae_strategy isp_drc isp_oe_ctrl isp_gamma | tr '\n' '|' | sed 's/|$//')"
+fpv set isp_ev -101 > /dev/null 2>&1 && bad "isp_ev -101 accepted" || ok "isp_ev -101 rejected"
+fpv set isp_ev 1-2 > /dev/null 2>&1 && bad "isp_ev 1-2 accepted" || ok "isp_ev 1-2 rejected"
+fpv set isp_ev -- > /dev/null 2>&1 && bad "isp_ev -- accepted" || ok "isp_ev -- rejected"
+fpv set bitrate -500 > /dev/null 2>&1 && bad "bitrate -500 accepted" || ok "negative bitrate rejected"
+fpv set isp_gamma off > /dev/null 2>&1 && bad "isp_gamma off accepted" || ok "off not allowed on isp_gamma"
+fpv set isp_ev iq isp_ae_strategy iq isp_drc iq isp_oe_ctrl iq isp_gamma iq > /dev/null
 check "metering default" "isp_metering = bottom_strong|isp_hlc = 50" "$(fpv get isp_metering isp_hlc | tr '\n' '|' | sed 's/|$//')"
 fpv set isp_metering average > /dev/null
 check "metering stored" "isp_metering = average" "$(fpv get isp_metering)"

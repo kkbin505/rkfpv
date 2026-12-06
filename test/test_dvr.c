@@ -305,6 +305,72 @@ int main(void)
 	dvr_process(d);
 	dvr_destroy(d);
 
+	/* arm (bblog): the current file ends, the next one starts at the
+	 * requested IDR, and its first frame is start_us in the status */
+	reset();
+	c = cfg(600);
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	feed(d, 2, 30, 100, 1);
+	unsigned op = dvr_files_opened(d);
+	dvr_arm(d, 0);
+	CHECK(dvr_want_idr(d) == 1, "arm requests an IDR at once");
+	feed(d, 0.5, 0, 100, 1);                /* P frames until the IDR comes */
+	CHECK(!exists("rec_0001_01.mp4"), "the split waits for a keyframe");
+	int64_t key_pts = now_us;
+	feed(d, 1.0 / 30, 1, 100, 1);           /* the IDR */
+	CHECK(exists("rec_0001_01.mp4") && dvr_files_opened(d) == op + 1,
+	      "arm: next segment of the same session opened at the IDR");
+	CHECK(nlog > 0 && wlog[nlog - 1].key && !strcmp(wlog[nlog - 1].file, "rec_0001_01.mp4"),
+	      "the new file begins with the keyframe");
+	dvr_status(d, st, sizeof st);
+	char want[64];
+	snprintf(want, sizeof want, "start_us=%lld", (long long)key_pts);
+	CHECK(strstr(st, want) && strstr(st, "file=rec_0001_01.mp4"), "status names the file and its first frame: %s", st);
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+
+	/* armed: segments do not roll on time; after disarm they do again */
+	reset();
+	c = cfg(2);
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	feed(d, 0.5, 30, 100, 1);
+	dvr_arm(d, 0);
+	feed(d, 10, 30, 100, 1);
+	CHECK(count_files() == 2, "armed: one file for the whole flight (%d files)", count_files());
+	dvr_disarm(d);
+	feed(d, 1, 30, 100, 1);                 /* the 10 s file ends at the next key */
+	CHECK(count_files() == 3, "disarmed: segments roll again (%d files)", count_files());
+	/* a disarm that never comes: the hold ends after DVR_HOLD_MAX_S */
+	dvr_arm(d, 0);
+	feed(d, 1, 30, 100, 1);
+	int n_armed = count_files();
+	now_us += (int64_t)DVR_HOLD_MAX_S * 1000000;
+	feed(d, 2, 30, 100, 1);
+	CHECK(count_files() == n_armed + 1, "hold released after DVR_HOLD_MAX_S (%d -> %d)", n_armed, count_files());
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+
+	/* dvr_trigger = arm: arm starts a stopped DVR; a plain arm does not */
+	reset();
+	c = cfg(600);
+	d = dvr_create(&c, &W, 0);
+	dvr_arm(d, 0);
+	feed(d, 1, 30, 100, 1);
+	CHECK(!dvr_recording(d) && count_files() == 0, "arm without start leaves a stopped DVR alone");
+	dvr_arm(d, 1);
+	CHECK(dvr_recording(d) && dvr_want_idr(d) == 1, "arm with start records, IDR requested");
+	feed(d, 1, 30, 100, 1);
+	CHECK(exists("rec_0001_00.mp4"), "arm start: a new session");
+	dvr_disarm(d);
+	dvr_stop(d);
+	dvr_process(d);
+	CHECK(!dvr_recording(d), "stopped after the tail");
+	dvr_destroy(d);
+
 	/* threaded mode: everything written by destroy */
 	reset();
 	c = cfg(600);
