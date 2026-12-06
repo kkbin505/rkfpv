@@ -77,7 +77,7 @@
  "boot.debug": "总是调试",
  "boot.fpv": "总是 FPV",
  "hs.title": "WiFi 热点",
- "hs.note.html": "开机完成后按住板子的 <b>BOOT</b> 键约 2 秒，WiFi 网卡变成热点：连上它就能改设置、看实时画面、下载录像，不用 USB。再按住 BOOT 回到 FPV。每块板子的密码是随机生成的（显示在下面）。<b>RTL8812CU</b> 网卡目前在默认的 5 GHz 36 信道上起不来热点（issue #16）：开热点请用 8812AU / 8812EU 网卡。",
+ "hs.note.html": "开机完成后按住板子的 <b>BOOT</b> 键约 2 秒，WiFi 网卡变成热点：连上它就能改设置、看实时画面、下载录像，不用 USB。再按住 BOOT 回到 FPV。每块板子的密码是随机生成的（显示在下面）。<b>RTL8812CU</b> 网卡目前起不来 5 GHz 热点（默认 36 信道，issue #16）：开热点请用 8812AU / 8812EU 网卡。",
  "install.title": "板子脚本",
  "install.note.html": "把 <code>fpv</code>、<code>S99fpv</code> 和 <code>wfb.sh</code> 复制到板子上（下次刷镜像前一直有效）。",
  "install.btn": "安装 / 更新到板子",

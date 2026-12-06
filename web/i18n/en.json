@@ -77,7 +77,7 @@
  "boot.debug": "Always debug",
  "boot.fpv": "Always FPV",
  "hs.title": "WiFi hotspot",
- "hs.note.html": "Hold the board's <b>BOOT</b> button for about 2 s (after boot has finished) and the WiFi card becomes an access point: join it, then change settings, watch the live picture and download recordings without USB. Hold BOOT again to go back to FPV. The password is random per board (shown below). On an <b>RTL8812CU</b> card the hotspot does not come up on the default 5 GHz channel 36 yet (issue #16): use an 8812AU / 8812EU card for the hotspot.",
+ "hs.note.html": "Hold the board's <b>BOOT</b> button for about 2 s (after boot has finished) and the WiFi card becomes an access point: join it, then change settings, watch the live picture and download recordings without USB. Hold BOOT again to go back to FPV. The password is random per board (shown below). An <b>RTL8812CU</b> card does not bring up the 5 GHz hotspot yet (default channel 36, issue #16): use an 8812AU / 8812EU card for the hotspot.",
  "install.title": "Board scripts",
  "install.note.html": "Copy <code>fpv</code>, <code>S99fpv</code> and <code>wfb.sh</code> to the board (until the next image is flashed).",
  "install.btn": "Install / update on board",
