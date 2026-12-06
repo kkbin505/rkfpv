@@ -38,15 +38,19 @@ check "get bitrate" "bitrate = 3500" "$(fpv get bitrate)"
 check "get mcs_index (yaml)" "mcs_index = 2" "$(fpv get mcs_index)"
 check "get unset txpower -> auto" "txpower_8812eu = auto" "$(fpv get txpower_8812eu)"
 check "get commented max_bitrate -> default" "max_bitrate = 0" "$(fpv get max_bitrate)"
-check "get mirror ignores inline comment" "mirror = 1" "$(fpv get mirror)"
+check "get mirror ignores inline comment" "mirror = 0" "$(fpv get mirror)"
+check "release defaults: upright camera, OSD on, no remote commands" "flip = 0|osd = 1|remote_enabled = false" \
+	"$(fpv get flip osd remote_enabled | tr '\n' '|' | sed 's/|$//')"
+check "schema defaults match the files" "0 0 1 false" \
+	"$(fpv schema --json | python3 -c 'import json,sys; d={p["key"]:p["default"] for p in json.load(sys.stdin)["params"]}; print(d["mirror"], d["flip"], d["osd"], d["remote_enabled"])')"
 
 fpv set bitrate 4000 mcs_index 3 > /dev/null
 check "set bitrate" "bitrate = 4000" "$(fpv get bitrate)"
 check "set mcs_index" "mcs_index = 3" "$(fpv get mcs_index)"
 check "only one bitrate line" 1 "$(grep -c '^bitrate' "$T/root/etc/rkfpv.conf")"
 
-fpv set mirror 0 > /dev/null
-check "inline comment kept" "mirror = 0                  # mirror + flip = rotate 180° (camera mounted upside down)" \
+fpv set mirror 1 > /dev/null
+check "inline comment kept" "mirror = 1                  # mirror + flip = rotate 180° (camera mounted upside down)" \
 	"$(grep '^mirror' "$T/root/etc/rkfpv.conf")"
 
 fpv set max_bitrate 4500 > /dev/null
