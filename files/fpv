@@ -347,6 +347,17 @@ apply_fec() {
 	wfb_tx_cmd "$WFB_CMD_PORT" set_fec -k "$(get_value fec_k)" -n "$(get_value fec_n)" > /dev/null 2>&1
 }
 
+# replace_if_changed <new> <file>: move <new> over <file> if they differ
+# (synced first), else drop <new>
+replace_if_changed() {
+	if [ -f "$2" ] && cmp -s "$1" "$2"; then
+		rm -f "$1"
+		return 0
+	fi
+	sync
+	mv "$1" "$2"
+}
+
 # ---------------------------------------------------------------------------
 
 cmd_get() {
@@ -469,7 +480,9 @@ EOF
 		applies="$applies $apply"
 		i=$((i + 2))
 	done
-	mv "$trk" "$RKFPV_CONF" && mv "$twf" "$WFB_CONF" || die "write failed"
+	# only a file that changed is replaced; on disk before the rename, so
+	# a power cut leaves the old file or the new one, never an empty one
+	replace_if_changed "$trk" "$RKFPV_CONF" && replace_if_changed "$twf" "$WFB_CONF" || die "write failed"
 	sync
 
 	# 3. apply
@@ -689,8 +702,8 @@ cmd_mode() {
 
 cmd_reset() {
 	[ -f "$DEFAULTS/rkfpv.conf" ] && [ -f "$DEFAULTS/wfb.yaml" ] || die "no defaults in $DEFAULTS"
-	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" && mv "$RKFPV_CONF.tmp" "$RKFPV_CONF"
-	cp "$DEFAULTS/wfb.yaml" "$WFB_CONF.tmp" && mv "$WFB_CONF.tmp" "$WFB_CONF"
+	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" && replace_if_changed "$RKFPV_CONF.tmp" "$RKFPV_CONF" || die "write failed"
+	cp "$DEFAULTS/wfb.yaml" "$WFB_CONF.tmp" && replace_if_changed "$WFB_CONF.tmp" "$WFB_CONF" || die "write failed"
 	sync
 	pending_add video; pending_add link
 	[ "$JSON" = 1 ] && echo '{"ok":true}' || echo "defaults restored; 'fpv restart' or reboot to use them"

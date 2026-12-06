@@ -183,6 +183,19 @@ check "remote_enabled stored" "remote_enabled = true" "$(fpv get remote_enabled)
 case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true)" in *"public default key"*) ok "warning in text output" ;; *) bad "text warning" ;; esac
 case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled false --json)" in *"public default key"*) bad "warning when turning off" ;; *) ok "no warning when turning off" ;; esac
 
+# only changed files are rewritten
+setup
+ls -i "$T/root/etc/wfb.yaml" > "$T/ino"
+fpv set bitrate 4000 > /dev/null
+check "wfb.yaml not rewritten for an rkfpv.conf key" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/wfb.yaml")"
+ls -i "$T/root/etc/rkfpv.conf" > "$T/ino"
+fpv set bitrate 4000 > /dev/null
+check "rkfpv.conf not rewritten for the same value" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/rkfpv.conf")"
+fpv reset > /dev/null
+ls -i "$T/root/etc/wfb.yaml" > "$T/ino"
+fpv reset > /dev/null
+check "reset leaves unchanged files" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/wfb.yaml")"
+check "reset: no temp files" "" "$(ls "$T/root/etc" | grep -e '\.tmp$' -e 'conf\.' -e 'yaml\.')"
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses
