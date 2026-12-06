@@ -134,10 +134,13 @@ build-host/test_telem: test/test_telem.c src/telem.c src/telem.h | build-host
 build-host/test_preview: test/test_preview.c src/preview.c src/preview.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_preview.c src/preview.c
 
+build-host/test_fpvcmd: test/test_fpvcmd.c src/fpvcmd.c src/fpvcmd.h | build-host
+	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_fpvcmd.c src/fpvcmd.c
+
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview 2>/dev/null | tail -1
@@ -149,6 +152,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	python3 -I test/test_mavbridge.py build-host/mavbridge
 	python3 -I test/test_mavbridge_req.py build-host/mavbridge | tail -1
 	test/test_fpv.sh
+	mkdir -p build-host/fpvcmd && ./build-host/test_fpvcmd build-host/fpvcmd > build-host/fpvcmd.log || { cat build-host/fpvcmd.log; exit 1; }; tail -1 build-host/fpvcmd.log
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv
 	python3 -I test/test_switch.py build-host/fpvd | tail -1
 	python3 -I test/test_dvrhttpd.py build-host/dvrhttpd | tail -1
