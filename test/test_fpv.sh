@@ -125,8 +125,29 @@ fpv set rc xyz > /dev/null 2>&1 && bad "bad enum accepted" || ok "bad enum rejec
 fpv set nosuch 1 > /dev/null 2>&1 && bad "unknown key accepted" || ok "unknown key rejected"
 fpv set fec_k 12 fec_n 12 > /dev/null 2>&1 && bad "fec_n <= fec_k accepted" || ok "fec_n <= fec_k rejected"
 fpv set bitrate > /dev/null 2>&1 && bad "odd args accepted" || ok "odd args rejected"
+# keys are names, never patterns
+fpv set channe. 36 > /dev/null 2>&1 && bad "key 'channe.' accepted" || ok "key 'channe.' rejected"
+fpv set '.*' 36 > /dev/null 2>&1 && bad "key '.*' accepted" || ok "key '.*' rejected"
+fpv set 'channel|' 36 > /dev/null 2>&1 && bad "key 'channel|' accepted" || ok "key 'channel|' rejected"
+fpv get 'bitrat.' > /dev/null 2>&1 && bad "get 'bitrat.' accepted" || ok "get 'bitrat.' rejected"
+check "get '.*' is no key" "" "$(fpv get '.*' 2>/dev/null)"
+# numbers: too long for test(1), signs, leading zeros
+for v in 12345678901234567890 99999999999 1000000000 +5 -5 05 '' ' 5' 5x 0x10; do
+	fpv set bitrate "$v" > /dev/null 2>&1 && bad "bitrate '$v' accepted" || ok "bitrate '$v' rejected"
+done
+fpv set isp_ev -12345678901234567890 > /dev/null 2>&1 && bad "isp_ev -20 digits accepted" || ok "isp_ev -20 digits rejected"
+fpv set link_id 16777216 > /dev/null 2>&1 && bad "link_id over max accepted" || ok "link_id over max rejected"
+# enums and special words: one whole choice only
+for kv in "rc cbr,vbr" "rc ,cbr" "rc cbr," "width 20,40" "isp_wb auto,shade" "telemetry_enabled true,false" "rc cb*"; do
+	fpv set $kv > /dev/null 2>&1 && bad "enum '$kv' accepted" || ok "enum '$kv' rejected"
+done
+for kv in "isp_oe_ctrl iq+off" "isp_oe_ctrl off+iq" "isp_oe_ctrl +iq" "isp_oe_ctrl iq+" "isp_drc iq+off" "txpower_8812au auto+" "isp_oe_ctrl ''"; do
+	fpv set $kv > /dev/null 2>&1 && bad "special '$kv' accepted" || ok "special '$kv' rejected"
+done
 cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && cmp -s "$T/b" "$T/root/etc/wfb.yaml" \
 	&& ok "files untouched after errors" || bad "files changed after errors"
+check "no junk keys written" "" "$(grep -e 'channe\.' -e '^\.' "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml")"
+
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses

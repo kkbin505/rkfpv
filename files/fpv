@@ -170,7 +170,11 @@ die() {
 
 jesc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/ /g' | tr -d '\n\r'; }
 
-param_line() { params | grep "^$1|" ; }
+# the table row of <key>: exact match, never a pattern ("channe." is no key)
+param_line() {
+	case "$1" in ''|*[!a-z0-9_]*) return 0 ;; esac
+	params | awk -F'|' -v k="$1" '$1 == k'
+}
 
 conf_file() {
 	case "$1" in
@@ -273,17 +277,31 @@ validate() {
 	IFS='|' read -r k file section type min max def apply group help <<EOF
 $line
 EOF
-	case "+${type#*+}+" in
-		*"+$2+"*) [ "$type" != "${type#*+}" ] && return 0 ;;   # a special word of int+...
-	esac
+	# a special word of int+... (one whole word: "iq+off" is none of them)
+	if [ "$type" != "${type#*+}" ]; then
+		for w in $(echo "${type#*+}" | tr + ' '); do
+			[ "$2" = "$w" ] && return 0
+		done
+	fi
 	case "${type%%+*}" in
 		int|bool)
-			case "${2#-}" in ''|*[!0-9]*) echo "$1: '$2' is not a number"; return 1 ;; esac
-			if [ "$2" -lt "$min" ] || [ "$2" -gt "$max" ]; then
+			# plain decimal only: no +, no leading zeros (sh reads 010 as
+			# octal), a minus only where the range has negatives, at most
+			# 9 digits (busybox test fails on huge numbers, which must not
+			# count as "in range")
+			v=${2#-}
+			case "$2" in -*) [ "$min" -lt 0 ] || { echo "$1: $2 out of range $min..$max"; return 1; } ;; esac
+			case "$v" in ''|*[!0-9]*|0?*) echo "$1: '$2' is not a number"; return 1 ;; esac
+			[ ${#v} -le 9 ] || { echo "$1: $2 out of range $min..$max"; return 1; }
+			if [ "$2" -ge "$min" ] 2>/dev/null && [ "$2" -le "$max" ] 2>/dev/null; then :; else
 				echo "$1: $2 out of range $min..$max"; return 1
 			fi ;;
 		enum)
-			case ",$min," in *",$2,"*) ;; *) echo "$1: '$2' not one of $min"; return 1 ;; esac ;;
+			# item by item: "cbr,vbr" is not a choice
+			for c in $(echo "$min" | tr , ' '); do
+				[ "$2" = "$c" ] && return 0
+			done
+			echo "$1: '$2' not one of $min"; return 1 ;;
 		layout)
 			case "$2" in *[!a-z0-9:,]*) echo "$1: only name:on:x:y items separated by commas"; return 1 ;; esac
 			[ ${#2} -le "$max" ] || { echo "$1: longer than $max characters"; return 1; }
