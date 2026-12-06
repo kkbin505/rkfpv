@@ -332,7 +332,8 @@ hotspot_defaults() {
 	[ -n "$(fpv_val hotspot_ssid)" ] && [ -n "$(fpv_val hotspot_pass)" ] && return 0
 	id=$(sed -n 's/^Serial[^:]*: *//p' /proc/cpuinfo | tr -d '\n' | tail -c 4)
 	case "$id" in ''|0000) id=$(tr -dc 'a-f0-9' < /dev/urandom | head -c 4) ;; esac
-	pass="rkfpv-$(tr -dc 'a-z0-9' < /dev/urandom | head -c 6)"
+	# 16 characters, no 0/o/1/l to misread: about 80 bits
+	pass=$(tr -dc 'a-km-np-z2-9' < /dev/urandom | head -c 16)
 	/usr/bin/fpv set hotspot_ssid "rkfpv-$id" hotspot_pass "$pass" > /dev/null
 	log "hotspot: created network rkfpv-$id"
 }
