@@ -14,7 +14,14 @@
 # dwc3 role switch (DTS: usb-role-switch). Writing the PHY's otg_mode alone
 # does not move dwc3 out of device mode ("illegal mode").
 USB_ROLE=$(ls /sys/class/usb_role/*/role 2>/dev/null | head -1)
+# rkfpv's pid, written and removed by rkfpv itself (-p). bblog -P sends
+# SIGRTMIN to it, which would kill a shell: the supervisor loop around
+# rkfpv has its own pid file and never writes this one.
 PIDFILE=/var/run/rkfpv.pid
+SUP_PIDFILE=/var/run/rkfpv-sup.pid
+RKFPV=/usr/bin/rkfpv
+# rkfpv.log is emptied above this (stats every 5 s add ~70 KB an hour)
+RKFPV_LOG_MAX=524288
 
 # Everything this script starts (wfb_tx/rx, rkfpv, mavbridge, fpvd), also
 # on restart-video, inherits this: when RAM runs out the kernel kills
@@ -34,6 +41,8 @@ log() {
 # keep the previous boot's logs, cap fpv.log
 rotate_logs() {
 	[ -f "$LOGDIR/rkfpv.log" ] && mv -f "$LOGDIR/rkfpv.log" "$LOGDIR/rkfpv.prev.log"
+	rm -f "$LOGDIR/rkfpv.prev.log.1"
+	[ -f "$LOGDIR/rkfpv.log.1" ] && mv -f "$LOGDIR/rkfpv.log.1" "$LOGDIR/rkfpv.prev.log.1"
 	[ -f "$LOGDIR/bblog.log" ] && mv -f "$LOGDIR/bblog.log" "$LOGDIR/bblog.prev.log"
 	if [ -f "$LOGDIR/fpv.log" ] && [ "$(wc -c < "$LOGDIR/fpv.log")" -gt 65536 ]; then
 		tail -n 200 "$LOGDIR/fpv.log" > "$LOGDIR/fpv.log.tmp" && mv -f "$LOGDIR/fpv.log.tmp" "$LOGDIR/fpv.log"
@@ -49,11 +58,82 @@ start_video() {
 	mode=$(cat /tmp/mode.status 2>/dev/null)
 	[ "$mode" = hotspot ] && extra="-s dvr=0"
 	[ "$mode" = debug ] && [ "$(fpv_val dvr_usb)" != 1 ] && extra="-s dvr_idle=1"
-	# -b would send rkfpv's output to /dev/null; keep it in a log instead
-	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c \
-		"exec /usr/bin/rkfpv -c /etc/rkfpv.conf $extra >> $LOGDIR/rkfpv.log 2>&1"
+	# rkfpv runs under video_supervise (restarted when it exits); its
+	# output goes to rkfpv.log
+	if [ -z "$(sup_pid)" ]; then
+		rm -f "$SUP_PIDFILE"
+		start-stop-daemon -S -b -m -p "$SUP_PIDFILE" -x /bin/sh -- /etc/init.d/S99fpv video-supervise $extra
+	fi
 	[ "$mode" = hotspot ] || start_blackbox
 	start_plugins
+}
+
+# pid of the running video_supervise loop, if any
+sup_pid() {
+	[ -f "$SUP_PIDFILE" ] || return 0
+	p=$(cat "$SUP_PIDFILE" 2>/dev/null)
+	case "$p" in ''|*[!0-9]*) return 0 ;; esac
+	tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'S99fpv video-supervise' && echo "$p"
+}
+
+# 0 while <pid> runs (a zombie counts as gone); no fork, it runs every second
+alive() {
+	st=
+	{ read -r _ _ st _ < "/proc/$1/stat"; } 2>/dev/null
+	[ -n "$st" ] && [ "$st" != Z ]
+}
+
+# rkfpv.log over RKFPV_LOG_MAX: its first and last 32 KB go to rkfpv.log.1
+# and it starts again empty. rkfpv appends (>>), so emptying it under the
+# running process is safe.
+cap_rkfpv_log() {
+	f=$LOGDIR/rkfpv.log
+	[ -f "$f" ] && [ "$(wc -c < "$f")" -gt "$RKFPV_LOG_MAX" ] || return 0
+	{ head -c 32768 "$f"; echo; echo "[... cut by S99fpv ...]"; tail -c 32768 "$f"; } > "$f.1"
+	: > "$f"
+	log "video: rkfpv.log over $RKFPV_LOG_MAX bytes: emptied (start and end kept in rkfpv.log.1)"
+}
+
+# Video watchdog (S99fpv video-supervise [rkfpv options]). rkfpv exit codes:
+# 0 = stopped by SIGTERM / SIGINT: the loop ends; 1 = startup failure,
+# 3 = encoder stall (no frames), or killed by a signal (setup hang, crash):
+# started again after 1 s, growing to 5 s while it keeps failing within
+# 10 s of its start; more than 5 restarts within a minute: wait 30 s.
+# stop_video kills this loop before rkfpv, so an intended stop is never
+# undone.
+video_supervise() {
+	n=0; since=0; delay=1
+	while :; do
+		cap_rkfpv_log
+		"$RKFPV" -c /etc/rkfpv.conf -p "$PIDFILE" "$@" >> "$LOGDIR/rkfpv.log" 2>&1 &
+		pid=$!
+		polls=0
+		while alive "$pid"; do
+			sleep 1
+			polls=$((polls + 1))
+			[ $((polls % 60)) -ne 0 ] || cap_rkfpv_log
+		done
+		wait "$pid"
+		rc=$?
+		if [ "$rc" = 0 ]; then
+			log "video: rkfpv stopped (exit code 0), not restarted"
+			return 0
+		fi
+		now=$(cut -d. -f1 /proc/uptime)
+		[ $((now - since)) -lt 60 ] || { since=$now; n=0; }
+		n=$((n + 1))
+		if [ $n -gt 5 ]; then
+			log "video: rkfpv exited (code $rc), more than 5 restarts within a minute: next try in 30 s"
+			sleep 30
+			since=$(cut -d. -f1 /proc/uptime); n=0
+		else
+			# ran for a while: 1 s again; failing fast: one more second, up to 5
+			if [ $polls -ge 10 ]; then delay=1
+			elif [ $n -gt 1 ] && [ $delay -lt 5 ]; then delay=$((delay + 1)); fi
+			log "video: rkfpv exited (code $rc), restarting in $delay s ($n)"
+			sleep $delay
+		fi
+	done
 }
 
 # Add-on programs in /etc/fpv/plugins.d (see fpv-plugins): started after the
@@ -101,6 +181,10 @@ stop_blackbox() {
 stop_video() {
 	stop_plugins
 	stop_blackbox                   # closes the current .bbl cleanly
+	# the watchdog first, so it does not start rkfpv again
+	p=$(sup_pid)
+	[ -n "$p" ] && kill "$p" 2>/dev/null
+	rm -f "$SUP_PIDFILE"
 	start-stop-daemon -K -q -p "$PIDFILE" -s TERM
 	killall -q rkfpv
 	# let the encoder / ISP tear down before a new instance grabs them
@@ -497,6 +581,7 @@ case "$1" in
 	preview-off) preview_off ;;
 	restart-video) log "restart: video"; stop_video; start_video ;;
 	blackbox-start) start_blackbox ;;
+	video-supervise) shift; video_supervise "$@" ;;
 	restart-link|restart-all)
 		# preview on a PC or over the hotspot: no link (in hotspot mode the
 		# card is the access point), only the video restarts
