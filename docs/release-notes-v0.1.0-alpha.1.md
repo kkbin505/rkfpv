@@ -38,7 +38,7 @@ The images ship OpenIPC's default wfb-ng key pair so that every OpenIPC ground s
 
 ## What is new in this release
 
-- Video: H.265 RTP to wfb-ng, 720p30 by default; 1080p30; 1152x648 at 60 fps (experimental, `fpv set sensor 1152x648 size 1152x648 fps 60`).
+- Video: H.265 RTP to wfb-ng, 720p30 by default; 1080p30; 1152x648 at 60 fps (experimental, `fpv set video_mode 648p60`; one `video_mode` setting picks 720p30 / 1080p30 / 1296p30 / 648p60).
 - Web configurator served by the board at http://10.0.0.1/ (USB cable or hotspot), also as a PWA on GitHub Pages; live preview, settings, OSD layout editor, DVR download, presets, backup / restore.
 - OSD (on by default), MAVLink telemetry bridge, Betaflight blackbox logging and blackbox OSD.
 - DVR to the TF card.

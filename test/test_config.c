@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "isp_metering", "iq") || d.isp.metering != ISP_IQ;
 	bad |= config_set(&d, "isp_metering", "top") == 0;
 	/* outdoor exposure keys: all iq by default; negative ev is a value, not iq */
-	bad |= d.isp.ev != ISP_IQ || d.isp.ae_strategy != ISP_IQ || d.isp.oe_ctrl != ISP_IQ ||
+	bad |= d.isp.ev != ISP_IQ || d.isp.ae_strategy != ISP_IQ ||
 	       d.isp.drc != ISP_IQ || d.isp.gamma != ISP_IQ;
 	bad |= config_set(&d, "isp_ev", "-1") || d.isp.ev != -1;
 	bad |= config_set(&d, "isp_ev", "-30") || d.isp.ev != -30;
@@ -93,10 +93,10 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "isp_ae_strategy", "highlight") || d.isp.ae_strategy != AE_STRAT_HIGHLIGHT;
 	bad |= config_set(&d, "isp_ae_strategy", "iq") || d.isp.ae_strategy != ISP_IQ;
 	bad |= config_set(&d, "isp_ae_strategy", "auto") == 0;
-	bad |= config_set(&d, "isp_oe_ctrl", "off") || d.isp.oe_ctrl != 0;
 	bad |= config_set(&d, "isp_drc", "50") || d.isp.drc != 50;
 	bad |= config_set(&d, "isp_drc", "0") == 0;
-	bad |= config_set(&d, "isp_gamma", "0") || d.isp.gamma != 0;
+	bad |= config_set(&d, "isp_gamma", "22") || d.isp.gamma != 22;
+	bad |= config_set(&d, "isp_gamma", "9") == 0;	/* 0.9: below the range */
 	bad |= config_set(&d, "isp_gamma", "off") == 0;
 	printf("edge cases %s\n", bad ? "FAIL" : "ok");
 
