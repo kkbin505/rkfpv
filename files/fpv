@@ -123,9 +123,8 @@ isp_blc|rkfpv||int+off|1|100|off|venc|Exposure|Backlight compensation: much brig
 isp_hlc|rkfpv||int+off|1|100|50|venc|Exposure|Highlight compensation: hold back bright areas such as sky; 50 (default) together with bottom metering. Alone with iq metering the ground goes dark (do not combine with backlight comp)
 isp_ev|rkfpv||int+iq|-100|100|iq|venc|Exposure|Exposure compensation, % of the AE target: negative = darker (try -30 outdoors), positive = brighter
 isp_ae_strategy|rkfpv||enum|iq,highlight,lowlight||iq|venc|Exposure|What auto-exposure protects: highlight = keep sky and sunlit areas from clipping (outdoors), lowlight = keep shadows visible; iq = the IQ file (SC3336: lowlight)
-isp_oe_ctrl|rkfpv||int+iq+off|1|100|iq|venc|Exposure|Overexposure control: lowers exposure when much of the picture clips; 50 = the IQ file's strength, higher = stronger
 isp_drc|rkfpv||int+iq+off|1|100|iq|venc|Exposure|DRC (local tone mapping): holds back bright areas and lifts shadows in the same picture; higher = stronger, may add noise or halos
-isp_gamma|rkfpv||int+iq|0|100|iq|venc|Exposure|Gamma coefficient: lower = flatter picture with more highlight detail, higher = more contrast (going back to iq needs a video restart)
+isp_gamma|rkfpv||int+iq|10|50|iq|venc|Exposure|Gamma x0.1: 22 = 2.2, close to the IQ curve; higher = brighter shadows and a flatter picture, lower = darker with more contrast (going back to iq needs a video restart)
 isp_nr_spatial|rkfpv||int+iq+off|1|100|off|venc|Noise & detail|Spatial noise reduction. off = sharpest, noisier in low light
 isp_nr_temporal|rkfpv||int+iq+off|1|100|off|venc|Noise & detail|Temporal noise reduction (3DNR). Smears / ghosts on fast motion; off by default
 isp_dehaze|rkfpv||int+iq+off|1|100|iq|venc|Noise & detail|Dehaze strength (going back to iq needs a video restart)
