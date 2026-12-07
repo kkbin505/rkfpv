@@ -173,6 +173,28 @@ fpv set sensor auto size 1280x720 fps 30 > /dev/null && ok "one command switches
 check "30 fps stored" "sensor = auto|size = 1280x720|fps = 30" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
 fpv set sensor auto size 1920x1080 fps 31 > /dev/null 2>&1 && bad "fps 31 with sensor auto accepted" || ok "fps 31 with sensor auto refused"
 
+# video_mode: one setting for sensor + size + fps (not stored itself)
+setup
+check "video_mode default" "video_mode = 720p30" "$(fpv get video_mode)"
+fpv set video_mode 648p60 > /dev/null && ok "video_mode 648p60 accepted" || bad "video_mode 648p60: $(fpv set video_mode 648p60 2>&1)"
+check "648p60 sets all three" "sensor = 1152x648|size = 1152x648|fps = 60|video_mode = 648p60" "$(fpv get sensor size fps video_mode | tr '\n' '|' | sed 's/|$//')"
+check "video_mode not written to a file" "" "$(grep -h video_mode "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml")"
+fpv set video_mode 1080p30 > /dev/null && ok "back to the full sensor in one step" || bad "video_mode 1080p30: $(fpv set video_mode 1080p30 2>&1)"
+check "1080p30 sets all three" "sensor = auto|size = 1920x1080|fps = 30|video_mode = 1080p30" "$(fpv get sensor size fps video_mode | tr '\n' '|' | sed 's/|$//')"
+fpv set fps 25 > /dev/null
+check "other combinations read as custom" "video_mode = custom" "$(fpv get video_mode)"
+cp "$T/root/etc/rkfpv.conf" "$T/a"
+fpv set video_mode custom > /dev/null && ok "video_mode custom accepted" || bad "video_mode custom refused"
+cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && ok "video_mode custom changes nothing" || bad "video_mode custom changed the config"
+fpv set video_mode 720p60 > /dev/null 2>&1 && bad "video_mode 720p60 accepted" || ok "unknown video_mode refused"
+cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && ok "files untouched after a bad video_mode" || bad "bad video_mode changed the config"
+fpv set video_mode 648p60 fps 50 > /dev/null && ok "keys after video_mode win" || bad "video_mode + fps: $(fpv set video_mode 648p60 fps 50 2>&1)"
+check "fps after video_mode" "fps = 50|video_mode = custom" "$(fpv get fps video_mode | tr '\n' '|' | sed 's/|$//')"
+fpv set fps video_mode > /dev/null 2>&1 && bad "value 'video_mode' read as a key" || ok "a value is never read as a key"
+r=$(fpv --json set video_mode 720p30)
+case "$r" in *'"key":"video_mode","value":"720p30","apply":"video"'*) ok "json result has video_mode" ;; *) bad "json result: $r" ;; esac
+case "$(fpv set fps 60 2>&1)" in *"fpv set video_mode 648p60"*) ok "fps 60 error names video_mode" ;; *) bad "fps 60 error: $(fpv set fps 60 2>&1)" ;; esac
+
 # ground-station commands with the public default key: allowed, with a warning
 setup
 printf 'drone' > "$T/root/etc/drone.key"
@@ -210,7 +232,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 79 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"

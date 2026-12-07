@@ -61,6 +61,8 @@ OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 #   key|file|section|type|min|max|default|apply|group|help
 #
 # file:   rkfpv -> /etc/rkfpv.conf (key = value)
+#         virtual -> not stored: video_mode is read from sensor/size/fps and
+#                    `fpv set video_mode X` sets those three (video_mode_keys)
 #         wfb   -> /etc/wfb.yaml under <section>: (key: value)
 # type:   int (min..max) | bool (0/1) | enum (choices in min, comma separated)
 #         str (length min..max, letters digits _ . -)
@@ -77,9 +79,9 @@ OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 #         boot    next boot
 params() {
 	cat <<'EOF'
-size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Video|Capture resolution (1152x648 with sensor = 1152x648 for 60 fps)
-sensor|rkfpv||enum|auto,1152x648||auto|video|Video|Sensor mode. auto = 2304x1296 up to 30 fps; 1152x648 = 2x2 binning up to 60 fps (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC)
-fps|rkfpv||int|1|60|30|video|Video|Frame rate
+size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Advanced|Capture resolution, set by video_mode (1152x648 only with sensor = 1152x648)
+sensor|rkfpv||enum|auto,1152x648||auto|video|Advanced|Sensor mode, set by video_mode. auto = full 2304x1296, up to 30 fps; 1152x648 = 2x2 binning, up to 60 fps
+fps|rkfpv||int|1|60|30|video|Advanced|Frame rate, set by video_mode (above 30 needs sensor = 1152x648)
 rc|rkfpv||enum|cbr,vbr||cbr|venc|Video|Rate control: cbr = constant, vbr = variable
 bitrate|rkfpv||int|100|50000|3500|venc|Video|Target bitrate, kbit/s
 max_bitrate|rkfpv||int|0|50000|0|venc|Video|VBR peak, kbit/s (0 = encoder default)
@@ -89,8 +91,12 @@ slice_bytes|rkfpv||int|0|65536|0|video|Video|Slice size, bytes (0 = one slice pe
 intra_refresh|rkfpv||int|0|64|0|video|Video|Rolling intra refresh rows (0 = off, IDR every gop)
 pkt_size|rkfpv||int|200|4000|1400|video|Video|RTP packet size, bytes
 pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC ground stations)
+video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,custom||720p30|video|Camera|Resolution and frame rate. 720p30, 1080p30, 1296p30: full sensor, up to 30 fps; 648p60: 1152x648 at 60 fps from the 2x2-binned sensor mode (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC); custom: size, fps and sensor set one by one
 mirror|rkfpv||bool|0|1|0|video|Camera|Mirror left-right
 flip|rkfpv||bool|0|1|0|video|Camera|Flip upside down (mirror + flip = rotate 180, for a camera mounted upside down)
+frame_tap|rkfpv||bool|0|1|0|video|Camera|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
+frame_tap_fps|rkfpv||int|1|30|10|video|Camera|Frame tap: pictures per second
+frame_tap_scale|rkfpv||enum|1,2,4||2|video|Camera|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
 channel|wfb|wireless|int|1|196|161|link|Radio|WiFi channel (ground station must match)
 width|wfb|wireless|enum|20,40||20|link|Radio|Channel width, MHz
 txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 55; 63 overheats without cooling)
@@ -133,12 +139,9 @@ hotspot_ssid|wfb|hotspot|str|1|32||hotspot|Hotspot|Hotspot network name (generat
 hotspot_pass|wfb|hotspot|str|8|63||hotspot|Hotspot|WPA2 password, 8-63 characters (random on first boot)
 hotspot_channel|wfb|hotspot|enum|36,40,44,48,149,153,157,161,1,6,11||36|hotspot|Hotspot|Hotspot channel: 36-161 = 5 GHz, 1/6/11 = 2.4 GHz. Pick the band your antenna is made for: transmitting on the wrong band can damage the card
 hotspot_country|wfb|hotspot|str|2|2|US|hotspot|Hotspot|Country code for the radio rules (two letters, e.g. US, DE, CN): decides which 5 GHz channels may run an access point
-osd|rkfpv||bool|0|1|1|video|Video|OSD burned into the video (flight mode, battery, link quality)
-osd_ext_port|rkfpv||int|0|65535|0|video|Video|UDP port on 127.0.0.1 where programs on the board send boxes, text and crosses for the OSD (needs osd = 1). 0 = off. See docs/extending.md
-osd_ext_ttl_ms|rkfpv||int|100|10000|500|video|Video|Shapes from other programs disappear this long after their last datagram, ms
-frame_tap|rkfpv||bool|0|1|0|video|Video|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
-frame_tap_fps|rkfpv||int|1|30|10|video|Video|Frame tap: pictures per second
-frame_tap_scale|rkfpv||enum|1,2,4||2|video|Video|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
+osd|rkfpv||bool|0|1|1|video|OSD|OSD burned into the video (flight mode, battery, link quality)
+osd_ext_port|rkfpv||int|0|65535|0|video|OSD|UDP port on 127.0.0.1 where programs on the board send boxes, text and crosses for the OSD (needs osd = 1). 0 = off. See docs/extending.md
+osd_ext_ttl_ms|rkfpv||int|100|10000|500|video|OSD|Shapes from other programs disappear this long after their last datagram, ms
 osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
 dvr|rkfpv||bool|0|1|0|video|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
 dvr_usb|rkfpv||bool|0|1|0|video|DVR|Record also when the board is on a PC (debug mode, preview). Off (default): no recording on the bench, Start in the DVR tab (fpv dvr start) still records by hand
@@ -205,8 +208,29 @@ read_value() {
 	}' "$1"
 }
 
+# video_mode <-> sensor/size/fps. The modes the configurator offers; any
+# other combination reads as "custom".
+video_mode_keys() {	# <mode> -> "sensor X size Y fps Z" (nothing for custom)
+	case "$1" in
+		720p30) echo "sensor auto size 1280x720 fps 30" ;;
+		1080p30) echo "sensor auto size 1920x1080 fps 30" ;;
+		1296p30) echo "sensor auto size 2304x1296 fps 30" ;;
+		648p60) echo "sensor 1152x648 size 1152x648 fps 60" ;;
+	esac
+}
+video_mode_of() {	# <sensor> <size> <fps> -> mode, or custom
+	for m in 720p30 1080p30 1296p30 648p60; do
+		[ "$(video_mode_keys $m)" = "sensor $1 size $2 fps $3" ] && { echo $m; return; }
+	done
+	echo custom
+}
+
 # value with the table default for keys not in the file
 get_value() {
+	if [ "$1" = video_mode ]; then
+		video_mode_of "$(get_value sensor)" "$(get_value size)" "$(get_value fps)"
+		return
+	fi
 	IFS='|' read -r k file section type min max def apply group help <<EOF
 $(param_line "$1")
 EOF
@@ -442,16 +466,16 @@ cmd_set() {
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
 	# 60 fps mode: the binned sensor mode gives 1152x648 only, and the full
 	# sensor mode runs up to 30 fps. Checked when one of the three changes
-	# (set them together to switch: fpv set sensor 1152x648 size 1152x648 fps 60)
+	# (video_mode sets all three: fpv set video_mode 648p60)
 	if [ $cam = 1 ]; then
 		if [ "$sen" = 1152x648 ] && [ "$sz" != 1152x648 ]; then
-			die "sensor = 1152x648 needs size = 1152x648 (got size $sz); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+			die "sensor = 1152x648 needs size = 1152x648 (got size $sz); to switch: fpv set video_mode 648p60"
 		fi
 		if [ "$sen" != 1152x648 ] && [ "$sz" = 1152x648 ]; then
-			die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+			die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); to switch: fpv set video_mode 648p60"
 		fi
 		if [ "$sen" != 1152x648 ] && [ "$fr" -gt 30 ]; then
-			die "fps $fr needs sensor = 1152x648 and size = 1152x648 (sensor = $sen runs up to 30 fps); back: fpv set sensor auto size 1280x720 fps 30"
+			die "fps $fr needs sensor = 1152x648 and size = 1152x648 (sensor = $sen runs up to 30 fps); for 60 fps: fpv set video_mode 648p60"
 		fi
 	fi
 
@@ -471,6 +495,10 @@ cmd_set() {
 		IFS='|' read -r _k file section type min max def apply group help <<EOF
 $(param_line "$k")
 EOF
+		# video_mode itself is not stored (its sensor/size/fps follow it)
+		if [ "$file" = virtual ]; then
+			applies="$applies $apply"; i=$((i + 2)); continue
+		fi
 		[ "$file" = wfb ] && [ "$v" = auto ] && v=""
 		[ "$file" = rkfpv ] && t=$trk || t=$twf
 		# an edit only changes or adds lines: fewer lines = the write was cut
@@ -1218,6 +1246,18 @@ cmd=${1:-help}
 case "$cmd" in
 	get) cmd_get "$@" ;;
 	set)
+		# video_mode X adds its sensor/size/fps right after it (values
+		# later in the command still win); pair by pair, so a value is
+		# never read as a key
+		exp=
+		while [ $# -gt 0 ]; do
+			exp="$exp '$(printf '%s' "$1" | sed "s/'/'\\\\''/g")'"
+			[ $# -ge 2 ] || break
+			exp="$exp '$(printf '%s' "$2" | sed "s/'/'\\\\''/g")'"
+			[ "$1" = video_mode ] && exp="$exp $(video_mode_keys "$2")"
+			shift 2
+		done
+		eval "set -- $exp"
 		PAIRS=
 		for a in "$@"; do PAIRS="$PAIRS '$(printf '%s' "$a" | sed "s/'/'\\\\''/g")'"; done
 		cmd_set "$@" ;;

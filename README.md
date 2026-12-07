@@ -174,7 +174,7 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 
 ### 视频看门狗和配置检查
 
-rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出码 0 = 正常停止，1 = 启动失败，3 = 不出帧）。`/etc/rkfpv.conf` 里的错误行不会再让视频起不来：记进日志（`fpv log rkfpv`），该项用默认值。`sensor`、`size`、`fps` 会互相检查：60 fps 需要 `sensor = 1152x648` 加 `size = 1152x648`（见 [docs/sc3336-60fps.md](docs/sc3336-60fps.md)），组合不对时退回 1280x720、30 fps、sensor auto。`dvr_size` 比传感器模式大时退回录图传那一路。`sensor = auto` 会把传感器切回 2304x1296 全幅模式，从 60 fps 改回来不用重启板子。
+rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出码 0 = 正常停止，1 = 启动失败，3 = 不出帧）。`/etc/rkfpv.conf` 里的错误行不会再让视频起不来：记进日志（`fpv log rkfpv`），该项用默认值。分辨率和帧率用 `video_mode` 一项选（720p30 / 1080p30 / 1296p30 / 648p60，`fpv set video_mode 648p60`），它会同时设 `sensor`、`size`、`fps`。这三项会互相检查：60 fps 需要 `sensor = 1152x648` 加 `size = 1152x648`（见 [docs/sc3336-60fps.md](docs/sc3336-60fps.md)），组合不对时退回 1280x720、30 fps、sensor auto。`dvr_size` 比传感器模式大时退回录图传那一路。`sensor = auto` 会把传感器切回 2304x1296 全幅模式，从 60 fps 改回来不用重启板子。
 
 默认 `mirror = 0`、`flip = 0`（摄像头正装）；摄像头倒装时两个都设成 1。OSD 默认打开（`osd = 1`）。
 
