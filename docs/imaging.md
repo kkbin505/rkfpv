@@ -29,6 +29,8 @@ Highlight and backlight compensation (`isp_hlc`, `isp_blc`) are the AE's
 `StrBias n` (read back on the board). There is no separate overexposure
 setting: an earlier `isp_oe_ctrl` wrote the same field and silently turned
 highlight compensation off whenever `isp_ev` or `isp_ae_strategy` changed.
+`isp_blc` applies on `fpv restart`: switched off live, the picture stayed
+brighter (top of the picture 52 instead of 43) until the video restarted.
 
 At start rkfpv logs the IQ file's values (`isp: IQ AE evbias ...`,
 `isp: IQ DRC ...`), including which DRC API the ISP answered.
