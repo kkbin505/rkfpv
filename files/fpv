@@ -51,6 +51,8 @@ BB_DEV=/dev/ttyS4
 INIT=$R/etc/init.d/S99fpv
 WFB_CMD_PORT=8000
 WLAN=wlan0
+# OpenIPC's public default drone.key (docs/keys.md)
+OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 
 # ---------------------------------------------------------------------------
 # Parameter table: the only place settings are defined. Add a line here and
@@ -87,8 +89,8 @@ slice_bytes|rkfpv||int|0|65536|0|video|Video|Slice size, bytes (0 = one slice pe
 intra_refresh|rkfpv||int|0|64|0|video|Video|Rolling intra refresh rows (0 = off, IDR every gop)
 pkt_size|rkfpv||int|200|4000|1400|video|Video|RTP packet size, bytes
 pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC ground stations)
-mirror|rkfpv||bool|0|1|1|video|Camera|Mirror left-right
-flip|rkfpv||bool|0|1|1|video|Camera|Flip upside down (mirror + flip = rotate 180)
+mirror|rkfpv||bool|0|1|0|video|Camera|Mirror left-right
+flip|rkfpv||bool|0|1|0|video|Camera|Flip upside down (mirror + flip = rotate 180, for a camera mounted upside down)
 channel|wfb|wireless|int|1|196|161|link|Radio|WiFi channel (ground station must match)
 width|wfb|wireless|enum|20,40||20|link|Radio|Channel width, MHz
 txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 55; 63 overheats without cooling)
@@ -101,7 +103,7 @@ fec_k|wfb|broadcast|int|1|32|8|fec|Radio|FEC data packets per block
 fec_n|wfb|broadcast|int|2|32|12|fec|Radio|FEC packets per block incl. recovery (> fec_k)
 link_id|wfb|broadcast|int|0|16777215|7669206|link|Radio|Link ID (ground station must match)
 telemetry_enabled|wfb|telemetry|enum|true,false||true|link|Telemetry|MAVLink telemetry over wfb-ng
-remote_enabled|wfb|remote|enum|true,false||true|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down; no mode, hotspot, reset)
+remote_enabled|wfb|remote|enum|true,false||false|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down). Allowed over the radio: get, set, schema, status, log, restart, version, dvr status/start/stop/list, blackbox status, iq status/list. Off by default: anyone with the link key can send commands, so install your own key first (docs/keys.md)
 baud|wfb|telemetry|enum|57600,115200,230400,460800,921600||115200|link|Telemetry|Flight-controller UART baud rate
 mav_local_port|wfb|telemetry|int|0|65535|0|link|Telemetry|MAVLink port on 127.0.0.1 for programs on the board: what they send goes to the flight controller, and every sender gets its stream back (0 = off, e.g. 14570; see docs/extending.md)
 mav_request_hz|wfb|telemetry|int|0|20|2|link|Telemetry|Ask the flight controller for the OSD's battery (voltage, current, mAh) and RC link messages at this rate while they do not arrive: ArduPilot and PX4 send them only when a ground station asks. Kept in the FC's RAM, nothing saved (0 = off)
@@ -132,16 +134,16 @@ hotspot_ssid|wfb|hotspot|str|1|32||hotspot|Hotspot|Hotspot network name (generat
 hotspot_pass|wfb|hotspot|str|8|63||hotspot|Hotspot|WPA2 password, 8-63 characters (random on first boot)
 hotspot_channel|wfb|hotspot|enum|36,40,44,48,149,153,157,161,1,6,11||36|hotspot|Hotspot|Hotspot channel: 36-161 = 5 GHz, 1/6/11 = 2.4 GHz. Pick the band your antenna is made for: transmitting on the wrong band can damage the card
 hotspot_country|wfb|hotspot|str|2|2|US|hotspot|Hotspot|Country code for the radio rules (two letters, e.g. US, DE, CN): decides which 5 GHz channels may run an access point
-osd|rkfpv||bool|0|1|0|video|Video|Experimental OSD burned into the video (flight mode, battery, link quality). Off by default until tested on hardware
+osd|rkfpv||bool|0|1|1|video|Video|OSD burned into the video (flight mode, battery, link quality)
 osd_ext_port|rkfpv||int|0|65535|0|video|Video|UDP port on 127.0.0.1 where programs on the board send boxes, text and crosses for the OSD (needs osd = 1). 0 = off. See docs/extending.md
 osd_ext_ttl_ms|rkfpv||int|100|10000|500|video|Video|Shapes from other programs disappear this long after their last datagram, ms
 frame_tap|rkfpv||bool|0|1|0|video|Video|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
 frame_tap_fps|rkfpv||int|1|30|10|video|Video|Frame tap: pictures per second
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Video|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
 osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
-dvr|rkfpv||bool|0|1|0|boot|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
+dvr|rkfpv||bool|0|1|0|video|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
 dvr_usb|rkfpv||bool|0|1|0|video|DVR|Record also when the board is on a PC (debug mode, preview). Off (default): no recording on the bench, Start in the DVR tab (fpv dvr start) still records by hand
-dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink/MSP telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
+dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
 dvr_arm_tail|rkfpv||int|0|60|5|venc|DVR|dvr_trigger = arm: keep recording this many seconds after disarm (landing, crash)
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card
@@ -153,8 +155,8 @@ dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 ho
 dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a power cut), ts = MPEG-TS; from the next file
 dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)
 blackbox|rkfpv||bool|0|1|0|video|DVR|Save the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL) as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow
-blackbox_baud|rkfpv||enum|1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
-blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink / MSP on UART3 also feeds the OSD
+blackbox_baud|rkfpv||enum|115200,230400,460800,500000,921600,1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
+blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink on UART3 also feeds the OSD
 EOF
 }
 
@@ -170,7 +172,11 @@ die() {
 
 jesc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/ /g' | tr -d '\n\r'; }
 
-param_line() { params | grep "^$1|" ; }
+# the table row of <key>: exact match, never a pattern ("channe." is no key)
+param_line() {
+	case "$1" in ''|*[!a-z0-9_]*) return 0 ;; esac
+	params | awk -F'|' -v k="$1" '$1 == k'
+}
 
 conf_file() {
 	case "$1" in
@@ -273,17 +279,31 @@ validate() {
 	IFS='|' read -r k file section type min max def apply group help <<EOF
 $line
 EOF
-	case "+${type#*+}+" in
-		*"+$2+"*) [ "$type" != "${type#*+}" ] && return 0 ;;   # a special word of int+...
-	esac
+	# a special word of int+... (one whole word: "iq+off" is none of them)
+	if [ "$type" != "${type#*+}" ]; then
+		for w in $(echo "${type#*+}" | tr + ' '); do
+			[ "$2" = "$w" ] && return 0
+		done
+	fi
 	case "${type%%+*}" in
 		int|bool)
-			case "${2#-}" in ''|*[!0-9]*) echo "$1: '$2' is not a number"; return 1 ;; esac
-			if [ "$2" -lt "$min" ] || [ "$2" -gt "$max" ]; then
+			# plain decimal only: no +, no leading zeros (sh reads 010 as
+			# octal), a minus only where the range has negatives, at most
+			# 9 digits (busybox test fails on huge numbers, which must not
+			# count as "in range")
+			v=${2#-}
+			case "$2" in -*) [ "$min" -lt 0 ] || { echo "$1: $2 out of range $min..$max"; return 1; } ;; esac
+			case "$v" in ''|*[!0-9]*|0?*) echo "$1: '$2' is not a number"; return 1 ;; esac
+			[ ${#v} -le 9 ] || { echo "$1: $2 out of range $min..$max"; return 1; }
+			if [ "$2" -ge "$min" ] 2>/dev/null && [ "$2" -le "$max" ] 2>/dev/null; then :; else
 				echo "$1: $2 out of range $min..$max"; return 1
 			fi ;;
 		enum)
-			case ",$min," in *",$2,"*) ;; *) echo "$1: '$2' not one of $min"; return 1 ;; esac ;;
+			# item by item: "cbr,vbr" is not a choice
+			for c in $(echo "$min" | tr , ' '); do
+				[ "$2" = "$c" ] && return 0
+			done
+			echo "$1: '$2' not one of $min"; return 1 ;;
 		layout)
 			case "$2" in *[!a-z0-9:,]*) echo "$1: only name:on:x:y items separated by commas"; return 1 ;; esac
 			[ ${#2} -le "$max" ] || { echo "$1: longer than $max characters"; return 1; }
@@ -325,6 +345,17 @@ apply_radio() {
 
 apply_fec() {
 	wfb_tx_cmd "$WFB_CMD_PORT" set_fec -k "$(get_value fec_k)" -n "$(get_value fec_n)" > /dev/null 2>&1
+}
+
+# replace_if_changed <new> <file>: move <new> over <file> if they differ
+# (synced first), else drop <new>
+replace_if_changed() {
+	if [ -f "$2" ] && cmp -s "$1" "$2"; then
+		rm -f "$1"
+		return 0
+	fi
+	sync
+	mv "$1" "$2"
 }
 
 # ---------------------------------------------------------------------------
@@ -395,15 +426,35 @@ cmd_set() {
 	# reload the pairs (positional params were consumed)
 	eval "set -- $PAIRS"
 
-	# cross-key check with the values as they will be
+	# cross-key checks with the values as they will be (this command's
+	# values over the current config)
 	fk=$(get_value fec_k); fn=$(get_value fec_n)
+	sen=$(get_value sensor); sz=$(get_value size); fr=$(get_value fps)
+	cam=0; remote_on=0
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
-		[ "$k" = fec_k ] && fk=$v
-		[ "$k" = fec_n ] && fn=$v
+		case "$k" in
+			fec_k) fk=$v ;; fec_n) fn=$v ;;
+			sensor) sen=$v; cam=1 ;; size) sz=$v; cam=1 ;; fps) fr=$v; cam=1 ;;
+			remote_enabled) [ "$v" = true ] && remote_on=1 ;;
+		esac
 		i=$((i + 2))
 	done
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
+	# 60 fps mode: the binned sensor mode gives 1152x648 only, and the full
+	# sensor mode runs up to 30 fps. Checked when one of the three changes
+	# (set them together to switch: fpv set sensor 1152x648 size 1152x648 fps 60)
+	if [ $cam = 1 ]; then
+		if [ "$sen" = 1152x648 ] && [ "$sz" != 1152x648 ]; then
+			die "sensor = 1152x648 needs size = 1152x648 (got size $sz); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+		fi
+		if [ "$sen" != 1152x648 ] && [ "$sz" = 1152x648 ]; then
+			die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); to switch: fpv set sensor 1152x648 size 1152x648 fps 60"
+		fi
+		if [ "$sen" != 1152x648 ] && [ "$fr" -gt 30 ]; then
+			die "fps $fr needs sensor = 1152x648 and size = 1152x648 (sensor = $sen runs up to 30 fps); back: fpv set sensor auto size 1280x720 fps 30"
+		fi
+	fi
 
 	# 2. edit copies, then move both into place
 	trk=$(mktemp "$RKFPV_CONF.XXXXXX") || die "cannot write $RKFPV_CONF"
@@ -429,7 +480,9 @@ EOF
 		applies="$applies $apply"
 		i=$((i + 2))
 	done
-	mv "$trk" "$RKFPV_CONF" && mv "$twf" "$WFB_CONF" || die "write failed"
+	# only a file that changed is replaced; on disk before the rename, so
+	# a power cut leaves the old file or the new one, never an empty one
+	replace_if_changed "$trk" "$RKFPV_CONF" && replace_if_changed "$twf" "$WFB_CONF" || die "write failed"
 	sync
 
 	# 3. apply
@@ -448,6 +501,9 @@ EOF
 	case "$applies" in *link*)
 		warn="channel / width / link_id / telemetry: the ground station must use the same values" ;;
 	esac
+	if [ $remote_on = 1 ] && [ "$(md5sum < "$R/etc/drone.key" 2>/dev/null | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; then
+		warn="$warn${warn:+; }This board uses the public default key: anyone in range can send it commands. Install your own key first (docs/keys.md)."
+	fi
 
 	result_of() {
 		case "$1" in
@@ -491,13 +547,17 @@ version_field() { sed -n "s/^$1=//p" "$VERSION_FILE" 2>/dev/null | head -1; }
 cmd_version() {
 	ver=$(version_field version); vboard=$(version_field board); built=$(version_field built)
 	commit=$(version_field rkfpv_commit); sdk=$(version_field sdk_commit)
+	# installed=push-update: programs updated over ADB, not the image's own
+	inst=$(version_field installed)
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"version":"%s","board":"%s","built":"%s","rkfpv_commit":"%s","sdk_commit":"%s"}\n' \
-			"$(jesc "${ver:-unknown}")" "$(jesc "$vboard")" "$(jesc "$built")" "$(jesc "$commit")" "$(jesc "$sdk")"
+		printf '{"ok":true,"version":"%s","board":"%s","built":"%s","rkfpv_commit":"%s","sdk_commit":"%s","installed":"%s"}\n' \
+			"$(jesc "${ver:-unknown}")" "$(jesc "$vboard")" "$(jesc "$built")" "$(jesc "$commit")" "$(jesc "$sdk")" \
+			"$(jesc "$inst")"
 	else
 		echo "rkfpv ${ver:-unknown}${vboard:+ ($vboard)}${built:+, built $built}"
 		[ -n "$commit" ] && echo "rkfpv commit: $commit"
 		[ -n "$sdk" ] && echo "luckfox-pico SDK: $sdk"
+		[ -n "$inst" ] && echo "installed=$inst"
 		[ -z "$ver" ] && echo "(no $VERSION_FILE: files copied by hand, not from a release image)"
 	fi
 	return 0
@@ -635,7 +695,7 @@ cmd_mode() {
 	[ -e "$USERDATA/fpv.off" ] && m=debug
 	[ -e "$USERDATA/fpv.force" ] && m=fpv
 	note=
-	[ "$m" = fpv ] && note="FPV starts at every boot even with a PC attached: ADB will NOT come up. Undo over ssh/serial with 'fpv mode auto'."
+	[ "$m" = fpv ] && note="FPV starts at every boot even with a PC attached: ADB comes up only when no WiFi card works. Undo: hotspot page Boot mode Auto, or 'fpv mode auto' on the serial console."
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":true,"mode":"%s","note":"%s"}\n' "$m" "$note"
 	else
@@ -646,8 +706,8 @@ cmd_mode() {
 
 cmd_reset() {
 	[ -f "$DEFAULTS/rkfpv.conf" ] && [ -f "$DEFAULTS/wfb.yaml" ] || die "no defaults in $DEFAULTS"
-	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" && mv "$RKFPV_CONF.tmp" "$RKFPV_CONF"
-	cp "$DEFAULTS/wfb.yaml" "$WFB_CONF.tmp" && mv "$WFB_CONF.tmp" "$WFB_CONF"
+	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" && replace_if_changed "$RKFPV_CONF.tmp" "$RKFPV_CONF" || die "write failed"
+	cp "$DEFAULTS/wfb.yaml" "$WFB_CONF.tmp" && replace_if_changed "$WFB_CONF.tmp" "$WFB_CONF" || die "write failed"
 	sync
 	pending_add video; pending_add link
 	[ "$JSON" = 1 ] && echo '{"ok":true}' || echo "defaults restored; 'fpv restart' or reboot to use them"
@@ -766,7 +826,7 @@ dvr_cmd() {
 			die "FPV is not running (debug mode): recording only happens in FPV mode"
 		fi
 		dvr_mounted || die "no DVR partition mounted at /mnt/dvr"
-		[ "$(get_value dvr)" = 1 ] || die "DVR is off (dvr = 0): fpv set dvr 1, then restart FPV"
+		[ "$(get_value dvr)" = 1 ] || die "DVR is off (dvr = 0): fpv set dvr 1, then fpv restart"
 		if [ "$sub" = start ]; then sig=USR1; else sig=USR2; fi
 		killall -$sig rkfpv || die "could not signal rkfpv"
 		[ "$JSON" = 1 ] && printf '{"ok":true,"requested":"%s"}\n' "$sub" || echo "dvr: $sub requested"
@@ -868,17 +928,31 @@ blackbox_selftest() {
 		[ -n "${2:-}" ] || die "usage: fpv blackbox selftest [-r KB/s] [baud...]"
 		rate=$2; shift 2
 	fi
-	echo "$rate" | grep -Eq '^[0-9]+$' || die "rate must be a number (KB/s, 0 = full speed)"
+	case "$rate" in ''|*[!0-9]*|0?*|????*) die "rate must be a number 0..250 (KB/s, 0 = full speed)" ;; esac
+	[ "$rate" -le 250 ] || die "rate must be a number 0..250 (KB/s, 0 = full speed)"
 	bauds=${*:-1000000 1500000 2000000}
 	for b in $bauds; do
-		case "$b" in 115200|230400|460800|921600|1000000|1500000|2000000) ;;
+		case "$b" in 115200|230400|460800|500000|921600|1000000|1500000|2000000) ;;
 		*) die "unsupported baud rate $b" ;; esac
 	done
 	[ -c "$R$BB_DEV" ] || die "no $BB_DEV: UART4 is not enabled in this image's device tree"
 	command -v bbsend > /dev/null && command -v bblog > /dev/null || die "bblog/bbsend not installed"
-	was=; running bblog && { was=1; killall -q bblog; usleep 300000; }
 	T=$R/tmp/bbtest
-	size=$((rate > 0 ? rate * 1024 * 4 : 400000))     # ~4 s of logging per arm
+	# the normal logger comes back however this ends (also Ctrl-C / kill)
+	was=; lp=
+	bb_restore() {
+		[ -n "$lp" ] && kill "$lp" 2> /dev/null
+		rm -rf "$T"
+		[ -n "$was" ] && "$INIT" blackbox-start > /dev/null 2>&1
+		was=
+	}
+	trap bb_restore EXIT
+	trap 'exit 1' INT TERM HUP
+	running bblog && { was=1; killall -q bblog; usleep 300000; }
+	# ~4 s of logging per arm, at most 256 KB: two logs, sent and received
+	# copies, all in /tmp (RAM)
+	size=$((rate > 0 ? rate * 1024 * 4 : 262144))
+	[ "$size" -le 262144 ] || size=262144
 	res=; pass=0; fail=0
 	for b in $bauds; do
 		rm -rf "$T"; mkdir -p "$T/out" "$T/ref"
@@ -888,7 +962,7 @@ blackbox_selftest() {
 		bbsend -d "$BB_DEV" -b "$b" -r "$rate" -n 2 -g 1500 -s "$size" -w "$T/ref" 2> "$T/bbsend.log"
 		i=0
 		while kill -0 "$lp" 2> /dev/null && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
-		kill "$lp" 2> /dev/null; wait "$lp" 2> /dev/null
+		kill "$lp" 2> /dev/null; wait "$lp" 2> /dev/null; lp=
 		ok=1; detail=
 		for n in 001 002; do
 			if [ ! -f "$T/out/log_$n.bbl" ]; then
@@ -903,8 +977,8 @@ blackbox_selftest() {
 		res="$res$b $r ${kbs:-?} $detail
 "
 	done
-	rm -rf "$T"
-	[ -n "$was" ] && "$INIT" blackbox-start > /dev/null 2>&1
+	bb_restore
+	trap - EXIT INT TERM HUP
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":%s,"rate_kbs":%s,"results":[' "$([ $fail = 0 ] && echo true || echo false)" "$rate"
 		echo "$res" | awk 'NF >= 3 { d = ""; for (i = 4; i <= NF; i++) d = d (d ? " " : "") $i
@@ -1022,7 +1096,7 @@ iq_cmd() {
 			die "upload damaged (md5 $got, expected $want): nothing changed"
 		fi
 		iq_keep "$name"
-		mv "$new" "$IQ_CUSTOM/$name" && sync || die "install failed"
+		mv "$new" "$IQ_CUSTOM/$name" && iq_tries_clear && sync || die "install failed"
 		[ "$JSON" = 1 ] && printf '{"ok":true,"installed":"%s","md5":"%s"}\n' "$name" "$got" || echo "installed $name ($got)"
 		;;
 	history)
@@ -1045,12 +1119,16 @@ iq_cmd() {
 		[ -f "$old" ] || die "no version $ver of $name"
 		cp "$old" "$IQ_CUSTOM/$name.new" || die "copy failed"
 		iq_keep "$name"
-		mv "$IQ_CUSTOM/$name.new" "$IQ_CUSTOM/$name" && sync
+		mv "$IQ_CUSTOM/$name.new" "$IQ_CUSTOM/$name" && iq_tries_clear && sync
 		[ "$JSON" = 1 ] && printf '{"ok":true,"restored":"%s","version":%s}\n' "$name" "$ver" || echo "restored $name version $ver (the replaced file is in history too)"
 		;;
 	*) die "iq: status | list | copy-stock | install <name> <md5> | history | rollback <name> [version]" ;;
 	esac
 }
+
+# rkfpv counts failed starts with a custom IQ in <iq_dir>/.tries and falls
+# back to stock after two (src/main.c): a new file gets its chance again
+iq_tries_clear() { rm -f "$IQ_CUSTOM/.tries"; }
 
 iq_versions() {   # numbers of the kept versions of <name>, ascending
 	ls "$IQ_CUSTOM/history" 2>/dev/null | sed -n "s/^$(echo "$1" | sed 's/\./\\./g')\.\([0-9][0-9]*\)$/\1/p" | sort -n
@@ -1087,7 +1165,7 @@ hotspot_cmd() {
 			echo "ssid:     $ssid"
 			echo "password: $pass"
 			echo "channel:  $(get_value hotspot_channel)"
-			[ "$mode" = hotspot ] && echo "clients:  $clients   (http://10.0.0.1/ for recordings)"
+			[ "$mode" = hotspot ] && echo "clients:  $clients   (http://10.0.0.1/ configurator)"
 		fi ;;
 	*) die "hotspot: status" ;;
 	esac

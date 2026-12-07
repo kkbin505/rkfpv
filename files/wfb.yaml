@@ -32,7 +32,9 @@ remote:
   # fpv commands from the ground station over the link (gs/fpv_air.py):
   # uplink radio port 145 -> fpvd, replies on 17. Encrypted with the link
   # keys; mode, hotspot, reset, preview and plugins are refused over the air.
-  remote_enabled: true
+  # Off by default: with OpenIPC's public default key anyone in range could
+  # send commands. Install your own key first (docs/keys.md).
+  remote_enabled: false
 hotspot:
   # WiFi access point when the hotspot switch (GPIO to GND) is closed.
   # ssid / pass are generated on first boot; change them with fpv set.
