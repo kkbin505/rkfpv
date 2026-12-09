@@ -24,6 +24,8 @@
 #   fpv preview on|off|status        debug mode (board on a PC) or hotspot mode:
 #                                    run the video for the configurator's preview
 #                                    (adb forward, or dvrhttpd /live on the hotspot)
+#   fpv pool [status]                video memory pool: reserved / needed / next boot
+#                                    (mem_pool setting; sync and fallback are for S99fpv)
 #   add --json to any command for machine-readable output
 #
 # FPV_ROOT prefixes every path (tests run this on a PC).
@@ -94,6 +96,7 @@ pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC gro
 video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,custom||720p30|video|Camera|Resolution and frame rate. 720p30, 1080p30, 1296p30: full sensor, up to 30 fps; 648p60: 1152x648 at 60 fps from the 2x2-binned sensor mode (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC); custom: size, fps and sensor set one by one
 mirror|rkfpv||bool|0|1|0|video|Camera|Mirror left-right
 flip|rkfpv||bool|0|1|0|video|Camera|Flip upside down (mirror + flip = rotate 180, for a camera mounted upside down)
+mem_pool|rkfpv||enum|auto,24||auto|boot|Advanced|Video memory pool (Pico Mini on an SD card). auto = sized to the video mode at the next boot, the rest goes to Linux (648p60: 8 MB, 720p30: 14, 1080p30: 20, 1296p30: 24); 24 = fixed 24 MB as before. A bigger mode than the running pool needs a power cycle; until then the video runs the largest mode that fits
 frame_tap|rkfpv||bool|0|1|0|video|Camera|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
 frame_tap_fps|rkfpv||int|1|30|10|video|Camera|Frame tap: pictures per second
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Camera|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
@@ -223,6 +226,102 @@ video_mode_of() {	# <sensor> <size> <fps> -> mode, or custom
 		[ "$(video_mode_keys $m)" = "sensor $1 size $2 fps $3" ] && { echo $m; return; }
 	done
 	echo custom
+}
+
+# ---- video memory pool (rk_dma_heap_cma) --------------------------------
+# The kernel reserves the pool at boot (boot env sys_bootargs, written by
+# bootenv); memory in it is lost to Linux even when unused. Measured use
+# (alpha-rc2, Pico Mini): 648p60 6.0 MB (+1.1 with frame_tap), 720p30 10.8
+# (12.1), 1080p30 17.3, 1296p30 22.5, a second DVR encoder at 1080p 22.8;
+# recording the link stream takes none. Sizes below keep about 2 MB spare.
+POOL_MAX=24
+BOOTENV=${FPV_BOOTENV:-bootenv}
+POOL_BACKUP=$R/userdata/bootenv.bak
+
+pool_needed() {	# MB for the saved settings
+	sen=$(get_value sensor); sz=$(get_value size); tap=$(get_value frame_tap)
+	if [ "$sen" = 1152x648 ]; then
+		# binned mode: the second DVR encoder is not used here
+		[ "$tap" = 1 ] && echo 10 || echo 8
+		return
+	fi
+	if [ "$(get_value dvr)" = 1 ] && [ "$(get_value dvr_size)" != link ]; then
+		echo $POOL_MAX; return
+	fi
+	case "$sz" in
+		1280x720) echo 14 ;;
+		1920x1080) [ "$tap" = 1 ] && echo 22 || echo 20 ;;
+		*) echo $POOL_MAX ;;
+	esac
+}
+pool_target() {	# what the boot env should say
+	[ "$(get_value mem_pool)" = auto ] && pool_needed || echo $POOL_MAX
+}
+pool_running() {	# MB the running kernel reserved (empty: unknown)
+	sed -n 's/.*rk_dma_heap_cma=\([0-9]*\)M.*/\1/p' "$R/proc/cmdline" 2>/dev/null
+}
+# 0 when the boot env can be changed here (Pico Mini on an SD card); tests
+# set FPV_ENV_FILE to an image file
+pool_supported() {
+	command -v "$BOOTENV" > /dev/null 2>&1 || [ -x "$BOOTENV" ] || return 1
+	[ -n "${FPV_ENV_FILE:-}" ] && return 0
+	case "$(readlink -f "$R/dev/block/by-name/env" 2>/dev/null)" in *mmcblk*) return 0 ;; esac
+	return 1
+}
+bootenv_run() { "$BOOTENV" ${FPV_ENV_FILE:+-f "$FPV_ENV_FILE"} "$@"; }
+# write the target size into the boot env: prints changed / unchanged /
+# unsupported / error
+pool_sync() {
+	pool_supported || { echo unsupported; return; }
+	r=$(bootenv_run -b "$POOL_BACKUP" set-arg rk_dma_heap_cma "$(pool_target)M" 2>/dev/null) || r=error
+	echo "$r"
+}
+# The saved mode needs more pool than this boot has: rkfpv overrides
+# ("-s key=value ...") for the largest mode that fits, nothing otherwise.
+# Line 2: that mode's name.
+pool_fallback() {
+	run=$(pool_running); need=$(pool_needed)
+	[ -n "$run" ] && [ "$need" -gt "$run" ] || return 0
+	for m in 1080p30:20 720p30:14 648p60:8; do
+		[ "${m#*:}" -le "$run" ] || continue
+		set -- $(video_mode_keys "${m%:*}")
+		echo "-s sensor=$2 -s size=$4 -s fps=$6 -s frame_tap=0 -s dvr_size=link"
+		echo "${m%:*}"
+		return 0
+	done
+}
+# one line for `fpv set` / `fpv status`; empty when nothing to say
+pool_note() {
+	run=$(pool_running); need=$(pool_needed); tgt=$(pool_target)
+	[ -n "$run" ] || return 0
+	if [ "$need" -gt "$run" ]; then
+		fb=$(pool_fallback | sed -n 2p)
+		echo "video pool: this mode needs ${need} MB, the running system reserved ${run} MB: power-cycle to use it (until then the video runs ${fb:-in a smaller mode})"
+	elif [ "$tgt" -lt "$run" ]; then
+		echo "video pool: power-cycle to give $((run - tgt)) MB more RAM to Linux (pool ${run} -> ${tgt} MB)"
+	fi
+}
+pool_cmd() {
+	case "${1:-status}" in
+		sync) pool_sync ;;
+		fallback) pool_fallback ;;
+		status)
+			used=$(awk '/^CmaAllocated:/ {print $2}' "$R/proc/meminfo" 2>/dev/null)
+			envv=; pool_supported && envv=$(bootenv_run get-arg rk_dma_heap_cma 2>/dev/null)
+			note=$(pool_note)
+			if [ "$JSON" = 1 ]; then
+				printf '{"ok":true,"mem_pool":"%s","running_mb":"%s","needed_mb":"%s","next_boot":"%s","used_kb":"%s","reboot_needed":%s,"note":"%s"}\n' \
+					"$(get_value mem_pool)" "$(pool_running)" "$(pool_needed)" "$envv" "$used" \
+					"$([ -n "$note" ] && echo true || echo false)" "$(jesc "$note")"
+			else
+				echo "mem_pool:  $(get_value mem_pool)"
+				echo "running:   $(pool_running) MB reserved, ${used:-?} kB in use"
+				echo "needed:    $(pool_needed) MB for the saved video settings"
+				echo "next boot: ${envv:-not changeable on this board}"
+				[ -n "$note" ] && echo "note:      $note"
+			fi ;;
+		*) die "usage: fpv pool [status|sync|fallback]" ;;
+	esac
 }
 
 # value with the table default for keys not in the file
@@ -531,6 +630,13 @@ EOF
 	if [ $remote_on = 1 ] && [ "$(md5sum < "$R/etc/drone.key" 2>/dev/null | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; then
 		warn="$warn${warn:+; }This board uses the public default key: anyone in range can send it commands. Install your own key first (docs/keys.md)."
 	fi
+	# video settings and mem_pool decide the video pool of the next boot
+	pnote=; preboot=false
+	case "$applies $*" in *video*|*" mem_pool "*)
+		[ "$(pool_sync)" = error ] && warn="$warn${warn:+; }video pool: could not update the boot env (fpv pool status)"
+		pnote=$(pool_note)
+		[ -n "$pnote" ] && { warn="$warn${warn:+; }$pnote"; preboot=true; } ;;
+	esac
 
 	result_of() {
 		case "$1" in
@@ -558,7 +664,7 @@ EOF
 		i=$((i + 2))
 	done
 	if [ "$JSON" = 1 ]; then
-		printf '],"warning":"%s"}\n' "$(jesc "$warn")"
+		printf '],"reboot_needed":%s,"warning":"%s"}\n' "$preboot" "$(jesc "$warn")"
 	else
 		[ -n "$warn" ] && echo "note: $warn"
 		case " $res_video $res_link " in *restart-needed*)
@@ -619,6 +725,7 @@ cmd_status() {
 		txiw=$(iw dev "$WLAN" info 2>/dev/null | sed -n 's/.*txpower \([0-9.]*\) dBm.*/\1/p')
 	fi
 	mem=$(awk '/^MemAvailable:/ {print $2}' "$R/proc/meminfo" 2>/dev/null)
+	prun=$(pool_running); pneed=$(pool_needed); pnote=$(pool_note)
 	temp=$(cat "$R/sys/class/thermal/thermal_zone0/temp" 2>/dev/null)
 	[ -n "$temp" ] && temp=$((temp / 1000))
 	up=$(cut -d. -f1 "$R/proc/uptime" 2>/dev/null)
@@ -638,6 +745,7 @@ cmd_status() {
 		printf '"radio":"%s","fec":"%s","driver":"%s",' "$(jesc "$radio")" "$(jesc "$fec")" "$drv"
 		printf '"txpower_key":"%s","txpower":"%s","txpower_iw_dbm":"%s",' "$txk" "$txl" "$txiw"
 		printf '"mem_avail_kb":"%s","temp_c":"%s","uptime_s":"%s",' "$mem" "$temp" "$up"
+		printf '"pool_mb":"%s","pool_needed_mb":"%s","pool_note":"%s",' "$prun" "$pneed" "$(jesc "$pnote")"
 		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
 			"$(jesc "$board")" "$bbst" "$plug"
 	else
@@ -648,6 +756,7 @@ cmd_status() {
 		echo "wfb_tx:    ${pid_tx:-not running}  ${radio:+| $radio}${fec:+| $fec}"
 		echo "adapter:   ${drv:-none loaded}${txk:+  | $txk = $txl (driver reports ${txiw:-?} dBm)}"
 		echo "memory:    ${mem:-?} kB available"
+		[ -n "$prun" ] && echo "pool:      ${prun} MB reserved for video, ${pneed} MB needed${pnote:+ | $pnote}"
 		echo "temp:      ${temp:-?} C"
 		echo "uptime:    ${up:-?} s"
 		echo "dvr:       $dvrst${dvrfile:+ $dvrfile}"
@@ -1274,6 +1383,7 @@ case "$cmd" in
 	iq) iq_cmd "$@" ;;
 	hotspot) hotspot_cmd "$@" ;;
 	preview) preview_cmd "$@" ;;
+	pool) pool_cmd "$@" ;;
 	help|-h|--help) usage ;;
 	*) die "unknown command '$cmd' (fpv help)" ;;
 esac
