@@ -59,6 +59,17 @@ start_video() {
 	mode=$(cat /tmp/mode.status 2>/dev/null)
 	[ "$mode" = hotspot ] && extra="-s dvr=0"
 	[ "$mode" = debug ] && [ "$(fpv_val dvr_usb)" != 1 ] && extra="-s dvr_idle=1"
+	# video memory pool (fpv pool): the boot env follows the saved mode (also
+	# a hand-edited rkfpv.conf); a mode bigger than this boot's pool runs as
+	# the largest mode that fits until the next power cycle. Never reboots.
+	if [ -x /usr/bin/fpv ]; then
+		/usr/bin/fpv pool sync > /dev/null 2>&1
+		fb=$(/usr/bin/fpv pool fallback 2>/dev/null)
+		if [ -n "$fb" ]; then
+			log "video: the saved mode needs a bigger video pool than this boot has (fpv pool): running $(echo "$fb" | sed -n 2p) until the next power cycle"
+			extra="$extra $(echo "$fb" | sed -n 1p)"
+		fi
+	fi
 	# rkfpv runs under video_supervise (restarted when it exits); its
 	# output goes to rkfpv.log
 	if [ -z "$(sup_pid)" ]; then

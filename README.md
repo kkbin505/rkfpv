@@ -178,6 +178,25 @@ rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出�
 
 默认 `mirror = 0`、`flip = 0`（摄像头正装）；摄像头倒装时两个都设成 1。OSD 默认打开（`osd = 1`）。
 
+### 视频内存池（`mem_pool`，Pico Mini + TF 卡）
+
+内核开机时给视频预留一块内存（启动参数 `rk_dma_heap_cma`），没用到的部分 Linux 也用不了。以前固定 24 MB；`mem_pool = auto`（默认）按 `video_mode` 定大小，写进 TF 卡的启动环境（`/usr/bin/bootenv`），**下次开机**生效：
+
+| video_mode | 预留 | 实测用量 |
+|---|---|---|
+| 648p60 | 8 MB（开 frame_tap 10 MB） | 6.0 MB |
+| 720p30 | 14 MB | 10.8 MB |
+| 1080p30 | 20 MB（开 frame_tap 22 MB） | 17.3 MB |
+| 1296p30，或 DVR 第二路编码 | 24 MB | 22.5 MB |
+
+实测 648p60：`MemTotal` 32.4 → 48.8 MB，开着视频时 Linux 可用内存约 12 → 28 MB。
+
+- 换成更大的模式：`fpv set` 会提示需要断电重启。**不会自动重启**；重启前视频先跑放得下的最大模式（日志里有说明）。
+- `fpv pool status` 看当前预留、需要多少、下次开机是多少；`fpv status` 里也有一行。
+- `mem_pool = 24` 恢复固定 24 MB。每次写启动环境前，旧的那份存在 `/userdata/bootenv.bak`。
+- 万一板子起不来：在电脑上把 SDK 的 `output/image/env.img`（或 `bootenv.bak`）写到 TF 卡最前面 32 KB（`dd of=/dev/sdX bs=32k count=1 conv=fsync`），就是原来的 24 MB。
+- SPI NAND 的板子（Pico Pro、Mini B）不改，保持固定大小。
+
 ## 文件
 
 | 文件 | 作用 |
