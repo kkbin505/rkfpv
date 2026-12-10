@@ -80,7 +80,12 @@ test/bb_hil.sh
    ```
    `dvr_osd = 0` 只有录像用单独的编码器时（`dvr_size` 不是 `link`）才有效；录的如果是图传那一路，画面里一定有 OSD。
 3. **检查：** 解锁后 `fpv blackbox status` 显示 `logging`；上锁后卡上出现和录像同名的 `.bbl`，可以先在 Blackbox Explorer 里打开看看。
-4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，用光流自动对齐时间。Gyroflow 还需要这颗镜头的标定文件，可以用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
+4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，用光流自动对齐时间。
+   - Gyroflow 还需要镜头的标定文件。Mini（SC3336）用 [`docs/gyroflow/rkfpv-mini-sc3336-1280x720.json`](gyroflow/rkfpv-mini-sc3336-1280x720.json)：在 Gyroflow 的 Lens profile 里打开这个文件。
+     - 它对 720p 的录像（`dvr_size link`）、1080p 自己编码的录像和 1152×648 binning 模式都适用：视场一样，Gyroflow 按尺寸换算。
+     - 这是一颗模组标的，镜头装得每颗略有不同；增稳后直线还是弯的，就自己标一份。
+     - 卷帘快门的读出时间（frame readout time）没测，在 Gyroflow 里调：快速转动时画面还“果冻”，就加大。
+   - 其他镜头：用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
 
 ## 命令
 ```sh
