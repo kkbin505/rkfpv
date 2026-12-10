@@ -1,14 +1,14 @@
 [Unit]
-Description=rkfpv video (camera -> rkcam H.265 -> RTP)
+Description=rkfpv video (camera -> rkcam H.265 -> RTP, rkaiq inside rkcam)
 After=rkaiq_3A.service systemd-modules-load.service
-Wants=rkaiq_3A.service
 ConditionPathExists=!/userdata/fpv.off
 
 [Service]
-# rkaiq_3A needs a moment after the camera driver probes
+# the camera driver needs a moment after it probes
 ExecStartPre=/bin/sleep 3
 ExecStart=/usr/bin/fpv-air video-run
-# rkcam exits 3 when the camera stalls: start the pipeline again
+# rkcam exits 3 when the camera stalls, 4 when rkaiq does not start (the
+# next start then uses rkaiq_3A_server): start the pipeline again
 Restart=on-failure
 RestartSec=2
 

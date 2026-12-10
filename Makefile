@@ -101,6 +101,15 @@ Z3W_CROSS  ?= $(Z3W_OUT)/host/bin/aarch64-none-linux-gnu-
 Z3W_SYSROOT ?= $(HOME)/rkfpv-card-backup/radxa-zero3w-cli/xbuild/sysroot
 Z3W_MPP_INC ?= $(firstword $(wildcard $(Z3W_OUT)/build/rockchip-mpp-*/inc))
 Z3W_MPP_LIB ?= $(Z3W_OUT)/host/aarch64-buildroot-linux-gnu/sysroot/usr/lib
+# Z3W_RKAIQ: Radxa OS's camera-engine-rkaiq (6.8.0-rk3568), copied from the
+#   board or its image: <dir>/usr/include/rkaiq and <dir>/usr/lib/librkaiq.so
+#   (zero3w/README.md). rkcam links it, like rkfpv links the SDK's rkaiq.
+Z3W_RKAIQ  ?= $(HOME)/rkfpv-card-backup/radxa-zero3w-cli/xbuild/rkaiq
+Z3W_AIQ_INC := $(Z3W_RKAIQ)/usr/include/rkaiq
+# rkaiq's headers read these, as with the Luckfox SDK's
+Z3W_AIQ_CFLAGS := -DUAPI2 -DISP_HW_V21 -DRKPLATFORM=ON -I$(Z3W_AIQ_INC) -I$(Z3W_AIQ_INC)/uAPI2 \
+	-I$(Z3W_AIQ_INC)/common -I$(Z3W_AIQ_INC)/xcore -I$(Z3W_AIQ_INC)/algos -I$(Z3W_AIQ_INC)/iq_parser \
+	-I$(Z3W_AIQ_INC)/iq_parser_v2 -I$(Z3W_AIQ_INC)/smartIr
 # Debian multiarch layout: headers, crt files and libs under aarch64-linux-gnu/
 Z3W_MA     := aarch64-linux-gnu
 Z3W_CC     := $(Z3W_CROSS)gcc --sysroot=$(Z3W_SYSROOT) -isystem $(Z3W_SYSROOT)/usr/include/$(Z3W_MA) \
@@ -117,9 +126,12 @@ build-z3w/inc/rockchip: | build-z3w
 	@[ -d "$(Z3W_MPP_INC)" ] || { echo "Z3W_MPP_INC: no MPP headers ($(Z3W_MPP_INC))"; exit 1; }
 	mkdir -p build-z3w/inc && ln -sfn $(Z3W_MPP_INC) $@
 
-build-z3w/rkcam: src/rkcam.c src/config.c src/config.h src/rtp_h265.c src/rtp_h265.h | build-z3w/inc/rockchip
-	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc -o $@ src/rkcam.c src/config.c src/rtp_h265.c \
-		-L$(Z3W_MPP_LIB) -Wl,--allow-shlib-undefined -lrockchip_mpp
+# rkcam = the ZERO 3W's video backend (V4L2 + MPP) around the shared code:
+# config.c, rtp_h265.c and isp.c (rkaiq), the same files rkfpv uses
+build-z3w/rkcam: src/rkcam.c src/config.c src/config.h src/rtp_h265.c src/rtp_h265.h src/isp.c src/isp.h | build-z3w/inc/rockchip
+	@[ -f "$(Z3W_RKAIQ)/usr/lib/librkaiq.so" ] || { echo "Z3W_RKAIQ: no librkaiq.so in $(Z3W_RKAIQ)/usr/lib (zero3w/README.md)"; exit 1; }
+	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc $(Z3W_AIQ_CFLAGS) -o $@ src/rkcam.c src/config.c src/rtp_h265.c src/isp.c \
+		-L$(Z3W_MPP_LIB) -L$(Z3W_RKAIQ)/usr/lib -Wl,--allow-shlib-undefined -lrockchip_mpp -lrkaiq
 
 # every COMMON_PROGS program, for both targets
 define common_prog

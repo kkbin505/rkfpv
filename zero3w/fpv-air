@@ -7,6 +7,8 @@
 #   fpv-air restart-video | restart-link | restart-all
 #   fpv-air camera-sync                  boot overlay for the `camera` setting
 #   fpv-air video-run                    rkfpv-video.service: camera setup, rkcam
+#                                        (rkaiq inside rkcam; rkaiq_3A_server only
+#                                        as the fallback when that fails)
 #   fpv-air link-run                     rkfpv-link.service: radio up, then
 #                                        restart it when the WiFi card drops off USB
 #
@@ -23,6 +25,9 @@ CONF=$R/etc/rkfpv.conf
 DTBO=$R/boot/dtbo
 EXTLINUX=$R/boot/extlinux/extlinux.conf
 MEDIA="media-ctl -d /dev/media0"
+# set when rkaiq inside rkcam failed to start (exit 4): until the next boot
+# the ISP runs in rkaiq_3A_server again and rkcam without isp_* controls
+ISP_FALLBACK=/run/rkfpv-isp-server
 
 log() {
 	mkdir -p "$LOGDIR"
@@ -46,8 +51,6 @@ cam_attach() {
 	sleep 1
 	echo csi2-dphy0 > $P/rockchip-csi2-dphy/bind
 	echo rkisp-vir0 > $P/rkisp/bind
-	sleep 2
-	systemctl start rkaiq_3A 2>/dev/null
 	sleep 2
 	log "camera attached to the ISP after a late driver load"
 }
@@ -76,13 +79,11 @@ sensor_mode() {
 	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":0[crop:(0,0)/$mode]"
 	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":2[fmt:YUYV8_2X8/$mode]"
 	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":2[crop:$crop]"
-	# rkaiq reads the sensor format when it starts
-	systemctl restart rkaiq_3A 2>/dev/null
-	sleep 2
 	log "sensor $mode, ISP crop $crop"
 }
 
-# mirror / flip in the sensor's readout (no cost; both = rotate 180)
+# mirror / flip in the sensor's readout (no cost; both = rotate 180). Only
+# for the fallback: normally rkcam sets them through rkaiq (src/isp.c)
 sensor_flip() {
 	node=$($MEDIA -p 2>/dev/null | grep -A3 "entity [0-9]*: m0[0-9]_" | sed -n 's/.*device node name //p' | head -1)
 	[ -n "$node" ] || return 0
@@ -94,11 +95,28 @@ video_run() {
 	mkdir -p "$LOGDIR"
 	# the previous run's log stays one start back (fpv log rkfpv-prev)
 	[ -f "$LOGDIR/rkfpv.log" ] && mv -f "$LOGDIR/rkfpv.log" "$LOGDIR/rkfpv.prev.log"
+	# rkaiq runs inside rkcam: the separate server must not touch the ISP
+	[ -e "$ISP_FALLBACK" ] || systemctl stop rkaiq_3A 2>/dev/null
 	cam_attach
 	sensor_mode || exit 3
-	sensor_flip
 	log "video: $(val video_mode) ($(val size) at $(val fps) fps), $(val rc) $(val bitrate) kbit/s"
-	exec "$RKCAM" -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+	if [ -e "$ISP_FALLBACK" ]; then
+		# rkaiq_3A_server reads the sensor format when it starts
+		systemctl restart rkaiq_3A 2>/dev/null
+		sleep 2
+		sensor_flip
+		log "video: ISP in rkaiq_3A_server (fallback until reboot), no isp_* controls"
+		exec "$RKCAM" -n -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+	fi
+	# not exec: rkcam's exit code decides the fallback. systemd stops the
+	# whole unit (both processes); `fpv set` signals rkcam by name
+	"$RKCAM" -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+	rc=$?
+	if [ $rc = 4 ]; then
+		touch "$ISP_FALLBACK"
+		log "video: rkaiq did not start in rkcam (IQ file? fpv log rkfpv): ISP back to rkaiq_3A_server until reboot"
+	fi
+	exit $rc
 }
 
 # ---------------------------------------------------------------- link

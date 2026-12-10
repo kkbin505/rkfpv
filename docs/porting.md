@@ -41,7 +41,7 @@ The parameter table's last column names a capability: `osd`, `dvr`, `blackbox`, 
 - A new setting for a new feature gets the feature's capability in the table from the start.
 
 ### 3. Features live in a shared core; chip libraries stay in a thin backend
-`rkfpv` and `rkcam` are two programs today; they share only the config parser and the RTP code. Every video feature written into `rkfpv` (OSD, DVR, frame tap, preview) has to be written again for `rkcam`. The target:
+`rkfpv` and `rkcam` are two programs today. They share the config parser (`src/config.c`), the RTP code (`src/rtp_h265.c`) and **the ISP control (`src/isp.c`, rkaiq uapi2)**: the same `isp_*` settings work on the RV1106 (ISP3.2, SDK rkaiq) and the RK3566 (ISP2.1, Radxa OS rkaiq 6.8). Where an ISP generation has its own API (DRC v12 / v10), `isp.c` uses the one that answers at start, never `#ifdef BOARD`. Every video feature still written into `rkfpv` only (OSD, DVR, frame tap, preview) has to be written again for `rkcam`. The target:
 
 ```
            shared core                         backend (one per chip family)

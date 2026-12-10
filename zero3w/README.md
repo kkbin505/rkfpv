@@ -3,15 +3,15 @@
 The same `fpv` command, settings files and configurator as on the Luckfox boards, on a Radxa ZERO 3W running Radxa OS (Debian bookworm). The camera is an IMX462 or IMX290 module (2-lane, Raspberry Pi style) through the RK3566 ISP. The radio is wfb-ng with an RTL8812AU or RTL8812CU on the USB host port.
 
 **Status: first port.**
-- Supported: video, radio, camera mode, mirror/flip, status and MAVLink telemetry.
-- Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, and ISP controls (exposure and white balance come from the IQ file through `rkaiq_3A_server`).
+- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry and the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...).
+- Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, and IQ file management (`fpv iq`).
 - Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together
 | Luckfox (Mini, Pico Pro) | ZERO 3W |
 |---|---|
 | `rkfpv` (rockit) | `rkcam`: V4L2 rkisp mainpath → MPP H.265, zero copy → RTP |
-| ISP inside rkfpv (rkaiq uapi) | `rkaiq_3A_server` (Radxa OS service) |
+| ISP inside rkfpv (rkaiq uapi) | ISP inside rkcam: the same `src/isp.c`, linked against Radxa OS's rkaiq 6.8; `rkaiq_3A_server` only as a fallback |
 | `S99fpv` (busybox init) | `fpv-air` + `rkfpv-link.service` + `rkfpv-video.service` |
 | `wfb.sh`, `fpv` | the same files; `fpv` reads the board profile `/etc/fpv/board.conf` (`boards/zero3w.conf`, see `docs/porting.md`) |
 
@@ -32,6 +32,13 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 - **ArduPilot:** on that FC serial port `SERIALn_PROTOCOL 2` (MAVLink2) and `SERIALn_BAUD 115` (115200, `fpv set baud` must match).
 - **What runs:** `mavbridge` and the telemetry wfb ports, started by the shared `wfb.sh` exactly as on the Mini. `mav_local_port` gives programs on the board (rkfpv-pro) their own MAVLink port.
 
+## Image controls (rkaiq inside rkcam)
+- rkcam starts rkaiq itself with the IQ files in `/etc/iqfiles`, before the stream, like rkfpv on the Mini. `rkaiq_3A_server` is disabled at boot (the installer does that; `--rollback` enables it again).
+- The `isp_*` settings are the Mini's: `fpv set isp_wb daylight` locks white balance, `isp_exp_max`, `isp_metering`, `isp_saturation`, ... apply live (SIGHUP). Their defaults come from the shared `files/rkfpv.conf`, so the ZERO 3W starts with the Mini's FPV choices (bottom metering, highlight comp 50, noise reduction off); `iq` keeps the IQ file's value.
+- Mirror / flip go through rkaiq (it also fixes the Bayer order).
+- **Fallback:** if rkaiq does not start in rkcam (exit code 4, e.g. a broken IQ file), `fpv-air` marks `/run/rkfpv-isp-server` and the next start runs `rkaiq_3A_server` as before, with rkcam `-n` (no `isp_*` controls) until the next boot. `fpv log fpv` says so.
+- `fpv status` shows the current exposure and gain in the stats line.
+
 ## Build (PC)
 ```sh
 zero3w/mkpkg.sh [KDIR]     # -> build-z3w/rkfpv-zero3w.tar.gz
@@ -40,6 +47,7 @@ zero3w/mkpkg.sh [KDIR]     # -> build-z3w/rkfpv-zero3w.tar.gz
 What it needs:
 - **An aarch64 cross compiler** and **Rockchip MPP headers and library.** The default is an OpenIPC `sbc-groundstations` Buildroot output for `radxa_zero3`, set with `Z3W_OUT`.
 - **A Debian bookworm arm64 sysroot** (`Z3W_SYSROOT`). With a newer glibc, the binaries won't start on Radxa OS: they would need `GLIBC_2.38`.
+- **Radxa OS's rkaiq** (`Z3W_RKAIQ`): `usr/include/rkaiq/` and `usr/lib/librkaiq.so` from the `camera-engine-rkaiq` package (6.8.0-rk3568). Copy them from a board (`adb pull /usr/include/rkaiq`, `adb pull /usr/lib/librkaiq.so`) or from the image (`debugfs -R "rdump /usr/include/rkaiq <dir>/usr/include"`).
 - **`KDIR`** (optional): the board kernel's headers. With it, the package also carries `imx462.ko`, the driver for both sensors.
 
 ## Install (board)

@@ -4,7 +4,11 @@
  * BSD-style license; see THIRD_PARTY_NOTICES.md.
  *
  * Plus the runtime image controls (isp_apply): every control is either a
- * value or "iq" = the IQ file's own value, read at start as the baseline. */
+ * value or "iq" = the IQ file's own value, read at start as the baseline.
+ *
+ * Shared by every board's video program: rkfpv (RV1103/RV1106, ISP3.2) and
+ * rkcam (RK3566, ISP2.1). Only generic uapi2 calls; where an ISP generation
+ * has its own API (DRC), the one that answers at start is used. */
 #include "isp.h"
 
 #include <stdio.h>
@@ -33,7 +37,7 @@ static struct {
 	unsigned int sharp, bright, contrast, sat, hue;
 	int have_lin;           /* linear AE attr: Evbias, strategy */
 	Uapi_LinExpAttrV2_t lin;
-	int drc_api;            /* 0 none, 1 v12 lite (RV1106), 2 v12 */
+	int drc_api;            /* 0 none, 1 v12 lite (RV1106), 2 v12, 3 v10 (RK356x ISP2.1) */
 	int drc_en, have_drc_gain, have_drc_hilit;
 	float drc_gain, drc_alpha, drc_clip, drc_hilit;
 } g_base;
@@ -41,6 +45,7 @@ static struct {
 /* DRC attributes are large (curves): kept static, not on the stack */
 static drcAttrV12Lite_t g_drc_lite;
 static drcAttrV12_t g_drc_v12;
+static drcAttrV10_t g_drc_v10;
 
 static isp_settings_t g_applied;
 static int g_have_applied;
@@ -71,6 +76,9 @@ static void read_baseline(void)
 	} else if (!rk_aiq_user_api2_adrc_v12_GetAttrib(g_ctx, &g_drc_v12)) {
 		g_base.drc_api = 2;
 		g_base.drc_en = g_drc_v12.stAuto.DrcTuningPara.Enable;
+	} else if (!rk_aiq_user_api2_adrc_v10_GetAttrib(g_ctx, &g_drc_v10)) {
+		g_base.drc_api = 3;
+		g_base.drc_en = g_drc_v10.stAuto.DrcTuningPara.Enable;
 	}
 	g_base.have_drc_gain = !rk_aiq_uapi2_getDrcGain(g_ctx, &g_base.drc_gain, &g_base.drc_alpha,
 							&g_base.drc_clip);
@@ -83,7 +91,8 @@ static void read_baseline(void)
 			g_base.lin.Params.OverExpCtrl.Enable ? "on" : "off", g_base.lin.Params.OverExpCtrl.StrBias);
 	fprintf(stderr, "isp: IQ DRC %s (%s), gain %s %.2f alpha %.2f clip %.1f, hilit %.2f\n",
 		g_base.drc_en ? "on" : "off",
-		g_base.drc_api == 1 ? "v12 lite" : g_base.drc_api == 2 ? "v12" : "no API",
+		g_base.drc_api == 1 ? "v12 lite" : g_base.drc_api == 2 ? "v12" :
+		g_base.drc_api == 3 ? "v10" : "no API",
 		g_base.have_drc_gain ? "" : "(not read)", g_base.drc_gain, g_base.drc_alpha,
 		g_base.drc_clip, g_base.drc_hilit);
 	if (g_base.have_time)
@@ -383,6 +392,13 @@ static int drc_set_enable(int on)
 		g_drc_v12.opMode = DRC_OPMODE_AUTO;
 		g_drc_v12.stAuto.DrcTuningPara.Enable = on;
 		return rk_aiq_user_api2_adrc_v12_SetAttrib(g_ctx, &g_drc_v12) ? -1 : 0;
+	}
+	if (g_base.drc_api == 3) {
+		if (rk_aiq_user_api2_adrc_v10_GetAttrib(g_ctx, &g_drc_v10))
+			return -1;
+		g_drc_v10.opMode = DRC_OPMODE_AUTO;
+		g_drc_v10.stAuto.DrcTuningPara.Enable = on;
+		return rk_aiq_user_api2_adrc_v10_SetAttrib(g_ctx, &g_drc_v10) ? -1 : 0;
 	}
 	return -1;
 }
