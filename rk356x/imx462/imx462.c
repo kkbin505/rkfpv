@@ -10,6 +10,10 @@
  * IMX462 settings by Raspberry Pi Ltd.). Rockchip's imx327.c only carries
  * 4-lane tables; Raspberry Pi style modules are 2-lane.
  *
+ * Also drives the IMX290 (compatible "sony,imx290"): same registers, the
+ * IMX462 adds one setting (0x3011). The compatible picks the sensor name
+ * that rkaiq sees, and so the IQ file (imx462_* or imx290_*).
+ *
  * Builds against the Rockchip 5.10 and 6.1 BSP kernels.
  */
 
@@ -18,6 +22,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/of_device.h>
 #include <linux/of_graph.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_runtime.h>
@@ -189,11 +194,19 @@ struct imx462 {
 	const char		*module_facing;
 	const char		*module_name;
 	const char		*len_name;
+	const struct imx462_model *model;
 };
 
 #define to_imx462(sd) container_of(sd, struct imx462, subdev)
 
-/* common settings, mainline imx290.c: global + IMX462 model settings */
+struct imx462_model {
+	const char *name;		/* sensor name for rkaiq (IQ file) */
+	bool reg3011;			/* IMX462: 0x3011 = 0x02 */
+};
+static const struct imx462_model model_imx462 = { "imx462", true };
+static const struct imx462_model model_imx290 = { "imx290", false };
+
+/* common settings, mainline imx290.c: global + model settings */
 static const struct regval imx462_common_regs[] = {
 	{0x303a, 12},		/* WINWV_OB */
 	{0x3040, 0x00},		/* WINPH */
@@ -207,10 +220,8 @@ static const struct regval imx462_common_regs[] = {
 	{0x304b, 0x0a},		/* XSOUTSEL: XVS, XHS out */
 	{0x3012, 0x64},
 	{0x3013, 0x00},
-	/* IMX462 */
 	{0x300f, 0x00},
 	{0x3010, 0x21},
-	{0x3011, 0x02},
 	{0x3016, 0x09},
 	{0x3070, 0x02},
 	{0x3071, 0x11},
@@ -550,7 +561,7 @@ static void imx462_get_module_inf(struct imx462 *imx462,
 				  struct rkmodule_inf *inf)
 {
 	memset(inf, 0, sizeof(*inf));
-	strscpy(inf->base.sensor, IMX462_NAME, sizeof(inf->base.sensor));
+	strscpy(inf->base.sensor, imx462->model->name, sizeof(inf->base.sensor));
 	strscpy(inf->base.module, imx462->module_name, sizeof(inf->base.module));
 	strscpy(inf->base.lens, imx462->len_name, sizeof(inf->base.lens));
 }
@@ -700,6 +711,8 @@ static int __imx462_start_stream(struct imx462 *imx462)
 		return ret;
 
 	ret = imx462_write_array(client, imx462_common_regs);
+	if (imx462->model->reg3011)
+		ret = ret ?: imx462_write_reg(client, 0x3011, 0x02);
 	ret = ret ?: imx462_write_clock(imx462, mode);
 	ret = ret ?: imx462_write_reg(client, REG_PHY_LANE_NUM, imx462->nlanes - 1);
 	ret = ret ?: imx462_write_reg(client, REG_CSI_LANE_MODE, imx462->nlanes - 1);
@@ -1113,6 +1126,10 @@ static int imx462_probe(struct i2c_client *client,
 		return -ENOMEM;
 	imx462->client = client;
 	imx462->hcg = hcg;
+	imx462->model = of_device_get_match_data(dev);
+	if (!imx462->model)
+		imx462->model = &model_imx462;
+	dev_info(dev, "sensor: %s\n", imx462->model->name);
 
 	ret = of_property_read_u32(node, RKMODULE_CAMERA_MODULE_INDEX,
 				   &imx462->module_index);
@@ -1203,7 +1220,7 @@ static int imx462_probe(struct i2c_client *client,
 	memset(facing, 0, sizeof(facing));
 	facing[0] = strcmp(imx462->module_facing, "back") == 0 ? 'b' : 'f';
 	snprintf(sd->name, sizeof(sd->name), "m%02d_%s_%s %s",
-		 imx462->module_index, facing, IMX462_NAME, dev_name(sd->dev));
+		 imx462->module_index, facing, imx462->model->name, dev_name(sd->dev));
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 13, 0)
 	ret = v4l2_async_register_subdev_sensor(sd);
 #else
@@ -1266,13 +1283,15 @@ static int imx462_remove(struct i2c_client *client)
 #endif
 
 static const struct of_device_id imx462_of_match[] = {
-	{ .compatible = "sony,imx462" },
+	{ .compatible = "sony,imx462", .data = &model_imx462 },
+	{ .compatible = "sony,imx290", .data = &model_imx290 },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, imx462_of_match);
 
 static const struct i2c_device_id imx462_match_id[] = {
 	{ "sony,imx462", 0 },
+	{ "sony,imx290", 0 },
 	{ },
 };
 MODULE_DEVICE_TABLE(i2c, imx462_match_id);
@@ -1290,5 +1309,5 @@ static struct i2c_driver imx462_i2c_driver = {
 
 module_i2c_driver(imx462_i2c_driver);
 
-MODULE_DESCRIPTION("Sony IMX462 sensor driver for Rockchip ISP");
+MODULE_DESCRIPTION("Sony IMX462 / IMX290 sensor driver for Rockchip ISP");
 MODULE_LICENSE("GPL v2");

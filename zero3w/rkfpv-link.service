@@ -1,0 +1,14 @@
+[Unit]
+Description=rkfpv radio link (wfb-ng)
+After=network.target systemd-modules-load.service
+# fpv mode debug: no radio at boot
+ConditionPathExists=!/userdata/fpv.off
+
+[Service]
+ExecStart=/usr/bin/fpv-air link-run
+ExecStopPost=-/usr/bin/wfb.sh stop
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

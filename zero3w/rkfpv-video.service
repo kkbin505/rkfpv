@@ -1,0 +1,16 @@
+[Unit]
+Description=rkfpv video (camera -> rkcam H.265 -> RTP)
+After=rkaiq_3A.service systemd-modules-load.service
+Wants=rkaiq_3A.service
+ConditionPathExists=!/userdata/fpv.off
+
+[Service]
+# rkaiq_3A needs a moment after the camera driver probes
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/bin/fpv-air video-run
+# rkcam exits 3 when the camera stalls: start the pipeline again
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

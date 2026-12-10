@@ -22,6 +22,7 @@ Everything in this folder is **GPL-2.0** (see `LICENSE`), unlike the rest of rkf
 | 1920×1080 RAW10 | 445.5 MHz | 60 | full sensor |
 | 1280×720 RAW10 | 297 MHz | 60 | a window of the sensor: **narrower view** than 1080p. For a wide 720p picture, use 1080p and let the ISP scale |
 
+- **IMX290:** the same driver handles it (compatible `sony,imx290`, overlay `radxa-zero3-imx290.dts`). The two sensors share the register map; the IMX462 adds one setting (0x3011). The compatible decides the sensor name that rkaiq sees, so an IMX290 needs its own IQ file, `/etc/iqfiles/imx290_IMX290-2L_default.json`. Enable only one of the two overlays: on rkfpv, `fpv set camera imx290` switches them.
 - **Lower frame rates** come from vblank (VMAX), which rkaiq sets.
 - **`hcg=1`** (module parameter) starts in high conversion gain, which is better in the dark. rkaiq can also switch it with `RKMODULE_SET_CONVERSION_GAIN`.
 - **`slow=1`** (module parameter, 2 lanes only) selects the sensor's 30 fps output mode: half the MIPI lane rate (891 → 445.5 Mbit/s per lane at 1080p), 30 fps max. Use it when rkisp logs "MIPI error" with a long or adapted ribbon cable. On the Radxa ZERO 3W a 15→22-pin cable that worked with the IMX219 gave MIPI errors at 60 fps; a different cable fixed it at full rate.

@@ -1,0 +1,152 @@
+#!/bin/sh
+# Install rkfpv on a Radxa ZERO 3W (Radxa OS / Debian bookworm). Run on the
+# board, as root, from the unpacked package (zero3w/mkpkg.sh on the PC):
+#
+#   sudo ./install.sh              install or update
+#   sudo ./install.sh --rollback   put back what the first install replaced
+#
+# What it does:
+#   - backs up everything it replaces to /userdata/zero3w-backup/ (first
+#     install only, so a rollback always returns to the pre-rkfpv state)
+#   - /usr/bin: fpv, fpv-air, wfb.sh, rkcam, fpvd, dvrhttpd
+#   - /etc/fpv/defaults, /etc/fpv/version (board=zero3w)
+#   - /etc/rkfpv.conf and /etc/wfb.yaml only if missing: from the defaults,
+#     plus the old test kit's /opt/rkfpv-air/air.conf values when it exists
+#   - systemd: rkfpv-link + rkfpv-video enabled, the test kit's
+#     rkfpv-air.service disabled (kept installed)
+#   - /etc/sudoers.d/rkfpv-fpv: `sudo -n /usr/bin/fpv` without a password,
+#     so `adb shell fpv set ...` (configurator) can write the settings
+#   - camera driver and overlays when the package has them (imx462.ko for
+#     this kernel; radxa-zero3-imx290.dtbo is added disabled)
+set -e
+cd "$(dirname "$0")"
+
+BK=/userdata/zero3w-backup
+KVER=$(uname -r)
+DTBO=/boot/dtbo
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run as root (sudo)"
+grep -qa "ZERO 3" /proc/device-tree/model 2>/dev/null || die "not a Radxa ZERO 3 board ($(tr -d '\0' < /proc/device-tree/model 2>/dev/null))"
+
+BINS="fpv fpv-air wfb.sh rkcam fpvd dvrhttpd"
+UNITS="rkfpv-link.service rkfpv-video.service"
+
+if [ "$1" = --rollback ]; then
+	[ -f "$BK/manifest" ] || die "no backup in $BK"
+	systemctl disable --now rkfpv-video rkfpv-link 2>/dev/null || true
+	while read -r f; do
+		if [ -e "$BK/files$f" ]; then cp -a "$BK/files$f" "$f"
+		else rm -f "$f"; fi
+	done < "$BK/manifest"
+	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
+	systemctl daemon-reload
+	[ -f "$BK/rkfpv-air.enabled" ] && systemctl enable rkfpv-air
+	depmod -a
+	echo "rolled back from $BK; reboot to finish"
+	exit 0
+fi
+
+for f in $BINS rkfpv.conf wfb.yaml $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
+
+# 1. backup (first install only)
+targets=
+for b in $BINS; do targets="$targets /usr/bin/$b"; done
+targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/defaults/rkfpv.conf
+	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
+	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
+	$DTBO/radxa-zero3-imx462.dtbo $DTBO/radxa-zero3-imx462.dtbo.disabled
+	$DTBO/radxa-zero3-imx290.dtbo $DTBO/radxa-zero3-imx290.dtbo.disabled"
+for m in /lib/modules/$KVER/extra/imx462.ko /lib/modules/$KVER/updates/imx462.ko; do
+	targets="$targets $m"
+done
+if [ ! -f "$BK/manifest" ]; then
+	mkdir -p "$BK/files"
+	for f in $targets; do
+		echo "$f" >> "$BK/manifest"
+		[ -e "$f" ] && { mkdir -p "$BK/files$(dirname "$f")"; cp -a "$f" "$BK/files$f"; }
+	done
+	systemctl is-enabled -q rkfpv-air 2>/dev/null && touch "$BK/rkfpv-air.enabled"
+	# the rollback works without the package
+	cp "$0" "$BK/install.sh"
+	echo "backup: $BK (rollback: sudo sh $BK/install.sh --rollback)"
+fi
+
+# 2. programs and defaults
+systemctl stop rkfpv-video rkfpv-link 2>/dev/null || true
+systemctl stop rkfpv-air 2>/dev/null || true
+for b in $BINS; do install -m 755 "$b" /usr/bin/; done
+mkdir -p /etc/fpv/defaults /etc/fpv/plugins.d /userdata/log
+install -m 644 rkfpv.conf wfb.yaml /etc/fpv/defaults/
+{
+	grep -E '^(version|built|rkfpv_commit)=' VERSION 2>/dev/null || true
+	echo "board=zero3w"
+	echo "installed=zero3w-install $(date '+%F %T')"
+} > /etc/fpv/version
+
+# 3. settings: keep the user's; a first install takes the test kit's values
+fresh=0
+[ -f /etc/rkfpv.conf ] || { cp rkfpv.conf /etc/rkfpv.conf; fresh=1; }
+[ -f /etc/wfb.yaml ] || { cp wfb.yaml /etc/wfb.yaml; fresh=1; }
+if [ $fresh = 1 ] && [ -f /opt/rkfpv-air/air.conf ]; then
+	echo "taking the settings of /opt/rkfpv-air/air.conf"
+	A=$(sh -c '. /opt/rkfpv-air/air.conf; set -- \
+		channel "$CHANNEL" width "$WIDTH" mcs_index "$MCS" fec_k "$FEC_K" fec_n "$FEC_N" \
+		stbc "$STBC" ldpc "$LDPC" link_id "$LINK_ID" bitrate "$BITRATE" gop "$GOP" \
+		txpower_8812au "$TXPOWER_8812AU" txpower_8812cu "$TXPOWER_8812CU" \
+		size "${WIDTH_PX}x$HEIGHT_PX" fps "$FPS" pkt_size "$RTP_MTU"
+		[ "$ROTATE" = 180 ] && set -- "$@" mirror 1 flip 1
+		while [ $# -ge 2 ]; do
+			case "$2" in ""|x) ;; *) printf "%s %s " "$1" "$2" ;; esac
+			shift 2
+		done')
+	# one key at a time: a value fpv refuses is reported and skipped
+	set -- $A
+	while [ $# -ge 2 ]; do
+		FPV_INIT=/bin/true /usr/bin/fpv set "$1" "$2" > /dev/null 2>&1 ||
+			echo "  $1 = $2: not taken ($(FPV_INIT=/bin/true /usr/bin/fpv set "$1" "$2" 2>&1 | tail -1))"
+		shift 2
+	done
+fi
+
+# 4. sudo rule for fpv (adb's shell user is not root)
+printf '# rkfpv: adb shell / configurator run `fpv` as root (it validates every value)\nALL ALL=(root) NOPASSWD: /usr/bin/fpv\n' > /etc/sudoers.d/rkfpv-fpv.tmp
+chmod 440 /etc/sudoers.d/rkfpv-fpv.tmp
+if visudo -cf /etc/sudoers.d/rkfpv-fpv.tmp > /dev/null; then
+	mv -f /etc/sudoers.d/rkfpv-fpv.tmp /etc/sudoers.d/rkfpv-fpv
+else
+	rm -f /etc/sudoers.d/rkfpv-fpv.tmp; echo "warning: sudo rule not installed"
+fi
+
+# 5. camera driver and overlays (only what the package carries)
+if [ -f imx462.ko ]; then
+	if modinfo -F vermagic imx462.ko | grep -q "^$KVER "; then
+		d=/lib/modules/$KVER/extra
+		[ -f /lib/modules/$KVER/updates/imx462.ko ] && d=/lib/modules/$KVER/updates
+		install -m 644 imx462.ko "$d/"
+		depmod -a
+		echo "camera driver: $d/imx462.ko (imx462 + imx290)"
+	else
+		echo "warning: imx462.ko is not for kernel $KVER: driver not updated"
+	fi
+fi
+for o in imx462 imx290; do
+	[ -f radxa-zero3-$o.dtbo ] || continue
+	if [ -f $DTBO/radxa-zero3-$o.dtbo ]; then
+		install -m 644 radxa-zero3-$o.dtbo $DTBO/
+	else
+		# a new overlay stays disabled until `fpv set camera` picks it
+		install -m 644 radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled
+	fi
+done
+
+# 6. services
+install -m 644 $UNITS /etc/systemd/system/
+systemctl daemon-reload
+systemctl disable rkfpv-air 2>/dev/null || true
+systemctl enable rkfpv-link rkfpv-video
+systemctl start rkfpv-link rkfpv-video
+
+echo
+echo "installed. Check: fpv status / fpv log fpv / journalctl -u rkfpv-video"
+echo "rollback: sudo sh $BK/install.sh --rollback"

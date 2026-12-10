@@ -1,5 +1,6 @@
 #!/bin/sh
-# wfb-ng video TX for rkfpv on Luckfox firmware.
+# wfb-ng video TX for rkfpv: Luckfox firmware (busybox) and Debian (Radxa
+# ZERO 3W: modprobe, NetworkManager, no ifconfig / usleep).
 # Trimmed from OpenIPC's /usr/bin/wifibroadcast: no majestic, no cli.
 # Derived from OpenIPC (MIT, Copyright (c) 2021 OpenIPC); see THIRD_PARTY_NOTICES.md.
 # wfb_tx reads RTP from UDP $video_port (rkfpv sends there) instead of the
@@ -22,6 +23,36 @@ lock_dir=/var/run/wfb.lock
 
 log() { echo "$1" | logger -s -t wfb; }
 
+# nap <microseconds>: busybox usleep, else sleep with a fraction (Debian)
+if command -v usleep > /dev/null 2>&1; then
+	nap() { usleep "$1"; }
+else
+	nap() { sleep "$(($1 / 1000000)).$(printf %06d $(($1 % 1000000)))"; }
+fi
+
+# the driver's module: Luckfox images ship <driver>.ko in $ko_dir; Debian
+# has it under /lib/modules, the 8812AU one as 88XXau_wfb (svpcom's build)
+mod_name() {
+	for m in "$1" "${1}_wfb"; do
+		grep -q "^$m " /proc/modules && { echo "$m"; return 0; }
+	done
+	[ -f "$ko_dir/$1.ko" ] && { echo "$1"; return 0; }
+	for m in "$1" "${1}_wfb"; do
+		modprobe -n "$m" 2> /dev/null && { echo "$m"; return 0; }
+	done
+	return 1
+}
+mod_loaded() { grep -Eq "^$1(_wfb)? " /proc/modules; }
+
+link_up() {
+	if command -v ifconfig > /dev/null 2>&1; then ifconfig "$wfb_dev" up
+	else ip link set "$wfb_dev" up; fi
+}
+link_down() {
+	if command -v ifconfig > /dev/null 2>&1; then ifconfig "$wfb_dev" down
+	else ip link set "$wfb_dev" down; fi
+}
+
 # lock: wait up to 30 s; a lock left by a process that is gone is taken over
 lock() {
 	i=0
@@ -32,7 +63,7 @@ lock() {
 			continue
 		fi
 		[ $i -ge 300 ] && { log "lock: $lock_dir held by ${p:-?} for 30 s, going ahead"; break; }
-		usleep 100000
+		nap 100000
 		i=$((i + 1))
 	done
 	mkdir -p "$lock_dir"
@@ -100,7 +131,7 @@ load_modules() {
 	while [ $i -lt 50 ]; do
 		detect_driver
 		[ -n "$driver" ] && break
-		usleep 200000
+		nap 200000
 		i=$((i + 1))
 	done
 	if [ -z "$driver" ]; then
@@ -111,7 +142,7 @@ load_modules() {
 	[ -e /sys/class/net/"$wfb_dev" ] && return 0
 	# driver already loaded (the card dropped off USB and came back): it
 	# binds the card again by itself, only wait for wlan0
-	if grep -q "^$driver " /proc/modules; then
+	if mod_loaded "$driver"; then
 		wait_dev && return 0
 		log "$wfb_dev did not appear"
 		return 1
@@ -121,7 +152,12 @@ load_modules() {
 	# (88XXau has no MaxTxBufLen parameter)
 	opts=""
 	[ "$driver" != 88XXau ] && opts="rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 MaxTxBufLen=32"
-	insmod "$ko_dir/$driver.ko" $opts || return 1
+	if [ -f "$ko_dir/$driver.ko" ]; then
+		insmod "$ko_dir/$driver.ko" $opts || return 1
+	else
+		m=$(mod_name "$driver") || { log "no module for $driver"; return 1; }
+		modprobe "$m" $opts || return 1
+	fi
 	wait_dev && return 0
 	log "$wfb_dev did not appear"
 	return 1
@@ -132,7 +168,7 @@ wait_dev() {
 	i=0
 	while [ $i -lt 25 ]; do
 		[ -e /sys/class/net/"$wfb_dev" ] && return 0
-		usleep 200000
+		nap 200000
 		i=$((i + 1))
 	done
 	return 1
@@ -164,8 +200,14 @@ set_txpower() {
 # A channel the driver refuses leaves the card on its previous channel (the
 # hotspot's, or the driver's default): never transmit there.
 load_interface() {
-	ifconfig "$wfb_dev" up || { log "$wfb_dev: cannot bring it up"; return 1; }
-	iw "$wfb_dev" set monitor none || log "$wfb_dev: monitor mode flags not set"
+	# NetworkManager (Debian) would take the card back into managed mode
+	command -v nmcli > /dev/null 2>&1 && nmcli dev set "$wfb_dev" managed no 2> /dev/null
+	link_up || { log "$wfb_dev: cannot bring it up"; return 1; }
+	if ! iw "$wfb_dev" set monitor none; then
+		# some drivers change the type only while the interface is down
+		link_down; iw "$wfb_dev" set monitor none || log "$wfb_dev: monitor mode flags not set"
+		link_up || { log "$wfb_dev: cannot bring it up"; return 1; }
+	fi
 	[ "$width" = "40" ] && ht=HT40+ || ht=HT20
 	if ! iw "$wfb_dev" set channel "$channel" "$ht"; then
 		log "ERROR: $wfb_dev refused channel '$channel' $ht: link not started (check channel / width in /etc/wfb.yaml)"
@@ -248,7 +290,7 @@ start_osd_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}"
 	killall -q mavbridge
-	n=0; while pidof mavbridge > /dev/null && [ $n -lt 20 ]; do usleep 100000; n=$((n + 1)); done
+	n=0; while pidof mavbridge > /dev/null && [ $n -lt 20 ]; do nap 100000; n=$((n + 1)); done
 	start_mavbridge
 }
 
@@ -279,7 +321,7 @@ detect() {
 	while [ $i -lt $n ]; do
 		detect_driver
 		[ -n "$driver" ] && { echo "$driver"; return 0; }
-		usleep 200000
+		nap 200000
 		i=$((i + 1))
 	done
 	return 1
@@ -288,7 +330,7 @@ detect() {
 # driver of the adapter that is already up (for `txpower`)
 loaded_driver() {
 	for m in 88XXau 88x2cu 8812eu; do
-		grep -q "^$m " /proc/modules && { driver=$m; return 0; }
+		mod_loaded "$m" && { driver=$m; return 0; }
 	done
 	return 1
 }

@@ -1,0 +1,197 @@
+#!/bin/sh
+# fpv-air: rkfpv's service script on the Radxa ZERO 3W (Debian, systemd).
+# The counterpart of S99fpv on the Luckfox boards: `fpv` calls the same
+# verbs, two systemd units run the long-lived parts.
+#
+#   fpv-air start | stop                 both units
+#   fpv-air restart-video | restart-link | restart-all
+#   fpv-air camera-sync                  boot overlay for the `camera` setting
+#   fpv-air video-run                    rkfpv-video.service: camera setup, rkcam
+#   fpv-air link-run                     rkfpv-link.service: radio up, then
+#                                        restart it when the WiFi card drops off USB
+#
+# Boot mode: `fpv mode debug` (/userdata/fpv.off) keeps both units from
+# starting (ConditionPathExists in the units).
+
+R=${FPV_ROOT:-}
+LOGDIR=$R/userdata/log
+LOG=$LOGDIR/fpv.log
+FPV=${FPV_CMD:-$R/usr/bin/fpv}
+WFB=${FPV_WFB:-$R/usr/bin/wfb.sh}
+RKCAM=${FPV_RKCAM:-$R/usr/bin/rkcam}
+CONF=$R/etc/rkfpv.conf
+DTBO=$R/boot/dtbo
+EXTLINUX=$R/boot/extlinux/extlinux.conf
+MEDIA="media-ctl -d /dev/media0"
+
+log() {
+	mkdir -p "$LOGDIR"
+	echo "$(date '+%F %T') fpv-air: $1" >> "$LOG"
+	echo "fpv-air: $1" >&2
+}
+val() { "$FPV" get "$1" 2>/dev/null | sed -n "s/^$1 = //p"; }
+
+# ---------------------------------------------------------------- camera
+
+# A sensor driver loaded as a module (imx462.ko) can come up after the ISP
+# stopped waiting for cameras ("clear unready subdev"); it is then never
+# linked. Re-probe D-PHY and ISP once to pick it up.
+cam_attach() {
+	$MEDIA -p 2>/dev/null | grep -q "entity [0-9]*: m0[0-9]_" && return 0
+	ls /sys/bus/i2c/drivers/imx462/ 2>/dev/null | grep -q "^[0-9]" || return 0
+	P=/sys/bus/platform/drivers
+	systemctl stop rkaiq_3A 2>/dev/null
+	echo rkisp-vir0 > $P/rkisp/unbind
+	echo csi2-dphy0 > $P/rockchip-csi2-dphy/unbind
+	sleep 1
+	echo csi2-dphy0 > $P/rockchip-csi2-dphy/bind
+	echo rkisp-vir0 > $P/rkisp/bind
+	sleep 2
+	systemctl start rkaiq_3A 2>/dev/null
+	sleep 2
+	log "camera attached to the ISP after a late driver load"
+}
+
+sensor_entity() {
+	$MEDIA -p 2>/dev/null | sed -n 's/^- entity [0-9]*: \(m0[0-9]_[a-z]_[a-z0-9]* [0-9a-f-]*\) .*/\1/p' | head -1
+}
+
+# Full 1920x1080 readout; the ISP output is cropped to the encoded aspect
+# ratio (centred, multiple of 8) and scaled by the main path to size.
+sensor_mode() {
+	ent=$(sensor_entity)
+	[ -n "$ent" ] || { log "no camera in the media graph (overlay? fpv get camera)"; return 1; }
+	mode=1920x1080; sw=1920; sh=1080
+	size=$(val size); ew=${size%x*}; eh=${size#*x}
+	cw=$sw; ch=$((sw * eh / ew / 8 * 8))
+	[ "$ch" -gt "$sh" ] && { ch=$sh; cw=$((sh * ew / eh / 8 * 8)); }
+	crop="($(((sw - cw) / 2)),$(((sh - ch) / 2)))/${cw}x$ch"
+	if $MEDIA -p | grep -A4 "entity.*$ent" | grep -qE "/$mode[ @]" &&
+		$MEDIA -p | grep -A8 "entity.*rkisp-isp-subdev" | grep -qF "crop:$crop"; then
+		return 0
+	fi
+	bus=$($MEDIA -p | grep -A4 "entity.*$ent" | sed -n 's/.*\[fmt:\([A-Z0-9_]*\)\/.*/\1/p' | head -1)
+	$MEDIA --set-v4l2 "\"$ent\":0[fmt:$bus/$mode]"
+	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":0[fmt:$bus/$mode]"
+	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":0[crop:(0,0)/$mode]"
+	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":2[fmt:YUYV8_2X8/$mode]"
+	$MEDIA --set-v4l2 "\"rkisp-isp-subdev\":2[crop:$crop]"
+	# rkaiq reads the sensor format when it starts
+	systemctl restart rkaiq_3A 2>/dev/null
+	sleep 2
+	log "sensor $mode, ISP crop $crop"
+}
+
+# mirror / flip in the sensor's readout (no cost; both = rotate 180)
+sensor_flip() {
+	node=$($MEDIA -p 2>/dev/null | grep -A3 "entity [0-9]*: m0[0-9]_" | sed -n 's/.*device node name //p' | head -1)
+	[ -n "$node" ] || return 0
+	v4l2-ctl -d "$node" -c "horizontal_flip=$(val mirror),vertical_flip=$(val flip)" 2>/dev/null ||
+		log "mirror / flip not set"
+}
+
+video_run() {
+	mkdir -p "$LOGDIR"
+	# the previous run's log stays one start back (fpv log rkfpv-prev)
+	[ -f "$LOGDIR/rkfpv.log" ] && mv -f "$LOGDIR/rkfpv.log" "$LOGDIR/rkfpv.prev.log"
+	cam_attach
+	sensor_mode || exit 3
+	sensor_flip
+	log "video: $(val video_mode) ($(val size) at $(val fps) fps), $(val rc) $(val bitrate) kbit/s"
+	exec "$RKCAM" -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+}
+
+# ---------------------------------------------------------------- link
+
+alive() { [ -d "/proc/$1" ] && ! grep -q '^State:.*Z' "/proc/$1/status" 2>/dev/null; }
+
+# same checks as S99fpv's link supervisor
+link_ok() {
+	if [ -d /run/wfb.lock ]; then
+		{ read -r lp < /run/wfb.lock/pid; } 2>/dev/null || return 0
+		[ -n "$lp" ] && kill -0 "$lp" 2>/dev/null && return 0
+	fi
+	d=/sys/class/net/wlan0
+	t=; ix=; want=; vp=
+	{ read -r t < "$d/type"; } 2>/dev/null
+	if [ -z "$t" ]; then why="WiFi card gone from USB"; return 1; fi
+	{ read -r ix < "$d/ifindex"; read -r want < /run/wfb_ifindex; } 2>/dev/null
+	if [ -n "$want" ] && [ "$ix" != "$want" ]; then why="WiFi card came back on USB as a new wlan0"; return 1; fi
+	if [ "$t" != 803 ]; then why="wlan0 not in monitor mode"; return 1; fi
+	{ read -r vp < /run/wfb_video.pid; } 2>/dev/null
+	if [ -z "$vp" ] || ! alive "$vp"; then why="video wfb_tx not running"; return 1; fi
+	return 0
+}
+
+# radio up, then keep it up (the unit's main process; stopping the unit
+# stops wfb_tx / wfb_rx with it)
+link_run() {
+	rm -f /tmp/link_restarts
+	tries=0
+	until "$WFB" start; do
+		tries=$((tries + 1))
+		[ $tries -eq 1 ] && log "link: radio did not start (WiFi card?), trying again"
+		[ $tries -lt 5 ] && sleep 2 || sleep 10
+	done
+	log "link: radio up"
+	bad=0; tries=0; restarts=0
+	while :; do
+		sleep 0.5
+		if link_ok; then bad=0; tries=0; continue; fi
+		bad=$((bad + 1))
+		[ $bad -ge 2 ] || continue
+		[ $tries -eq 0 ] && log "link: $why: restarting the radio"
+		tries=$((tries + 1))
+		if "$WFB" start > /dev/null 2>&1; then
+			restarts=$((restarts + 1))
+			echo "$restarts" > /tmp/link_restarts
+			log "link: radio running again (try $tries, restart $restarts since boot)"
+			bad=0; tries=0
+		else
+			[ $tries -eq 1 ] || [ $((tries % 10)) -eq 0 ] &&
+				log "link: radio restart failed (try $tries), trying again"
+			[ $tries -lt 5 ] && sleep 1 || sleep 5
+		fi
+	done
+}
+
+# ---------------------------------------------------------------- boot overlay
+
+# The camera module is a device-tree overlay. Enable radxa-zero3-<camera>.dtbo,
+# disable the other one (both claim i2c2 0x1a and csi2_dphy0), and point
+# extlinux.conf at it. extlinux.conf is backed up first.
+camera_sync() {
+	cam=$(val camera)
+	case "$cam" in imx462|imx290) ;; *) log "camera-sync: unknown camera '$cam'"; return 1 ;; esac
+	want=radxa-zero3-$cam.dtbo
+	if [ ! -f "$DTBO/$want" ] && [ ! -f "$DTBO/$want.disabled" ]; then
+		log "camera-sync: $DTBO/$want missing (zero3w/install.sh installs both overlays)"
+		return 1
+	fi
+	grep -Eq 'radxa-zero3-imx(462|290)\.dtbo' "$EXTLINUX" 2>/dev/null || {
+		log "camera-sync: no imx462 / imx290 overlay in $EXTLINUX: not changed"
+		return 1
+	}
+	for o in imx462 imx290; do
+		[ "$o" = "$cam" ] && continue
+		[ -f "$DTBO/radxa-zero3-$o.dtbo" ] && mv -f "$DTBO/radxa-zero3-$o.dtbo" "$DTBO/radxa-zero3-$o.dtbo.disabled"
+	done
+	[ -f "$DTBO/$want" ] || mv -f "$DTBO/$want.disabled" "$DTBO/$want"
+	cp -p "$EXTLINUX" "$EXTLINUX.fpv-bak"
+	sed -E "s#radxa-zero3-imx(462|290)\.dtbo#$want#g" "$EXTLINUX.fpv-bak" > "$EXTLINUX.tmp" &&
+		mv -f "$EXTLINUX.tmp" "$EXTLINUX" || { log "camera-sync: cannot write $EXTLINUX"; return 1; }
+	sync
+	log "camera-sync: $want at the next boot"
+}
+
+case "$1" in
+	start) systemctl start rkfpv-link rkfpv-video ;;
+	stop) systemctl stop rkfpv-video rkfpv-link ;;
+	restart-video) systemctl restart rkfpv-video ;;
+	restart-link) systemctl restart rkfpv-link ;;
+	restart-all) systemctl restart rkfpv-link rkfpv-video ;;
+	camera-sync) camera_sync ;;
+	video-run) video_run ;;
+	link-run) link_run ;;
+	*) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

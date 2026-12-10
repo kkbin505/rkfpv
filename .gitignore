@@ -8,3 +8,4 @@ __pycache__/
 *.key
 /gs/build/
 /release/
+/build-z3w/

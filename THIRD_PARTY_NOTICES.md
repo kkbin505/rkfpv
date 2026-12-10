@@ -86,7 +86,7 @@ Everything under `rk356x/imx462/` is under **GPL-2.0**, not MIT. It has its own 
 | File | Derived from | License |
 |---|---|---|
 | `imx462.c` | Rockchip's `drivers/media/i2c/imx327.c` (Copyright (C) 2020 Rockchip Electronics Co., Ltd.) and the mainline Linux `drivers/media/i2c/imx290.c` (Copyright (C) 2019 FRAMOS GmbH, Copyright (C) 2019 Linaro Ltd.; IMX462 settings from Raspberry Pi) | GPL-2.0 |
-| `radxa-zero3-imx462.dts` | `radxa-zero3-rpi-camera-v2.dts` from radxa-pkg/radxa-overlays | GPL-2.0 |
+| `radxa-zero3-imx462.dts`, `radxa-zero3-imx290.dts` | `radxa-zero3-rpi-camera-v2.dts` from radxa-pkg/radxa-overlays | GPL-2.0 |
 | `Makefile`, `install.sh`, `check.sh`, `README.md` | written for rkfpv, GPL-2.0 like the rest of the folder | GPL-2.0 |
 
 ## Downloaded at build time (not in this repository)

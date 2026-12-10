@@ -84,6 +84,45 @@ build/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build
 build:
 	mkdir -p build
 
+# ---- Radxa ZERO 3W (RK3566, Debian bookworm arm64): make zero3w ----
+# Z3W_SYSROOT: a Debian bookworm arm64 sysroot (libc6-dev; glibc 2.36, so
+#   the binaries run on Radxa OS: a newer glibc's headers pull in
+#   GLIBC_2.38 symbols such as __isoc23_strtol).
+# Z3W_MPP: Rockchip MPP headers (inc/) and an aarch64 librockchip_mpp.so to
+#   link against; default: OpenIPC sbc-groundstations' Buildroot output for
+#   radxa_zero3. On the board the library is Radxa OS's
+#   /usr/lib/aarch64-linux-gnu/librockchip_mpp.so.1.
+Z3W_OUT    ?= $(abspath $(CURDIR)/../openipc/sbc-groundstations/output/radxa_zero3_defconfig)
+Z3W_CROSS  ?= $(Z3W_OUT)/host/bin/aarch64-none-linux-gnu-
+Z3W_SYSROOT ?= $(HOME)/rkfpv-card-backup/radxa-zero3w-cli/xbuild/sysroot
+Z3W_MPP_INC ?= $(firstword $(wildcard $(Z3W_OUT)/build/rockchip-mpp-*/inc))
+Z3W_MPP_LIB ?= $(Z3W_OUT)/host/aarch64-buildroot-linux-gnu/sysroot/usr/lib
+# Debian multiarch layout: headers, crt files and libs under aarch64-linux-gnu/
+Z3W_MA     := aarch64-linux-gnu
+Z3W_CC     := $(Z3W_CROSS)gcc --sysroot=$(Z3W_SYSROOT) -isystem $(Z3W_SYSROOT)/usr/include/$(Z3W_MA) \
+	      -B$(Z3W_SYSROOT)/usr/lib/$(Z3W_MA) -L$(Z3W_SYSROOT)/usr/lib/$(Z3W_MA) -L$(Z3W_SYSROOT)/lib/$(Z3W_MA)
+Z3W_CFLAGS := $(LFS) -O2 -g -std=gnu99 -Wall -Wextra -Wno-unused-parameter
+
+zero3w: build-z3w/rkcam build-z3w/fpvd build-z3w/dvrhttpd
+
+build-z3w:
+	mkdir -p build-z3w
+
+# <rockchip/rk_mpi.h> as installed: the MPP source tree's inc/ has no prefix
+build-z3w/inc/rockchip: | build-z3w
+	@[ -d "$(Z3W_MPP_INC)" ] || { echo "Z3W_MPP_INC: no MPP headers ($(Z3W_MPP_INC))"; exit 1; }
+	mkdir -p build-z3w/inc && ln -sfn $(Z3W_MPP_INC) $@
+
+build-z3w/rkcam: src/rkcam.c src/config.c src/config.h src/rtp_h265.c src/rtp_h265.h | build-z3w/inc/rockchip
+	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc -o $@ src/rkcam.c src/config.c src/rtp_h265.c \
+		-L$(Z3W_MPP_LIB) -Wl,--allow-shlib-undefined -lrockchip_mpp
+
+build-z3w/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-z3w
+	$(Z3W_CC) $(Z3W_CFLAGS) -o $@ src/fpvd.c src/fpvcmd.c
+
+build-z3w/dvrhttpd: src/dvrhttpd.c src/fpvcmd.c src/fpvcmd.h | build-z3w
+	$(Z3W_CC) $(Z3W_CFLAGS) -o $@ src/dvrhttpd.c src/fpvcmd.c
+
 # ---- host tests ----
 build-host:
 	mkdir -p build-host
@@ -152,6 +191,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
 	./build-host/test_config files/rkfpv.conf
+	./build-host/test_config zero3w/rkfpv.conf
 	./build-host/test_osd build-host/osd.pgm > /dev/null && echo "osd drawing ok"
 	./build-host/test_osd_ext > build-host/osd_ext.log || { cat build-host/osd_ext.log; exit 1; }; tail -1 build-host/osd_ext.log
 	test/check_osd_default.sh build-host/test_osd files/fpv
@@ -174,4 +214,4 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 clean:
 	rm -rf build build-host
 
-.PHONY: all test clean
+.PHONY: all test clean zero3w
