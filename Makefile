@@ -40,7 +40,32 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/dvr.c src/dvr_rkmuxer.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/preview.c src/frametap.c
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
-all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump build/bootenv
+# ---- programs ----
+# COMMON_PROGS run on every board. Each has one source list; the same
+# template builds it for the Luckfox boards (armv7, build/) and the ZERO 3W
+# (aarch64, build-z3w/), and luckfox/mkoverlay.sh and zero3w/mkpkg.sh install
+# what `make print-common-progs` lists. A new program for all boards = add
+# it here with SRC_/DEP_; nothing per board (docs/porting.md).
+COMMON_PROGS := mavbridge fpvd dvrhttpd bblog bbsend ftdump
+SRC_mavbridge := src/mavbridge.c
+SRC_fpvd      := src/fpvd.c src/fpvcmd.c
+DEP_fpvd      := src/fpvcmd.h
+SRC_dvrhttpd  := src/dvrhttpd.c src/fpvcmd.c
+DEP_dvrhttpd  := src/fpvcmd.h
+SRC_bblog     := src/bblog.c src/bbdec.c
+DEP_bblog     := src/bbdec.h src/serial.h
+SRC_bbsend    := src/bbsend.c
+DEP_bbsend    := src/serial.h
+SRC_ftdump    := src/ftdump.c
+DEP_ftdump    := src/frametap.h
+# board-only: rkfpv (rockit) and bootenv (Luckfox boot env) here, rkcam
+# (MPP) in the ZERO 3W section
+LUCKFOX_CFLAGS := $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard
+
+all: build/rkfpv build/bootenv $(COMMON_PROGS:%=build/%)
+
+print-common-progs:
+	@echo $(COMMON_PROGS)
 
 # -MMD -MP: each object also depends on the headers it includes, so a
 # changed struct (config.h) rebuilds every file that uses it
@@ -52,37 +77,58 @@ build/%.o: src/%.c | build
 build/rkfpv: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-# no SDK libs needed
-build/mavbridge: src/mavbridge.c | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
-
-# Betaflight serial blackbox logger + its loopback test sender (no SDK libs)
-build/bblog: src/bblog.c src/bbdec.c src/bbdec.h src/serial.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/bblog.c src/bbdec.c
-
-build/bbsend: src/bbsend.c src/serial.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
-
 # simulated flight controller for the blackbox HIL test (test/bb_hil.sh); not in the image
 build/bbsim: test/bbsim.c src/serial.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $< -lm
+	$(CC) $(LUCKFOX_CFLAGS) -o $@ $< -lm
 
-# frame tap reader / test tool (no SDK libs)
-build/ftdump: src/ftdump.c src/frametap.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
-
-# boot env editor for the video memory pool (fpv pool; no SDK libs)
+# boot env editor for the video memory pool (fpv pool; Luckfox only)
 build/bootenv: src/bootenv.c | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
-
-build/dvrhttpd: src/dvrhttpd.c src/fpvcmd.c src/fpvcmd.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/dvrhttpd.c src/fpvcmd.c
-
-build/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build
-	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/fpvd.c src/fpvcmd.c
+	$(CC) $(LUCKFOX_CFLAGS) -o $@ $<
 
 build:
 	mkdir -p build
+
+# ---- Radxa ZERO 3W (RK3566, Debian bookworm arm64): make zero3w ----
+# Z3W_SYSROOT: a Debian bookworm arm64 sysroot (libc6-dev; glibc 2.36, so
+#   the binaries run on Radxa OS: a newer glibc's headers pull in
+#   GLIBC_2.38 symbols such as __isoc23_strtol).
+# Z3W_MPP: Rockchip MPP headers (inc/) and an aarch64 librockchip_mpp.so to
+#   link against; default: OpenIPC sbc-groundstations' Buildroot output for
+#   radxa_zero3. On the board the library is Radxa OS's
+#   /usr/lib/aarch64-linux-gnu/librockchip_mpp.so.1.
+Z3W_OUT    ?= $(abspath $(CURDIR)/../openipc/sbc-groundstations/output/radxa_zero3_defconfig)
+Z3W_CROSS  ?= $(Z3W_OUT)/host/bin/aarch64-none-linux-gnu-
+Z3W_SYSROOT ?= $(HOME)/rkfpv-card-backup/radxa-zero3w-cli/xbuild/sysroot
+Z3W_MPP_INC ?= $(firstword $(wildcard $(Z3W_OUT)/build/rockchip-mpp-*/inc))
+Z3W_MPP_LIB ?= $(Z3W_OUT)/host/aarch64-buildroot-linux-gnu/sysroot/usr/lib
+# Debian multiarch layout: headers, crt files and libs under aarch64-linux-gnu/
+Z3W_MA     := aarch64-linux-gnu
+Z3W_CC     := $(Z3W_CROSS)gcc --sysroot=$(Z3W_SYSROOT) -isystem $(Z3W_SYSROOT)/usr/include/$(Z3W_MA) \
+	      -B$(Z3W_SYSROOT)/usr/lib/$(Z3W_MA) -L$(Z3W_SYSROOT)/usr/lib/$(Z3W_MA) -L$(Z3W_SYSROOT)/lib/$(Z3W_MA)
+Z3W_CFLAGS := $(LFS) -O2 -g -std=gnu99 -Wall -Wextra -Wno-unused-parameter
+
+zero3w: build-z3w/rkcam $(COMMON_PROGS:%=build-z3w/%)
+
+build-z3w:
+	mkdir -p build-z3w
+
+# <rockchip/rk_mpi.h> as installed: the MPP source tree's inc/ has no prefix
+build-z3w/inc/rockchip: | build-z3w
+	@[ -d "$(Z3W_MPP_INC)" ] || { echo "Z3W_MPP_INC: no MPP headers ($(Z3W_MPP_INC))"; exit 1; }
+	mkdir -p build-z3w/inc && ln -sfn $(Z3W_MPP_INC) $@
+
+build-z3w/rkcam: src/rkcam.c src/config.c src/config.h src/rtp_h265.c src/rtp_h265.h | build-z3w/inc/rockchip
+	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc -o $@ src/rkcam.c src/config.c src/rtp_h265.c \
+		-L$(Z3W_MPP_LIB) -Wl,--allow-shlib-undefined -lrockchip_mpp
+
+# every COMMON_PROGS program, for both targets
+define common_prog
+build/$(1): $$(SRC_$(1)) $$(DEP_$(1)) | build
+	$$(CC) $$(LUCKFOX_CFLAGS) -o $$@ $$(SRC_$(1))
+build-z3w/$(1): $$(SRC_$(1)) $$(DEP_$(1)) | build-z3w
+	$$(Z3W_CC) $$(Z3W_CFLAGS) -o $$@ $$(SRC_$(1))
+endef
+$(foreach p,$(COMMON_PROGS),$(eval $(call common_prog,$(p))))
 
 # ---- host tests ----
 build-host:
@@ -149,9 +195,13 @@ build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 
 test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv
 	./build-host/test_rtp
+	@# shared programs must build for every board: aarch64 too when its toolchain is here
+	@if [ -x "$(Z3W_CROSS)gcc" ] && [ -d "$(Z3W_SYSROOT)" ]; then $(MAKE) -s zero3w && echo "zero3w build: ok"; \
+	else echo "zero3w build: skipped (no aarch64 toolchain: Z3W_OUT / Z3W_SYSROOT)"; fi
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
 	./build-host/test_config files/rkfpv.conf
+	test/test_boards.sh > build-host/boards.log || { cat build-host/boards.log; exit 1; }; tail -1 build-host/boards.log
 	./build-host/test_osd build-host/osd.pgm > /dev/null && echo "osd drawing ok"
 	./build-host/test_osd_ext > build-host/osd_ext.log || { cat build-host/osd_ext.log; exit 1; }; tail -1 build-host/osd_ext.log
 	test/check_osd_default.sh build-host/test_osd files/fpv
@@ -174,4 +224,4 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 clean:
 	rm -rf build build-host
 
-.PHONY: all test clean
+.PHONY: all test clean zero3w print-common-progs

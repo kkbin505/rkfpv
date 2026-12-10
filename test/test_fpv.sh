@@ -551,5 +551,76 @@ else
 	echo "skip mem_pool tests: no $BE (make build-host/bootenv)"
 fi
 
+# ---- Radxa ZERO 3W: board profile boards/zero3w.conf as /etc/fpv/board.conf
+setup
+mkdir -p "$T/root/tmp"
+"$HERE/boards/defaults.sh" "$HERE/boards/zero3w.conf" "$T/root/etc"
+cp "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml" "$T/root/etc/fpv/defaults/"
+echo board=zero3w > "$T/root/etc/fpv/version"
+cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
+: > "$T/init.log"
+printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
+zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
+zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz camera" "$zkeys"
+check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
+check "zero3w: defaults 720p60" "video_mode = 720p60|gop = 60|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
+zf set video_mode 1080p30 > /dev/null
+check "zero3w: 1080p30 sets size and fps" "sensor = auto|size = 1920x1080|fps = 30|video_mode = 1080p30" \
+	"$(zf get sensor size fps video_mode | tr '\n' '|' | sed 's/|$//')"
+zf set video_mode 720p60 > /dev/null
+check "zero3w: 60 fps without binning" "size = 1280x720|fps = 60" "$(zf get size fps | tr '\n' '|' | sed 's/|$//')"
+zf set video_mode 648p60 > /dev/null && bad "zero3w: 648p60 accepted" || ok "zero3w: SC3336 modes refused"
+zf set size 1152x648 > /dev/null && bad "zero3w: 1152x648 accepted" || ok "zero3w: SC3336 sizes refused"
+zf set fps 61 > /dev/null && bad "zero3w: fps 61 accepted" || ok "zero3w: fps above 60 refused"
+zf get osd > /dev/null && bad "zero3w: osd visible" || ok "zero3w: hidden keys are unknown"
+zf set dvr 1 > /dev/null && bad "zero3w: dvr settable" || ok "zero3w: hidden keys cannot be set"
+for c in "dvr status" "dvr format --yes" "blackbox status" "iq status" "hotspot status" "preview on" "pool status"; do
+	zf $c > /dev/null && bad "zero3w: '$c' runs" || ok "zero3w: '$c' refused"
+done
+r=$(zf set camera imx290)
+check "zero3w: camera -> camera-sync" "camera-sync" "$(cat "$T/init.log")"
+case "$r" in *"reboot to use"*) ok "zero3w: camera asks for a reboot" ;; *) bad "zero3w: camera note: $r" ;; esac
+zf set camera ov5647 > /dev/null && bad "zero3w: unknown camera accepted" || ok "zero3w: unknown camera refused"
+mkdir -p "$T/root/proc"
+printf '88XXau_wfb 2318336 0 - Live 0x0000000000000000\n' > "$T/root/proc/modules"
+check "zero3w: 88XXau_wfb module = 8812AU" "88XXau txpower_8812au" \
+	"$(zf status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["driver"], d["txpower_key"])')"
+echo 'stats: 60.0 fps, 3497 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms' > "$T/root/userdata/log/rkfpv.log"
+check "zero3w: status reads rkcam stats" "60.0 3497" \
+	"$(zf status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["fps"], d["kbps"])')"
+check "zero3w: status names rkcam" 1 "$(zf status | grep -c '^rkcam:')"
+check "zero3w: status has no dvr line" 0 "$(zf status | grep -c '^dvr:')"
+# a capability added to the profile brings its settings and command with it
+sed 's/^CAPS=.*/CAPS="osd dvr"/' "$HERE/boards/zero3w.conf" > "$T/caps.conf"
+zc() { FPV_BOARD_CONF=$T/caps.conf FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
+check "capability osd: its rows appear" "osd osd_ext_port osd_ext_ttl_ms osd_layout" \
+	"$(zc schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"] if p["key"].startswith("osd")))')"
+zc set osd 0 > /dev/null && ok "capability osd: settable" || bad "capability osd: set refused"
+zc get isp_wb > /dev/null && bad "capability isp absent: isp_wb visible" || ok "other capabilities stay hidden"
+zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capability dvr: command refused"
+zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
+check "no profile = Luckfox: 81 keys" 81 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+
+# fpv-air camera-sync: overlay files and extlinux.conf
+A=$HERE/zero3w/fpv-air
+mkdir -p "$T/root/boot/dtbo" "$T/root/boot/extlinux"
+touch "$T/root/boot/dtbo/radxa-zero3-imx462.dtbo" "$T/root/boot/dtbo/radxa-zero3-imx290.dtbo.disabled"
+printf 'label l0\n\tfdtoverlays /boot/dtbo/radxa-zero3-imx462.dtbo /boot/dtbo/x.dtbo\nlabel l1\n\tfdtoverlays /boot/dtbo/radxa-zero3-imx462.dtbo\n' > "$T/root/boot/extlinux/extlinux.conf"
+cp "$T/root/boot/extlinux/extlinux.conf" "$T/ext.orig"
+printf '#!/bin/sh\nFPV_ROOT=%s/root exec %s %s "$@"\n' "$T" "$SH" "$FPV" > "$T/fpvz"; chmod +x "$T/fpvz"
+air() { FPV_ROOT=$T/root FPV_CMD="$T/fpvz" $SH "$A" "$@" 2> /dev/null; }
+air camera-sync && ok "camera-sync imx290 runs" || bad "camera-sync imx290 failed"
+check "camera-sync: overlays swapped" "radxa-zero3-imx290.dtbo radxa-zero3-imx462.dtbo.disabled" "$(ls "$T/root/boot/dtbo" | tr '\n' ' ' | sed 's/ $//')"
+check "camera-sync: every boot entry" 2 "$(grep -c 'radxa-zero3-imx290.dtbo' "$T/root/boot/extlinux/extlinux.conf")"
+check "camera-sync: other overlays kept" 1 "$(grep -c 'x.dtbo' "$T/root/boot/extlinux/extlinux.conf")"
+check "camera-sync: backup" "$(cat "$T/ext.orig")" "$(cat "$T/root/boot/extlinux/extlinux.conf.fpv-bak")"
+zf set camera imx462 > /dev/null
+air camera-sync
+check "camera-sync back to imx462" "$(cat "$T/ext.orig")" "$(cat "$T/root/boot/extlinux/extlinux.conf")"
+printf 'label l0\n\tfdtoverlays /boot/dtbo/other.dtbo\n' > "$T/root/boot/extlinux/extlinux.conf"
+air camera-sync && bad "camera-sync on a foreign extlinux.conf" || ok "camera-sync leaves a foreign extlinux.conf alone"
+check "foreign extlinux.conf unchanged" "	fdtoverlays /boot/dtbo/other.dtbo" "$(sed -n 2p "$T/root/boot/extlinux/extlinux.conf")"
+
 echo "$((n - fail))/$n passed"
 [ $fail -eq 0 ]

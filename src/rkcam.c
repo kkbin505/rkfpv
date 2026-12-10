@@ -1,0 +1,376 @@
+/*
+ * rkcam: camera -> H.265 -> RTP for the Radxa ZERO 3W (RK3566), the video
+ * program of BOARD=zero3w (rkfpv's counterpart on the Luckfox boards).
+ *
+ *   V4L2 capture (rkisp mainpath, NV12, mmap buffers exported as dmabuf)
+ *   -> MPP hardware encoder, zero copy (the encoder reads the ISP buffer)
+ *   -> RTP H.265 (src/rtp_h265.c) -> UDP (wfb_tx -u port)
+ *
+ *   rkcam [-c /etc/rkfpv.conf] [-d /dev/videoN] [-s key=value ...] [-v]
+ *
+ * Settings come from rkfpv.conf (same keys and parser as rkfpv): size, fps,
+ * rc, bitrate, max_bitrate, gop, pkt_size, pt, dst, port, stats. -s
+ * overrides one key. SIGHUP reloads the file and applies the encoder keys
+ * (rc, bitrate, max_bitrate, gop) live; the rest needs a restart.
+ * The ISP itself (exposure, white balance) is rkaiq_3A_server's job; the
+ * sensor mode, flip and mirror are set by fpv-air before rkcam starts.
+ *
+ * Stats every `stats` seconds on stderr, in rkfpv's format (fpv status):
+ *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms
+ */
+#include "config.h"
+#include "rtp_h265.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <linux/videodev2.h>
+#include <sys/ioctl.h>
+
+#include <rockchip/rk_mpi.h>
+#include <rockchip/mpp_buffer.h>
+#include <rockchip/mpp_frame.h>
+#include <rockchip/mpp_packet.h>
+#include <rockchip/rk_venc_cfg.h>
+
+#define NBUF 4
+#define MAX_W 1920      /* IMX462 / IMX290: full readout, no larger mode */
+#define MAX_H 1080
+#define MAX_FPS 60
+#define MAX_OVERRIDES 32
+
+static volatile sig_atomic_t stop, reload;
+static void on_stop(int s) { (void)s; stop = 1; }
+static void on_hup(int s) { (void)s; reload = 1; }
+
+static int xioctl(int fd, unsigned long req, void *arg)
+{
+	int r;
+	do r = ioctl(fd, req, arg); while (r < 0 && errno == EINTR);
+	return r;
+}
+
+static double now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+/* the ISP main path's video node: /sys/class/video4linux/videoN/name */
+static int find_mainpath(char *dev, size_t n)
+{
+	DIR *d = opendir("/sys/class/video4linux");
+	struct dirent *e;
+	int found = 0;
+
+	if (!d)
+		return -1;
+	while (!found && (e = readdir(d))) {
+		char p[300], name[64] = "";
+		if (strncmp(e->d_name, "video", 5))
+			continue;
+		snprintf(p, sizeof p, "/sys/class/video4linux/%s/name", e->d_name);
+		FILE *f = fopen(p, "r");
+		if (!f)
+			continue;
+		if (fgets(name, sizeof name, f) && !strncmp(name, "rkisp_mainpath", 14)) {
+			snprintf(dev, n, "/dev/%.32s", e->d_name);
+			found = 1;
+		}
+		fclose(f);
+	}
+	closedir(d);
+	return found ? 0 : -1;
+}
+
+/* file, then the -s overrides */
+static void load(rkfpv_config_t *c, const char *path, char **ov, int nov)
+{
+	config_defaults(c);
+	config_load_file(c, path);
+	for (int i = 0; i < nov; i++) {
+		char k[64];
+		const char *eq = strchr(ov[i], '=');
+		int kl = eq ? (int)(eq - ov[i]) : 0;
+		if (kl > 0 && kl < (int)sizeof k) {
+			memcpy(k, ov[i], kl);
+			k[kl] = '\0';
+			if (!config_set(c, k, eq + 1))
+				continue;
+		}
+		fprintf(stderr, "rkcam: bad override '%s' ignored\n", ov[i]);
+	}
+	/* what this camera can deliver; anything else starts a mode that works */
+	if (c->width > MAX_W || c->height > MAX_H || c->width % 2 || c->height % 2 ||
+	    c->fps > MAX_FPS) {
+		fprintf(stderr, "rkcam: WARNING: size %dx%d fps %d not possible (max %dx%d, %d fps); "
+			"using 1280x720 at 30 fps\n", c->width, c->height, c->fps, MAX_W, MAX_H, MAX_FPS);
+		c->width = 1280;
+		c->height = 720;
+		c->fps = 30;
+	}
+}
+
+/* rate control: CBR within 1/16 of the target; VBR between half the
+ * average and max_bitrate (0 = 3/2 of the average, as rkfpv) */
+static void set_rc(MppEncCfg cfg, const rkfpv_config_t *c)
+{
+	int bps = c->bitrate_kbps * 1000;
+
+	if (c->rc == RC_VBR) {
+		int max = c->max_bitrate_kbps ? c->max_bitrate_kbps * 1000 : bps / 2 * 3;
+		if (max < bps)
+			max = bps;
+		mpp_enc_cfg_set_s32(cfg, "rc:mode", MPP_ENC_RC_MODE_VBR);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_target", bps);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_max", max);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_min", bps / 2);
+	} else {
+		mpp_enc_cfg_set_s32(cfg, "rc:mode", MPP_ENC_RC_MODE_CBR);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_target", bps);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_max", bps / 16 * 17);
+		mpp_enc_cfg_set_s32(cfg, "rc:bps_min", bps / 16 * 15);
+	}
+	mpp_enc_cfg_set_s32(cfg, "rc:gop", c->gop);
+}
+
+static void usage(void)
+{
+	fprintf(stderr, "usage: rkcam [-c rkfpv.conf] [-d /dev/videoN] [-s key=value ...] [-v]\n");
+}
+
+int main(int argc, char **argv)
+{
+	const char *conf = "/etc/rkfpv.conf";
+	char dev[64] = "";
+	char *ov[MAX_OVERRIDES];
+	int nov = 0, verbose = 0, o;
+
+	while ((o = getopt(argc, argv, "c:d:s:v")) != -1) {
+		switch (o) {
+		case 'c': conf = optarg; break;
+		case 'd': snprintf(dev, sizeof dev, "%s", optarg); break;
+		case 's':
+			if (nov < MAX_OVERRIDES)
+				ov[nov++] = optarg;
+			break;
+		case 'v': verbose = 1; break;
+		default: usage(); return 2;
+		}
+	}
+	rkfpv_config_t c;
+	load(&c, conf, ov, nov);
+	if (!c.stats_interval && verbose)
+		c.stats_interval = 5;
+	if (!*dev && find_mainpath(dev, sizeof dev)) {
+		fprintf(stderr, "rkcam: no rkisp_mainpath video node (camera not detected?)\n");
+		return 3;
+	}
+
+	struct sigaction sa = { .sa_handler = on_stop };
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sa.sa_handler = on_hup;
+	sigaction(SIGHUP, &sa, NULL);
+	signal(SIGPIPE, SIG_IGN);
+
+	rtp_h265_t rtp;
+	if (rtp_h265_open(&rtp, c.dst_ip, c.dst_port, c.pkt_size)) {
+		fprintf(stderr, "rkcam: cannot open udp %s:%d\n", c.dst_ip, c.dst_port);
+		return 1;
+	}
+	rtp.pt = c.pt;
+	const int w = c.width, h = c.height, fps = c.fps;
+
+	/* V4L2 */
+	int fd = open(dev, O_RDWR | O_NONBLOCK);
+	if (fd < 0) { perror(dev); return 3; }
+	struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE };
+	fmt.fmt.pix_mp.width = w;
+	fmt.fmt.pix_mp.height = h;
+	fmt.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
+	fmt.fmt.pix_mp.num_planes = 1;
+	if (xioctl(fd, VIDIOC_S_FMT, &fmt) < 0) { perror("S_FMT"); return 1; }
+	int stride = fmt.fmt.pix_mp.plane_fmt[0].bytesperline;
+	int size = fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
+	if ((int)fmt.fmt.pix_mp.width != w || (int)fmt.fmt.pix_mp.height != h) {
+		fprintf(stderr, "rkcam: driver gave %ux%u for %dx%d\n",
+			fmt.fmt.pix_mp.width, fmt.fmt.pix_mp.height, w, h);
+		return 1;
+	}
+	struct v4l2_requestbuffers rb = { .count = NBUF, .type = fmt.type, .memory = V4L2_MEMORY_MMAP };
+	if (xioctl(fd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < 3) { perror("REQBUFS"); return 1; }
+	if (rb.count > NBUF)
+		rb.count = NBUF;
+
+	/* MPP encoder */
+	MppCtx ctx;
+	MppApi *mpi;
+	if (mpp_create(&ctx, &mpi) || mpp_init(ctx, MPP_CTX_ENC, MPP_VIDEO_CodingHEVC)) {
+		fprintf(stderr, "rkcam: mpp init failed\n");
+		return 1;
+	}
+	MppEncCfg cfg;
+	mpp_enc_cfg_init(&cfg);
+	mpi->control(ctx, MPP_ENC_GET_CFG, cfg);
+	mpp_enc_cfg_set_s32(cfg, "prep:width", w);
+	mpp_enc_cfg_set_s32(cfg, "prep:height", h);
+	mpp_enc_cfg_set_s32(cfg, "prep:hor_stride", stride);
+	mpp_enc_cfg_set_s32(cfg, "prep:ver_stride", h);
+	mpp_enc_cfg_set_s32(cfg, "prep:format", MPP_FMT_YUV420SP);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_flex", 0);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_num", fps);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_in_denorm", 1);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_flex", 0);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_num", fps);
+	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_denorm", 1);
+	mpp_enc_cfg_set_s32(cfg, "codec:type", MPP_VIDEO_CodingHEVC);
+	set_rc(cfg, &c);
+	if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg)) {
+		fprintf(stderr, "rkcam: encoder config rejected\n");
+		return 1;
+	}
+	MppEncHeaderMode hm = MPP_ENC_HEADER_MODE_EACH_IDR;	/* VPS/SPS/PPS before every IDR */
+	mpi->control(ctx, MPP_ENC_SET_HEADER_MODE, &hm);
+
+	/* export capture buffers as dmabuf and import them into MPP */
+	MppBuffer mbuf[NBUF] = { 0 };
+	for (unsigned i = 0; i < rb.count; i++) {
+		struct v4l2_plane pl[1] = { 0 };
+		struct v4l2_buffer b = { .type = fmt.type, .memory = V4L2_MEMORY_MMAP, .index = i,
+					 .m.planes = pl, .length = 1 };
+		struct v4l2_exportbuffer ex = { .type = fmt.type, .index = i, .plane = 0, .flags = O_CLOEXEC };
+		if (xioctl(fd, VIDIOC_EXPBUF, &ex) < 0) { perror("EXPBUF"); return 1; }
+		MppBufferInfo info = { 0 };
+		info.type = MPP_BUFFER_TYPE_EXT_DMA;
+		info.fd = ex.fd;
+		info.size = size;
+		info.index = i;
+		if (mpp_buffer_import(&mbuf[i], &info)) { fprintf(stderr, "rkcam: mpp_buffer_import failed\n"); return 1; }
+		if (xioctl(fd, VIDIOC_QBUF, &b) < 0) { perror("QBUF"); return 1; }
+	}
+	enum v4l2_buf_type type = fmt.type;
+	if (xioctl(fd, VIDIOC_STREAMON, &type) < 0) { perror("STREAMON"); return 1; }
+	fprintf(stderr, "rkcam: %s %dx%d stride %d, %d fps, %s %d kbit/s, gop %d, pt %d -> udp %s:%d, "
+		"%u buffers, zero copy\n", dev, w, h, stride, fps, c.rc == RC_VBR ? "vbr" : "cbr",
+		c.bitrate_kbps, c.gop, c.pt, c.dst_ip, c.dst_port, rb.count);
+
+	uint64_t n = 0, frames = 0, bytes = 0, max_frame = 0, pkts0 = 0;
+	double t0 = now_ms(), lat_sum = 0, lat_max = 0;
+	int idle = 0, rc = 0;
+	while (!stop) {
+		if (reload) {
+			reload = 0;
+			rkfpv_config_t nc;
+			load(&nc, conf, ov, nov);
+			set_rc(cfg, &nc);
+			if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg)) {
+				fprintf(stderr, "rkcam: reload: encoder refused the new settings, keeping the old ones\n");
+				set_rc(cfg, &c);
+				mpi->control(ctx, MPP_ENC_SET_CFG, cfg);
+			} else {
+				fprintf(stderr, "rkcam: reload: %s %d kbit/s (max %d), gop %d\n",
+					nc.rc == RC_VBR ? "vbr" : "cbr", nc.bitrate_kbps,
+					nc.max_bitrate_kbps, nc.gop);
+				c.rc = nc.rc;
+				c.bitrate_kbps = nc.bitrate_kbps;
+				c.max_bitrate_kbps = nc.max_bitrate_kbps;
+				c.gop = nc.gop;
+				c.stats_interval = nc.stats_interval ? nc.stats_interval : c.stats_interval;
+			}
+		}
+		struct pollfd p = { .fd = fd, .events = POLLIN };
+		int r = poll(&p, 1, 2000);
+		if (r == 0) {
+			fprintf(stderr, "rkcam: no frame for 2 s\n");
+			/* 10 s without a frame: the ISP is stuck; exit 3 so the
+			 * supervisor restarts the camera pipeline */
+			if (++idle >= 5) { rc = 3; break; }
+			continue;
+		}
+		if (r < 0)
+			continue;
+		idle = 0;
+
+		struct v4l2_plane pl[1] = { 0 };
+		struct v4l2_buffer b = { .type = fmt.type, .memory = V4L2_MEMORY_MMAP, .m.planes = pl, .length = 1 };
+		if (xioctl(fd, VIDIOC_DQBUF, &b) < 0) {
+			if (errno == EAGAIN)
+				continue;
+			perror("DQBUF");
+			rc = 3;
+			break;
+		}
+		double t_frame = b.timestamp.tv_sec * 1e3 + b.timestamp.tv_usec / 1e3;
+
+		MppFrame frame;
+		mpp_frame_init(&frame);
+		mpp_frame_set_width(frame, w);
+		mpp_frame_set_height(frame, h);
+		mpp_frame_set_hor_stride(frame, stride);
+		mpp_frame_set_ver_stride(frame, h);
+		mpp_frame_set_fmt(frame, MPP_FMT_YUV420SP);
+		mpp_frame_set_buffer(frame, mbuf[b.index]);
+		mpp_frame_set_eos(frame, 0);
+		if (mpi->encode_put_frame(ctx, frame)) {
+			fprintf(stderr, "rkcam: encode_put_frame failed\n");
+			mpp_frame_deinit(&frame);
+			xioctl(fd, VIDIOC_QBUF, &b);
+			continue;
+		}
+		mpp_frame_deinit(&frame);
+
+		MppPacket pkt = NULL;
+		if (mpi->encode_get_packet(ctx, &pkt) == MPP_OK && pkt) {
+			/* the encoder is done with the input: back to the ISP */
+			xioctl(fd, VIDIOC_QBUF, &b);
+			size_t len = mpp_packet_get_length(pkt);
+			uint32_t ts = (uint32_t)(n * 90000ULL / fps);
+			rtp_h265_send(&rtp, mpp_packet_get_pos(pkt), len, ts, 1);
+			mpp_packet_deinit(&pkt);
+			bytes += len;
+			if (len > max_frame)
+				max_frame = len;
+			frames++;
+		} else {
+			xioctl(fd, VIDIOC_QBUF, &b);
+		}
+		n++;
+
+		double l = now_ms() - t_frame;
+		lat_sum += l;
+		if (l > lat_max)
+			lat_max = l;
+		double t = now_ms(), s = (t - t0) / 1000;
+		if (c.stats_interval && s >= c.stats_interval) {
+			fprintf(stderr, "stats: %.1f fps, %.0f kbps, max frame %llu B, %.0f pkt/s, "
+				"send errors %llu | latency avg %.1f max %.1f ms\n",
+				frames / s, bytes * 8 / s / 1000, (unsigned long long)max_frame,
+				(rtp.pkts_sent - pkts0) / s, (unsigned long long)rtp.send_errors,
+				frames ? lat_sum / frames : 0, lat_max);
+			t0 = t;
+			frames = bytes = max_frame = 0;
+			pkts0 = rtp.pkts_sent;
+			lat_sum = lat_max = 0;
+		}
+	}
+
+	xioctl(fd, VIDIOC_STREAMOFF, &type);
+	for (unsigned i = 0; i < rb.count; i++)
+		if (mbuf[i])
+			mpp_buffer_put(mbuf[i]);
+	mpp_enc_cfg_deinit(cfg);
+	mpp_destroy(ctx);
+	close(fd);
+	rtp_h265_close(&rtp);
+	return rc;
+}

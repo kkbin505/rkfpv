@@ -60,12 +60,7 @@ if [ "${KEEP_NPU:-0}" = 1 ]; then
 	TRIM_MODULES=$(echo " $TRIM_MODULES " | sed 's/ rknpu / /; s/^ //; s/ $//')
 fi
 need "$HERE/build/rkfpv"
-need "$HERE/build/mavbridge"
-need "$HERE/build/fpvd"
-need "$HERE/build/dvrhttpd"
-need "$HERE/build/bblog"
-need "$HERE/build/bbsend"
-need "$HERE/build/ftdump"
+for p in $(make -s -C "$HERE" print-common-progs); do need "$HERE/build/$p"; done
 need "$HERE/build/bootenv"
 need "$KEY"
 need "$WFB/wfb_tx"
@@ -81,7 +76,12 @@ IFS=$IFS_OLD
 rm -rf "$OV"
 install -d "$OV/usr/bin" "$OV/etc/init.d" "$OV/etc/fpv/plugins.d" "$OV/oem/usr/ko" "$OV/mnt/dvr"
 
-install -m 755 "$HERE/build/rkfpv" "$HERE/build/mavbridge" "$HERE/build/fpvd" "$HERE/build/dvrhttpd" "$HERE/build/bblog" "$HERE/build/bbsend" "$HERE/build/ftdump" "$HERE/build/bootenv" "$OV/usr/bin/"
+# the programs every board gets come from the Makefile (COMMON_PROGS), so a
+# new one is shipped without touching this script; then the Luckfox-only ones
+for p in $(make -s -C "$HERE" print-common-progs); do
+	install -m 755 "$HERE/build/$p" "$OV/usr/bin/"
+done
+install -m 755 "$HERE/build/rkfpv" "$HERE/build/bootenv" "$OV/usr/bin/"
 install -m 755 "$HERE/files/wfb.sh" "$HERE/files/fpv" "$HERE/files/fpv-plugins" "$OV/usr/bin/"
 install -m 755 "$WFB/wfb_tx" "$WFB/wfb_rx" "$OV/usr/bin/"
 [ -e "$WFB/wfb_tx_cmd" ] && install -m 755 "$WFB/wfb_tx_cmd" "$OV/usr/bin/"
