@@ -9,7 +9,7 @@
 #   - backs up everything it replaces to /userdata/zero3w-backup/ (first
 #     install only, so a rollback always returns to the pre-rkfpv state)
 #   - /usr/bin: fpv, fpv-air, wfb.sh, rkcam, fpvd, dvrhttpd
-#   - /etc/fpv/defaults, /etc/fpv/version (board=zero3w)
+#   - /etc/fpv/defaults, /etc/fpv/version, /etc/fpv/board.conf (board profile)
 #   - /etc/rkfpv.conf and /etc/wfb.yaml only if missing: from the defaults,
 #     plus the old test kit's /opt/rkfpv-air/air.conf values when it exists
 #   - systemd: rkfpv-link + rkfpv-video enabled, the test kit's
@@ -47,12 +47,12 @@ if [ "$1" = --rollback ]; then
 	exit 0
 fi
 
-for f in $BINS rkfpv.conf wfb.yaml $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
+for f in $BINS rkfpv.conf wfb.yaml board.conf $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
 
 # 1. backup (first install only)
 targets=
 for b in $BINS; do targets="$targets /usr/bin/$b"; done
-targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/defaults/rkfpv.conf
+targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/board.conf /etc/fpv/defaults/rkfpv.conf
 	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
 	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
 	$DTBO/radxa-zero3-imx462.dtbo $DTBO/radxa-zero3-imx462.dtbo.disabled
@@ -78,6 +78,8 @@ systemctl stop rkfpv-air 2>/dev/null || true
 for b in $BINS; do install -m 755 "$b" /usr/bin/; done
 mkdir -p /etc/fpv/defaults /etc/fpv/plugins.d /userdata/log
 install -m 644 rkfpv.conf wfb.yaml /etc/fpv/defaults/
+# the board profile: what fpv offers on this board
+install -m 644 board.conf /etc/fpv/board.conf
 {
 	grep -E '^(version|built|rkfpv_commit)=' VERSION 2>/dev/null || true
 	echo "board=zero3w"

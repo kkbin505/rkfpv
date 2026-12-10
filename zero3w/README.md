@@ -5,7 +5,7 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 **Status: first port.**
 - Supported: video, radio, camera mode, mirror/flip and status.
 - Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, ISP controls (exposure and white balance come from the IQ file through `rkaiq_3A_server`), and MAVLink telemetry.
-- `fpv` hides those settings and refuses their commands, so the configurator shows only what works.
+- Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together
 | Luckfox (Mini, Pico Pro) | ZERO 3W |
@@ -13,7 +13,7 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 | `rkfpv` (rockit) | `rkcam`: V4L2 rkisp mainpath → MPP H.265, zero copy → RTP |
 | ISP inside rkfpv (rkaiq uapi) | `rkaiq_3A_server` (Radxa OS service) |
 | `S99fpv` (busybox init) | `fpv-air` + `rkfpv-link.service` + `rkfpv-video.service` |
-| `wfb.sh`, `fpv` | the same files; `fpv` reads `board=zero3w` from `/etc/fpv/version` |
+| `wfb.sh`, `fpv` | the same files; `fpv` reads the board profile `/etc/fpv/board.conf` (`boards/zero3w.conf`, see `docs/porting.md`) |
 
 - **`rkcam`** reads `/etc/rkfpv.conf` with rkfpv's parser.
   - `SIGHUP` applies `rc`, `bitrate`, `max_bitrate` and `gop` live; `fpv set` sends it.

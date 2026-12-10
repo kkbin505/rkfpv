@@ -551,12 +551,13 @@ else
 	echo "skip mem_pool tests: no $BE (make build-host/bootenv)"
 fi
 
-# ---- Radxa ZERO 3W board profile (board=zero3w in /etc/fpv/version)
+# ---- Radxa ZERO 3W: board profile boards/zero3w.conf as /etc/fpv/board.conf
 setup
 mkdir -p "$T/root/tmp"
 cp "$HERE/zero3w/rkfpv.conf" "$HERE/zero3w/wfb.yaml" "$T/root/etc/"
 cp "$HERE/zero3w/rkfpv.conf" "$HERE/zero3w/wfb.yaml" "$T/root/etc/fpv/defaults/"
 echo board=zero3w > "$T/root/etc/fpv/version"
+cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 : > "$T/init.log"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
@@ -589,7 +590,16 @@ check "zero3w: status reads rkcam stats" "60.0 3497" \
 	"$(zf status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["fps"], d["kbps"])')"
 check "zero3w: status names rkcam" 1 "$(zf status | grep -c '^rkcam:')"
 check "zero3w: status has no dvr line" 0 "$(zf status | grep -c '^dvr:')"
-check "Luckfox boards unchanged: 81 keys" 81 "$(FPV_BOARD=mini FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+# a capability added to the profile brings its settings and command with it
+sed 's/^CAPS=.*/CAPS="osd dvr"/' "$HERE/boards/zero3w.conf" > "$T/caps.conf"
+zc() { FPV_BOARD_CONF=$T/caps.conf FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
+check "capability osd: its rows appear" "osd osd_ext_port osd_ext_ttl_ms osd_layout" \
+	"$(zc schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"] if p["key"].startswith("osd")))')"
+zc set osd 0 > /dev/null && ok "capability osd: settable" || bad "capability osd: set refused"
+zc get isp_wb > /dev/null && bad "capability isp absent: isp_wb visible" || ok "other capabilities stay hidden"
+zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capability dvr: command refused"
+zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
+check "no profile = Luckfox: 81 keys" 81 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # fpv-air camera-sync: overlay files and extlinux.conf
 A=$HERE/zero3w/fpv-air

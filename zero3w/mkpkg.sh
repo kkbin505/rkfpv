@@ -22,6 +22,7 @@ mkdir -p "$P"
 cp build-z3w/rkcam build-z3w/fpvd build-z3w/dvrhttpd "$P/"
 cp files/fpv files/wfb.sh zero3w/fpv-air zero3w/install.sh \
 	zero3w/rkfpv.conf zero3w/wfb.yaml zero3w/rkfpv-link.service zero3w/rkfpv-video.service "$P/"
+cp boards/zero3w.conf "$P/board.conf"
 
 for o in imx462 imx290; do
 	dtc -@ -q -I dts -O dtb -o "$P/radxa-zero3-$o.dtbo" rk356x/imx462/radxa-zero3-$o.dts
