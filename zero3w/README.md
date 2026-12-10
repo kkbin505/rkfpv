@@ -3,8 +3,8 @@
 The same `fpv` command, settings files and configurator as on the Luckfox boards, on a Radxa ZERO 3W running Radxa OS (Debian bookworm). The camera is an IMX462 or IMX290 module (2-lane, Raspberry Pi style) through the RK3566 ISP. The radio is wfb-ng with an RTL8812AU or RTL8812CU on the USB host port.
 
 **Status: first port.**
-- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...) and the OSD.
-- Not on this board yet: DVR, blackbox, frame tap, hotspot, and IQ file management (`fpv iq`).
+- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...), the OSD and the frame tap (`frame_tap`: a grey copy of the picture in `/dev/shm/rkfpv-frame` for programs on the board, same format as on the Mini, see `docs/extending.md`).
+- Not on this board yet: DVR, blackbox, hotspot, and IQ file management (`fpv iq`).
 - Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together

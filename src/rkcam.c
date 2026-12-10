@@ -23,6 +23,11 @@
  * 14560 from mavbridge) and external shapes (osd_ext_port) as rkfpv
  * (osd.c, osd_layout.c, osd_run.c); the encoder blends it (osd_mpp.c).
  *
+ * The frame tap (frame_tap = 1): a grey copy of the picture in
+ * /dev/shm/rkfpv-frame for programs on the board (rkfpv-pro), frame_tap_fps
+ * times a second, every frame_tap_scale-th pixel: frametap.c, the same
+ * writer and file as rkfpv, so the same readers work.
+ *
  * Exit codes: 3 = camera / stream stalled (restart the pipeline), 4 = rkaiq
  * did not start (IQ file?), 1 = other error.
  *
@@ -30,6 +35,7 @@
  *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms | exp 8.3 ms gain 2.1x
  */
 #include "config.h"
+#include "frametap.h"
 #include "isp.h"
 #include "osd_mpp.h"
 #include "osd_run.h"
@@ -48,6 +54,7 @@
 #include <unistd.h>
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 
 #include <rockchip/rk_mpi.h>
 #include <rockchip/mpp_buffer.h>
@@ -287,12 +294,46 @@ int main(int argc, char **argv)
 	osd_run_open(&orun, osd != NULL, 0, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
 	uint64_t osd_worst = 0;
 
+	/* frame tap: the CPU reads the Y plane of the same buffers */
+	frametap_t *tap = NULL;
+	void *ymap[NBUF] = { 0 };
+	size_t ymap_len[NBUF] = { 0 };
+	uint64_t tap_period = 0, tap_next = 0;
+	if (c.frame_tap) {
+		tap = frametap_create(FRAMETAP_PATH, w, h, c.frame_tap_scale);
+		if (tap) {
+			tap_period = 1000000u / (unsigned)c.frame_tap_fps;
+			fprintf(stderr, "frame tap: %dx%d / %d -> %s, %d fps\n", w, h,
+				c.frame_tap_scale, FRAMETAP_PATH, c.frame_tap_fps);
+		} else
+			fprintf(stderr, "frame tap: cannot create %s (the video runs without it)\n",
+				FRAMETAP_PATH);
+	}
+
 	/* export capture buffers as dmabuf and import them into MPP */
 	MppBuffer mbuf[NBUF] = { 0 };
 	for (unsigned i = 0; i < rb.count; i++) {
 		struct v4l2_plane pl[1] = { 0 };
 		struct v4l2_buffer b = { .type = fmt.type, .memory = V4L2_MEMORY_MMAP, .index = i,
 					 .m.planes = pl, .length = 1 };
+		if (tap) {
+			struct v4l2_plane qp[1] = { 0 };
+			struct v4l2_buffer q = { .type = fmt.type, .memory = V4L2_MEMORY_MMAP, .index = i,
+						 .m.planes = qp, .length = 1 };
+			if (xioctl(fd, VIDIOC_QUERYBUF, &q) == 0) {
+				void *m = mmap(NULL, qp[0].length, PROT_READ, MAP_SHARED, fd,
+					       qp[0].m.mem_offset);
+				if (m != MAP_FAILED) {
+					ymap[i] = m;
+					ymap_len[i] = qp[0].length;
+				}
+			}
+			if (!ymap[i]) {
+				fprintf(stderr, "frame tap: cannot map capture buffer %u, tap off\n", i);
+				frametap_destroy(tap);
+				tap = NULL;
+			}
+		}
 		struct v4l2_exportbuffer ex = { .type = fmt.type, .index = i, .plane = 0, .flags = O_CLOEXEC };
 		if (xioctl(fd, VIDIOC_EXPBUF, &ex) < 0) { perror("EXPBUF"); return 1; }
 		MppBufferInfo info = { 0 };
@@ -361,6 +402,17 @@ int main(int argc, char **argv)
 			break;
 		}
 		double t_frame = b.timestamp.tv_sec * 1e3 + b.timestamp.tv_usec / 1e3;
+
+		/* frame tap before the encoder gets the buffer (a copy of the
+		 * scaled Y plane: ~0.2 ms at 640x360, frame_tap_fps times a second) */
+		if (tap) {
+			uint64_t t = now_us();
+			if (t >= tap_next) {
+				frametap_put(tap, ymap[b.index], stride,
+					     (uint64_t)b.timestamp.tv_sec * 1000000u + (uint64_t)b.timestamp.tv_usec, t);
+				tap_next = tap_next + tap_period > t ? tap_next + tap_period : t + tap_period;
+			}
+		}
 
 		MppFrame frame;
 		mpp_frame_init(&frame);
@@ -438,6 +490,10 @@ int main(int argc, char **argv)
 			mpp_buffer_put(mbuf[i]);
 	osd_run_close(&orun);
 	osd_destroy(osd);
+	frametap_destroy(tap);
+	for (unsigned i = 0; i < NBUF; i++)
+		if (ymap[i])
+			munmap(ymap[i], ymap_len[i]);
 	mpp_enc_cfg_deinit(cfg);
 	mpp_destroy(ctx);
 	close(fd);
