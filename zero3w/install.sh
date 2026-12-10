@@ -43,6 +43,7 @@ if [ "$1" = --rollback ]; then
 		else rm -f "$f"; fi
 	done < "$BK/manifest"
 	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
+	[ -f "$BK/adb-user.added" ] && userdel -f shell 2>/dev/null && rm -f "$BK/adb-user.added"
 	systemctl daemon-reload
 	[ -f "$BK/rkfpv-air.enabled" ] && systemctl enable rkfpv-air
 	[ -f "$BK/rkaiq_3A.enabled" ] && systemctl enable rkaiq_3A
@@ -77,10 +78,11 @@ if [ ! -f "$BK/manifest" ]; then
 	done
 	systemctl is-enabled -q rkfpv-air 2>/dev/null && touch "$BK/rkfpv-air.enabled"
 	systemctl is-enabled -q rkaiq_3A 2>/dev/null && touch "$BK/rkaiq_3A.enabled"
-	# the rollback works without the package
-	cp "$0" "$BK/install.sh"
 	echo "backup: $BK (rollback: sudo sh $BK/install.sh --rollback)"
 fi
+# the rollback works without the package; refreshed on every install, so it
+# also undoes what a newer installer added (the backup itself stays the first)
+cp "./$(basename "$0")" "$BK/install.sh.tmp" && mv -f "$BK/install.sh.tmp" "$BK/install.sh"
 
 # 2. programs and defaults
 systemctl stop rkfpv-video rkfpv-link 2>/dev/null || true
@@ -122,6 +124,13 @@ if [ $fresh = 1 ] && [ -f /opt/rkfpv-air/air.conf ]; then
 fi
 
 # 4. sudo rule for fpv (adb's shell user is not root)
+# adbd runs the shell as uid 2000, which Radxa OS has no account for, and
+# sudo refuses a user missing from passwd: give it one (no login, no home)
+if ! getent passwd 2000 > /dev/null; then
+	getent group 2000 > /dev/null || groupadd -r -g 2000 shell
+	useradd -r -u 2000 -g 2000 -M -d /nonexistent -s /usr/sbin/nologin -c "adb shell (rkfpv)" shell 2>/dev/null &&
+		touch "$BK/adb-user.added" || echo "warning: no account for adb's uid 2000: fpv from adb runs without root"
+fi
 printf '# rkfpv: adb shell / configurator run `fpv` as root (it validates every value)\nALL ALL=(root) NOPASSWD: /usr/bin/fpv\n' > /etc/sudoers.d/rkfpv-fpv.tmp
 chmod 440 /etc/sudoers.d/rkfpv-fpv.tmp
 if visudo -cf /etc/sudoers.d/rkfpv-fpv.tmp > /dev/null; then
@@ -155,6 +164,22 @@ done
 # 5b. FC UART overlay (MAVLink telemetry). Radxa OS ships it disabled; it is
 # enabled like rsetup does (rename) and added to every fdtoverlays line
 EXT=/boot/extlinux/extlinux.conf
+# The camera driver is a module and loads at ~20 s; at ~13 s the ISP stops
+# waiting for unready cameras (rkisp_clr_unready_dev) and the sensor is then
+# never linked. Re-binding D-PHY + ISP to pick it up is a use-after-free on
+# this kernel (the D-PHY's remove() leaves its async notifier registered:
+# oops in rockchip_csi2_dphy_probe on the next bind). Skipping that one
+# initcall makes the ISP wait, and it completes when the sensor loads.
+CAM_BOOT=initcall_blacklist=rkisp_clr_unready_dev
+if grep -q "^[[:space:]]*append " "$EXT" 2>/dev/null; then
+	if grep "^[[:space:]]*append " "$EXT" | grep -qv "$CAM_BOOT"; then
+		sed "/^[[:space:]]*append / { /$CAM_BOOT/! s#append #append $CAM_BOOT # }" "$EXT" > "$EXT.tmp" && mv "$EXT.tmp" "$EXT"
+		sync
+		echo "camera: ISP waits for the camera driver ($CAM_BOOT) from the next boot"
+	fi
+else
+	echo "warning: no append line in $EXT: camera may not attach (add $CAM_BOOT to the kernel command line)"
+fi
 if grep -q "console=ttyS3" /proc/cmdline; then
 	echo "warning: ttyS3 is the console here: UART overlay not enabled"
 elif grep -q "$UART_DTBO" "$EXT" 2>/dev/null; then
