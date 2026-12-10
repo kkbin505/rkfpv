@@ -10,8 +10,35 @@ wfb_cfg=/etc/wfb.yaml
 wfb_defaults=/etc/fpv/defaults/wfb.yaml
 wfb_dev=wlan0
 ko_dir=/oem/usr/ko
+# S99fpv's link supervisor reads these: the video wfb_tx's pid and the
+# ifindex of the wlan0 it was started on (a card that dropped off USB and
+# came back is a new wlan0, in managed mode, with a new ifindex)
+video_pidfile=/var/run/wfb_video.pid
+ifindex_file=/var/run/wfb_ifindex
+# start/stop hold this lock (a directory: mkdir is atomic, and no fd is
+# inherited by the wfb_tx/rx they leave running); the supervisor does not
+# check the link while it exists
+lock_dir=/var/run/wfb.lock
 
 log() { echo "$1" | logger -s -t wfb; }
+
+# lock: wait up to 30 s; a lock left by a process that is gone is taken over
+lock() {
+	i=0
+	while ! mkdir "$lock_dir" 2>/dev/null; do
+		p=$(cat "$lock_dir/pid" 2>/dev/null)
+		if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then
+			rm -rf "$lock_dir"
+			continue
+		fi
+		[ $i -ge 300 ] && { log "lock: $lock_dir held by ${p:-?} for 30 s, going ahead"; break; }
+		usleep 100000
+		i=$((i + 1))
+	done
+	mkdir -p "$lock_dir"
+	echo $$ > "$lock_dir/pid"
+}
+unlock() { rm -rf "$lock_dir"; }
 
 # wfb_yaml <file>: every "key: value" line -> exported shell variable.
 # Plain text only, nothing is evaluated: comments (whole line or after the
@@ -82,19 +109,32 @@ load_modules() {
 	fi
 	log "adapter driver: $driver"
 	[ -e /sys/class/net/"$wfb_dev" ] && return 0
+	# driver already loaded (the card dropped off USB and came back): it
+	# binds the card again by itself, only wait for wlan0
+	if grep -q "^$driver " /proc/modules; then
+		wait_dev && return 0
+		log "$wfb_dev did not appear"
+		return 1
+	fi
 	# module options as OpenIPC passes them: power-by-rate and the regulatory
 	# power limit tables off for the newer drivers, 88XXau left at defaults
 	# (88XXau has no MaxTxBufLen parameter)
 	opts=""
 	[ "$driver" != 88XXau ] && opts="rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 MaxTxBufLen=32"
 	insmod "$ko_dir/$driver.ko" $opts || return 1
+	wait_dev && return 0
+	log "$wfb_dev did not appear"
+	return 1
+}
+
+# wlan0 within 5 s
+wait_dev() {
 	i=0
 	while [ $i -lt 25 ]; do
 		[ -e /sys/class/net/"$wfb_dev" ] && return 0
 		usleep 200000
 		i=$((i + 1))
 	done
-	log "$wfb_dev did not appear"
 	return 1
 }
 
@@ -215,20 +255,22 @@ start_osd_telemetry() {
 start() {
 	wfb_config
 	: "${video_port:=5600}"
-	load_modules || exit 1
-	load_interface || exit 1
+	load_modules || return 1
+	load_interface || return 1
 	stop
 	log "wfb_tx: ch $channel ${width}MHz mcs $mcs_index fec $fec_k/$fec_n udp $video_port"
 	wfb_tx -K "$wfb_key" -M "$mcs_index" -B "$width" -k "$fec_k" -n "$fec_n" \
 		-S "$stbc" -L "$ldpc" -i "$link_id" -u "$video_port" \
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
+	echo $! > "$video_pidfile"
+	cat /sys/class/net/"$wfb_dev"/ifindex > "$ifindex_file" 2>/dev/null
 	start_telemetry
 	start_remote
 }
 
 stop() {
 	killall -q mavbridge wfb_tx wfb_rx
-	rm -f /tmp/wfb_uplink.status
+	rm -f /tmp/wfb_uplink.status "$video_pidfile" "$ifindex_file"
 }
 
 # detect [seconds]: is a supported adapter on the bus? (S99fpv's boot test)
@@ -252,7 +294,11 @@ loaded_driver() {
 }
 
 case "$1" in
-	start|stop) "$1" ;;
+	start|stop)
+		lock
+		"$1"; rc=$?
+		unlock
+		exit $rc ;;
 	detect) detect "$2" ;;
 	adapter)
 		# hotspot mode: only detect the card and load its driver
