@@ -37,7 +37,13 @@ LDFLAGS  += -L$(ROCKIT)/lib/lib32 -L$(AIQ)/lib -L$(MPP)/lib -L$(RGA)/lib \
 # uClibc loader does not search (only RkEnv.sh's LD_LIBRARY_PATH adds it)
 LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc++
 
-SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/dvr.c src/dvr_rkmuxer.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/preview.c src/frametap.c
+# video code every board's video program is built from (rkfpv here, rkcam
+# for the ZERO 3W): config, RTP, ISP (rkaiq), OSD drawing / layout / loop,
+# telemetry. A video feature written here reaches both (docs/porting.md).
+VIDEO_SHARED := src/config.c src/rtp_h265.c src/isp.c src/osd.c src/osd_run.c src/osd_ext.c \
+		src/osd_layout.c src/telem.c
+# rkfpv = the Luckfox backend (rockit: VI, VENC, RGN) + Luckfox-only features
+SRCS     := src/main.c src/osd_rgn.c src/dvr.c src/dvr_rkmuxer.c src/preview.c src/frametap.c $(VIDEO_SHARED)
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
 # ---- programs ----
@@ -126,11 +132,13 @@ build-z3w/inc/rockchip: | build-z3w
 	@[ -d "$(Z3W_MPP_INC)" ] || { echo "Z3W_MPP_INC: no MPP headers ($(Z3W_MPP_INC))"; exit 1; }
 	mkdir -p build-z3w/inc && ln -sfn $(Z3W_MPP_INC) $@
 
-# rkcam = the ZERO 3W's video backend (V4L2 + MPP) around the shared code:
-# config.c, rtp_h265.c and isp.c (rkaiq), the same files rkfpv uses
-build-z3w/rkcam: src/rkcam.c src/config.c src/config.h src/rtp_h265.c src/rtp_h265.h src/isp.c src/isp.h | build-z3w/inc/rockchip
+# rkcam = the ZERO 3W's video backend (V4L2 + MPP, encoder OSD) around the
+# shared video code
+# VIDEO_SHARED (top of the file): the same files rkfpv is built from
+RKCAM_SRCS   := src/rkcam.c src/osd_mpp.c $(VIDEO_SHARED)
+build-z3w/rkcam: $(RKCAM_SRCS) $(wildcard src/*.h) | build-z3w/inc/rockchip
 	@[ -f "$(Z3W_RKAIQ)/usr/lib/librkaiq.so" ] || { echo "Z3W_RKAIQ: no librkaiq.so in $(Z3W_RKAIQ)/usr/lib (zero3w/README.md)"; exit 1; }
-	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc $(Z3W_AIQ_CFLAGS) -o $@ src/rkcam.c src/config.c src/rtp_h265.c src/isp.c \
+	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc $(Z3W_AIQ_CFLAGS) -o $@ $(RKCAM_SRCS) \
 		-L$(Z3W_MPP_LIB) -L$(Z3W_RKAIQ)/usr/lib -Wl,--allow-shlib-undefined -lrockchip_mpp -lrkaiq
 
 # every COMMON_PROGS program, for both targets
@@ -187,8 +195,8 @@ build-host/dvrhttpd: src/dvrhttpd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/dvrhttpd.c src/fpvcmd.c
 
 # OSD drawing with the RGN calls stubbed (SDK headers only, no SDK libs)
-build-host/test_osd: test/test_osd.c src/osd.c src/osd.h src/osd_font.h src/osd_ext.c src/osd_ext.h src/osd_layout.c src/telem.c src/config.c src/config.h | build-host
-	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -I$(ROCKIT)/mpi/sdk/include -o $@ test/test_osd.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/config.c
+build-host/test_osd: test/test_osd.c src/osd.c src/osd.h src/osd_rgn.c src/osd_rgn.h src/osd_font.h src/osd_ext.c src/osd_ext.h src/osd_layout.c src/telem.c src/config.c src/config.h | build-host
+	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -I$(ROCKIT)/mpi/sdk/include -o $@ test/test_osd.c src/osd.c src/osd_rgn.c src/osd_run.c src/osd_ext.c src/osd_layout.c src/telem.c src/config.c
 
 build-host/test_osd_ext: test/test_osd_ext.c src/osd_ext.c src/osd_ext.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_osd_ext.c src/osd_ext.c

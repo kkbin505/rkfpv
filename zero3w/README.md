@@ -3,8 +3,8 @@
 The same `fpv` command, settings files and configurator as on the Luckfox boards, on a Radxa ZERO 3W running Radxa OS (Debian bookworm). The camera is an IMX462 or IMX290 module (2-lane, Raspberry Pi style) through the RK3566 ISP. The radio is wfb-ng with an RTL8812AU or RTL8812CU on the USB host port.
 
 **Status: first port.**
-- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry and the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...).
-- Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, and IQ file management (`fpv iq`).
+- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...) and the OSD.
+- Not on this board yet: DVR, blackbox, frame tap, hotspot, and IQ file management (`fpv iq`).
 - Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together
@@ -31,6 +31,12 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 - **Device:** `/dev/ttyS3`, the same name as on the Mini. The installer enables the `rk3568-uart3-m0` overlay; it takes effect at the next boot.
 - **ArduPilot:** on that FC serial port `SERIALn_PROTOCOL 2` (MAVLink2) and `SERIALn_BAUD 115` (115200, `fpv set baud` must match).
 - **What runs:** `mavbridge` and the telemetry wfb ports, started by the shared `wfb.sh` exactly as on the Mini. `mav_local_port` gives programs on the board (rkfpv-pro) their own MAVLink port.
+
+## OSD
+- The same OSD as on the Mini: flight mode, armed time, battery, link quality, uplink, video size and fps, SoC temperature, crosshair, and boxes or text from other programs (`osd_ext_port`). The drawing, the layout and the MAVLink handling are the same files as rkfpv's.
+- The encoder blends it while it encodes (MPP encoder OSD, VEPU540), so the camera picture stays zero copy. `fpv set osd_layout ...` moves elements live; `osd`, `osd_ext_port` apply on `fpv restart video`.
+- It needs telemetry (`telemetry_enabled true`, an FC on pins 3/5): `mavbridge` copies the FC's MAVLink to the OSD on udp 14560. Without an FC it shows "NO FC DATA", like the Mini.
+- If the encoder refuses the OSD, rkcam logs it and runs the video without it.
 
 ## Image controls (rkaiq inside rkcam)
 - rkcam starts rkaiq itself with the IQ files in `/etc/iqfiles`, before the stream, like rkfpv on the Mini. `rkaiq_3A_server` is disabled at boot (the installer does that; `--rollback` enables it again).

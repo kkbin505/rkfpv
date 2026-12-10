@@ -1,84 +1,47 @@
+/* OSD drawing, shared by every board (see osd.h). The canvas comes from a
+ * backend: osd_rgn.c (Luckfox), osd_mpp.c (ZERO 3W). */
 #include "osd.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "rk_comm_rgn.h"
-#include "rk_mpi_rgn.h"
-
 #include "osd_font.h"
 
-#define WHITE 0xFFFFFF
-#define BLACK 0x000000
-
 struct osd {
-	RGN_HANDLE handle;
-	MPP_CHN_S chn;
-	int w, h;                       /* canvas size (16-aligned) */
+	int w, h;                       /* canvas size */
+	int bpp;                        /* 2 or 8 */
 	const osd_font_t *font;
-	RGN_CANVAS_INFO_S canvas;       /* valid between osd_begin and osd_commit */
+	const osd_backend_t *be;
+	void *ctx;
+	uint8_t *buf;                   /* valid between osd_begin and osd_commit */
+	int stride;                     /* bytes per row */
 	int drawing;
-	unsigned long errors;           /* RGN calls failed: logged 1st, 2nd, 4th, 8th ... */
+	unsigned long errors;           /* backend calls failed: logged 1st, 2nd, 4th, 8th ... */
 };
 
-/* an RGN error repeats at every redraw (4/s): log it with doubling gaps */
+/* a backend error repeats at every redraw (4/s): log it with doubling gaps */
 static int osd_log_err(osd_t *o)
 {
 	o->errors++;
 	return (o->errors & (o->errors - 1)) == 0;
 }
 
-osd_t *osd_create(int handle, int venc_chn, int width, int height)
+osd_t *osd_new(int w, int h, int bpp, const osd_backend_t *be, void *ctx)
 {
+	if ((bpp != 2 && bpp != 8) || w <= 0 || h <= 0)
+		return NULL;
 	osd_t *o = calloc(1, sizeof *o);
 	if (!o)
 		return NULL;
-	o->handle = handle;
-	o->w = width & ~15;             /* region size and position: 16-aligned */
-	o->h = height & ~15;
-	o->font = height >= 1000 ? &osd_font_large : &osd_font_small;
-	o->chn.enModId = RK_ID_VENC;
-	o->chn.s32DevId = 0;
-	o->chn.s32ChnId = venc_chn;
-
-	RGN_ATTR_S a;
-	memset(&a, 0, sizeof a);
-	a.enType = OVERLAY_RGN;
-	a.unAttr.stOverlay.enPixelFmt = RK_FMT_2BPP;
-	a.unAttr.stOverlay.u32CanvasNum = 2;    /* draw into one while the encoder reads the other */
-	a.unAttr.stOverlay.stSize.u32Width = o->w;
-	a.unAttr.stOverlay.stSize.u32Height = o->h;
-	RK_S32 r = RK_MPI_RGN_Create(handle, &a);
-	if (r != RK_SUCCESS) {
-		fprintf(stderr, "osd: RGN_Create(%d, %dx%d): %#x\n", handle, o->w, o->h, r);
-		free(o);
-		return NULL;
-	}
-
-	RGN_CHN_ATTR_S c;
-	memset(&c, 0, sizeof c);
-	c.bShow = RK_TRUE;
-	c.enType = OVERLAY_RGN;
-	c.unChnAttr.stOverlayChn.stPoint.s32X = 0;
-	c.unChnAttr.stOverlayChn.stPoint.s32Y = 0;
-	c.unChnAttr.stOverlayChn.u32BgAlpha = 0;
-	c.unChnAttr.stOverlayChn.u32FgAlpha = 255;
-	c.unChnAttr.stOverlayChn.u32Layer = (RK_U32)handle & 7;
-	/* 2bpp pixel: bit 1 = opaque, bit 0 = LUT index. So 0 = transparent,
-	 * 2 = LUT[0] (outline), 3 = LUT[1] (glyph). Seen on the board: with the
-	 * two swapped, every stroke showed as a white outline around black. */
-	c.unChnAttr.stOverlayChn.u32ColorLUT[0] = BLACK;
-	c.unChnAttr.stOverlayChn.u32ColorLUT[1] = WHITE;
-	r = RK_MPI_RGN_AttachToChn(handle, &o->chn, &c);
-	if (r != RK_SUCCESS) {
-		fprintf(stderr, "osd: RGN_AttachToChn(%d -> venc %d): %#x\n", handle, venc_chn, r);
-		RK_MPI_RGN_Destroy(handle);
-		free(o);
-		return NULL;
-	}
-	fprintf(stderr, "osd: %dx%d 2bpp overlay on venc %d (font %dx%d)\n",
-		o->w, o->h, venc_chn, o->font->w, o->font->h);
+	o->w = w;
+	o->h = h;
+	o->bpp = bpp;
+	o->font = h >= 1000 ? &osd_font_large : &osd_font_small;
+	o->be = be;
+	o->ctx = ctx;
+	fprintf(stderr, "osd: %dx%d %dbpp overlay on %s (font %dx%d)\n",
+		w, h, bpp, be->name, o->font->w, o->font->h);
 	return o;
 }
 
@@ -86,10 +49,12 @@ void osd_destroy(osd_t *o)
 {
 	if (!o)
 		return;
-	RK_MPI_RGN_DetachFromChn(o->handle, &o->chn);
-	RK_MPI_RGN_Destroy(o->handle);
+	if (o->be->destroy)
+		o->be->destroy(o->ctx);
 	free(o);
 }
+
+void *osd_backend_ctx(const osd_t *o) { return o->ctx; }
 
 int osd_width(const osd_t *o) { return o->w; }
 int osd_height(const osd_t *o) { return o->h; }
@@ -98,15 +63,17 @@ int osd_char_width(const osd_t *o) { return o->font->w; }
 
 int osd_begin(osd_t *o)
 {
-	RK_S32 r = RK_MPI_RGN_GetCanvasInfo(o->handle, &o->canvas);
-	if (r != RK_SUCCESS || !o->canvas.u64VirAddr) {
+	uint8_t *buf = NULL;
+	int stride = 0;
+	if (o->be->begin(o->ctx, &buf, &stride) || !buf || stride <= 0) {
 		if (osd_log_err(o))
-			fprintf(stderr, "osd: GetCanvasInfo: %#x (%lu errors)\n", r, o->errors);
+			fprintf(stderr, "osd: %s: no canvas (%lu errors)\n", o->be->name, o->errors);
 		return -1;
 	}
+	o->buf = buf;
+	o->stride = stride;
 	/* the other canvas still holds an older picture: start empty */
-	memset((void *)(uintptr_t)o->canvas.u64VirAddr, 0,
-	       (size_t)o->canvas.u32VirWidth * o->canvas.u32VirHeight / 4);
+	memset(buf, 0, (size_t)stride * o->h);
 	o->drawing = 1;
 	return 0;
 }
@@ -116,25 +83,35 @@ int osd_commit(osd_t *o)
 	if (!o->drawing)
 		return -1;
 	o->drawing = 0;
-	RK_S32 r = RK_MPI_RGN_UpdateCanvas(o->handle);
-	if (r != RK_SUCCESS) {
+	if (o->be->commit(o->ctx)) {
 		if (osd_log_err(o))
-			fprintf(stderr, "osd: UpdateCanvas: %#x (%lu errors)\n", r, o->errors);
+			fprintf(stderr, "osd: %s: commit failed (%lu errors)\n", o->be->name, o->errors);
 		return -1;
 	}
 	return 0;
 }
 
-/* 2 bits per pixel, the leftmost pixel in the HIGHEST bits (seen on the
- * board: lowest-first mirrored every 4 pixels, "NO FC DATA" became noise) */
+/* 2 bits per pixel: the leftmost pixel in the HIGHEST bits (seen on the
+ * board: lowest-first mirrored every 4 pixels, "NO FC DATA" became noise).
+ * 8 bits per pixel: one byte each. */
 #define PX_SHIFT(x) ((3 - ((x) & 3)) * 2)
+
+static inline unsigned get(const osd_t *o, int x, int y)
+{
+	const uint8_t *row = o->buf + (size_t)y * o->stride;
+	return o->bpp == 8 ? row[x] : (row[x / 4] >> PX_SHIFT(x)) & 3u;
+}
 
 static inline void put(osd_t *o, int x, int y, unsigned v)
 {
 	if (x < 0 || y < 0 || x >= o->w || y >= o->h)
 		return;
-	uint8_t *p = (uint8_t *)(uintptr_t)o->canvas.u64VirAddr +
-		     ((size_t)y * o->canvas.u32VirWidth + x) / 4;
+	uint8_t *row = o->buf + (size_t)y * o->stride;
+	if (o->bpp == 8) {
+		row[x] = (uint8_t)v;
+		return;
+	}
+	uint8_t *p = row + x / 4;
 	int sh = PX_SHIFT(x);
 	*p = (uint8_t)((*p & ~(3u << sh)) | (v << sh));
 }
@@ -157,12 +134,9 @@ void osd_text(osd_t *o, int x, int y, const char *s)
 				else if (v == 2) {
 					/* outline must not cut into the neighbour's glyph */
 					int px = x + gx, py = y + gy;
-					if (px >= 0 && py >= 0 && px < o->w && py < o->h) {
-						uint8_t *p = (uint8_t *)(uintptr_t)o->canvas.u64VirAddr +
-							     ((size_t)py * o->canvas.u32VirWidth + px) / 4;
-						if (((*p >> PX_SHIFT(px)) & 3) != 3)
-							put(o, px, py, 2);
-					}
+					if (px >= 0 && py >= 0 && px < o->w && py < o->h &&
+					    get(o, px, py) != 3)
+						put(o, px, py, 2);
 				}
 			}
 	}
@@ -179,9 +153,7 @@ static inline void put_edge(osd_t *o, int x, int y)
 {
 	if (x < 0 || y < 0 || x >= o->w || y >= o->h)
 		return;
-	const uint8_t *p = (const uint8_t *)(uintptr_t)o->canvas.u64VirAddr +
-			   ((size_t)y * o->canvas.u32VirWidth + x) / 4;
-	if (((*p >> PX_SHIFT(x)) & 3) != 3)
+	if (get(o, x, y) != 3)
 		put(o, x, y, 2);
 }
 

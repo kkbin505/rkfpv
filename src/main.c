@@ -57,9 +57,11 @@
 #include "dvr.h"
 #include "isp.h"
 #include "osd.h"
+#include "osd_rgn.h"
 #include "frametap.h"
 #include "osd_ext.h"
 #include "osd_layout.h"
+#include "osd_run.h"
 #include "telem.h"
 #include "preview.h"
 #include "rtp_h265.h"
@@ -554,62 +556,8 @@ static void venc_apply_rc(int chn, const enc_params_t *c)
 #define OSD_LINK_HANDLE 0
 #define OSD_DVR_HANDLE 1
 
-#define TELEM_PORT 14560                /* mavbridge -c copies the FC stream here */
-#define UPLINK_STATUS "/tmp/wfb_uplink.status"
-#define OSD_PERIOD_US 250000            /* 4 redraws per second */
-#define OSD_EXT_MIN_US 40000            /* new external shapes: redraw at most 25/s */
-#define SOC_TEMP "/sys/class/thermal/thermal_zone0/temp"   /* RV1103 tsadc, m°C */
-
-/* SoC temperature in whole degrees C; 0 if there is no sensor. Kept open
- * and re-read with pread: one syscall, no process, once per second. */
-static int read_soc_temp(int *c)
-{
-	static int fd = -2;
-	if (fd == -2)
-		fd = open(SOC_TEMP, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return 0;
-	char b[16];
-	ssize_t n = pread(fd, b, sizeof b - 1, 0);
-	if (n <= 0)
-		return 0;
-	b[n] = 0;
-	long mc = strtol(b, NULL, 10);
-	*c = (int)((mc + (mc < 0 ? -500 : 500)) / 1000);
-	return mc > -40000 && mc < 150000;
-}
-
-/* air-side wfb_rx (uplink from the ground station), see wfb.sh */
-static int read_uplink(int *rssi, int *lq)
-{
-	struct stat st;
-	if (stat(UPLINK_STATUS, &st) || time(NULL) - st.st_mtime > 3)
-		return 0;
-	FILE *f = fopen(UPLINK_STATUS, "r");
-	if (!f)
-		return 0;
-	char r[16] = "";
-	int uniq = 0, lost = 0;
-	int n = fscanf(f, "rssi=%15s uniq=%d lost=%d", r, &uniq, &lost);
-	fclose(f);
-	if (n != 3 || uniq + lost == 0 || !strcmp(r, "none"))
-		return 0;
-	*rssi = atoi(r);
-	*lq = uniq * 100 / (uniq + lost);
-	return 1;
-}
-
-/* one OSD redraw, timed */
-static uint64_t draw_osd(osd_t *o, const osd_view_t *base, uint64_t (*clock_us)(void))
-{
-	if (!o)
-		return 0;
-	uint64_t t0 = clock_us();
-	osd_view_t v = *base;
-	v.ul_ok = read_uplink(&v.ul_rssi, &v.ul_lq);
-	osd_draw_view(o, &v);
-	return clock_us() - t0;
-}
+/* OSD loop helpers (telemetry, uplink, temperature, redraw timing):
+ * osd_run.c, shared with rkcam */
 
 /* ---- DVR stream capture (dual mode) ------------------------------------ */
 
@@ -835,7 +783,9 @@ int main(int argc, char **argv)
 
 	int ret = EXIT_STARTUP, isp_up = 0, vi_up = 0, venc_up = 0, bound = 0, stalled = 0;
 	osd_t *osd_link = NULL, *osd_dvr = NULL;
-	int telem_fd = -1, ext_fd = -1;
+	/* the OSD loop's state (telemetry, external shapes): ~5 KB, not on the stack */
+	static osd_run_t orun;
+	orun.telem_fd = orun.ext_fd = -1;
 	int dvr_vi_up = 0, dvr_venc_up = 0, dvr_bound = 0, dual = 0, cap_started = 0;
 	pthread_t cap_thr, tap_thr;
 	struct dvr_cap cap;
@@ -994,31 +944,12 @@ int main(int argc, char **argv)
 			fprintf(stderr, "osd: dvr_osd = 0 needs the recording's own encoder (dvr_size not link); "
 				"the recording is the radio stream, with its OSD\n");
 	}
-	uint64_t t_osd = now_us(), osd_worst = 0, temp_ms = 0;
-	int temp_ok = 0, temp_c = 0, fps_x10 = -1;
-	unsigned long fps_n0 = 0;
-	uint64_t fps_t0 = 0;
-	telem_t telem;
-	telem_init(&telem);
+	uint64_t osd_worst = 0;
 	/* the OSD's telemetry; also the arm source for dvr_trigger = arm
 	 * when there is no blackbox */
 	int telem_arm = dvr && cfg.dvr_trigger;  /* with the blackbox: when bblog has no log */
-	telem_fd = (osd_link || osd_dvr || telem_arm) ? telem_open(TELEM_PORT) : -1;
-	if ((osd_link || osd_dvr || telem_arm) && telem_fd < 0)
-		fprintf(stderr, "osd: cannot listen on udp %d for telemetry\n", TELEM_PORT);
-	static osd_ext_t ext;           /* ~4 KB: not on the stack */
-	osd_ext_init(&ext);
-	int ext_dirty = 0;
-	if (cfg.osd_ext_port && (osd_link || osd_dvr)) {
-		ext_fd = osd_ext_open(cfg.osd_ext_port);
-		if (ext_fd < 0)
-			fprintf(stderr, "osd: cannot listen on 127.0.0.1:%d for external shapes\n",
-				cfg.osd_ext_port);
-		else
-			fprintf(stderr, "osd: external shapes on 127.0.0.1:%d (ttl %d ms)\n",
-				cfg.osd_ext_port, cfg.osd_ext_ttl_ms);
-	} else if (cfg.osd_ext_port)
-		fprintf(stderr, "osd: osd_ext_port needs osd = 1\n");
+	osd_run_open(&orun, osd_link || osd_dvr, telem_arm, cfg.osd_ext_port, cfg.osd_ext_ttl_ms,
+		     now_us());
 
 	uint64_t t0 = now_us(), frames = 0, bytes = 0, max_frame = 0, cur_frame = 0;
 	uint64_t pkts0 = 0, t_start = t0, dvr_f0 = 0, dvr_b0 = 0;
@@ -1086,7 +1017,7 @@ int main(int argc, char **argv)
 						dvr_start(dvr);
 					dvr_stop_at = 0;
 				}
-				if (n.dvr_trigger && telem_fd < 0)
+				if (n.dvr_trigger && orun.telem_fd < 0)
 					fprintf(stderr, "reload: dvr_trigger = arm from telemetry needs a restart\n");
 				cfg.dvr_trigger = n.dvr_trigger;
 				cfg.dvr_arm_tail = n.dvr_arm_tail;
@@ -1098,8 +1029,8 @@ int main(int argc, char **argv)
 		const char *why = "";
 		uint64_t now = now_us();
 		int tel = -1;                   /* telemetry armed flag, -1 none / stale */
-		if (telem_fd >= 0 && telem.have_hb && now / 1000 - telem.last_ms < TELEM_FRESH_MS)
-			tel = telem.armed;
+		if (orun.telem_fd >= 0 && orun.telem.have_hb && now / 1000 - orun.telem.last_ms < TELEM_FRESH_MS)
+			tel = orun.telem.armed;
 		if (tel != 1 || armed)
 			tel_armed_since = 0;
 		else if (!tel_armed_since)
@@ -1140,8 +1071,8 @@ int main(int argc, char **argv)
 				ev = 2;
 				why = bbst == 0 ? "bblog idle" : "telemetry (bblog not running)";
 			}
-		} else if (cfg.dvr_trigger && telem_fd >= 0 && telem.armed != armed) {
-			ev = telem.armed ? 1 : 2;
+		} else if (cfg.dvr_trigger && orun.telem_fd >= 0 && orun.telem.armed != armed) {
+			ev = orun.telem.armed ? 1 : 2;
 			why = "telemetry";
 		}
 		if (ev == 1) {
@@ -1283,16 +1214,8 @@ int main(int argc, char **argv)
 				(long long)((int64_t)(now_us() - last_pts) / 1000));
 		}
 
-		if (telem_fd >= 0)
-			telem_poll(&telem, telem_fd, now_us() / 1000);
-		if (ext_fd >= 0 && osd_ext_poll(&ext, ext_fd, now_us() / 1000))
-			ext_dirty = 1;
-		/* periodic redraw, or soon after new external shapes (tracking boxes
-		 * would lag up to a whole period otherwise) */
-		uint64_t since_osd = now_us() - t_osd;
-		if ((osd_link || osd_dvr) &&
-		    (since_osd >= OSD_PERIOD_US || (ext_dirty && since_osd >= OSD_EXT_MIN_US))) {
-			ext_dirty = 0;
+		osd_run_poll(&orun, now_us());
+		if ((osd_link || osd_dvr) && osd_run_due(&orun, now_us())) {
 			char ds[300] = "", rec[16] = "";
 			if (dvr) {
 				dvr_status(dvr, ds, sizeof ds);
@@ -1301,31 +1224,20 @@ int main(int argc, char **argv)
 				else if (strstr(ds, "state=full"))
 					snprintf(rec, sizeof rec, "CARD FULL");
 			}
-			uint64_t now_ms = now_us() / 1000;
-			if (now_ms - temp_ms >= 1000) {
-				temp_ok = read_soc_temp(&temp_c);
-				temp_ms = now_ms;
-				/* link frame rate over the last second */
-				unsigned long n = g_nframes;
-				if (fps_t0 && now_ms > fps_t0)
-					fps_x10 = (int)((n - fps_n0) * 10000ULL / (now_ms - fps_t0));
-				fps_n0 = n;
-				fps_t0 = now_ms;
-			}
-			osd_view_t v = { &telem, rec, 0, 0, 0, now_ms, temp_ok, temp_c,
-					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos };
-			uint64_t d1 = draw_osd(osd_link, &v, now_us);
+			osd_view_t v;
+			osd_run_view(&orun, &v, rec, g_nframes, now_us(), cfg.width, cfg.height, cfg.osd_pos);
+			uint64_t d1 = osd_run_draw(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;
 			v.vid_h = dp.height;
-			uint64_t d2 = draw_osd(osd_dvr, &v, now_us);
+			uint64_t d2 = osd_run_draw(osd_dvr, &v, now_us);
 			if (d1 + d2 > osd_worst) {
 				osd_worst = d1 + d2;
 				fprintf(stderr, "osd: redraw took %llu us (link %llu, dvr %llu) - slowest so far\n",
 					(unsigned long long)(d1 + d2), (unsigned long long)d1,
 					(unsigned long long)d2);
 			}
-			t_osd = now_us();
+			osd_run_done(&orun, now_us());
 		}
 
 		uint64_t t = now_us();
@@ -1381,10 +1293,7 @@ out:
 		g_iq_counted = 0;
 	}
 	/* each step is logged so a crash during teardown shows where it was */
-	if (telem_fd >= 0)
-		close(telem_fd);
-	if (ext_fd >= 0)
-		close(ext_fd);
+	osd_run_close(&orun);
 	osd_destroy(osd_link);
 	osd_destroy(osd_dvr);
 	if (tap_started) {              /* gives back its picture, removes the file */

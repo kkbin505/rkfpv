@@ -1,22 +1,37 @@
 /*
- * OSD burned into the encoded video with the SDK's region (RGN) overlay:
- * the VENC hardware blends a 2-bit-per-pixel canvas into every frame, so
- * drawing costs CPU only when the content changes.
+ * OSD burned into the encoded video. The drawing is shared by every board;
+ * a backend gives it a canvas the encoder hardware blends into every frame,
+ * so drawing costs CPU only when the content changes:
+ *   osd_rgn.c  Luckfox (rockit region, 2 bits per pixel)
+ *   osd_mpp.c  ZERO 3W (MPP encoder OSD, 8-bit palette index per pixel)
  *
- * One full-frame canvas per encoder channel (720p ~230 KB, 1080p ~520 KB
- * per buffer). 2BPP pixels: 0 transparent, 3 = LUT 0 (white), 2 = LUT 1
- * (black outline).
+ * Pixel values, the same for every backend: 0 transparent, 2 black (outline),
+ * 3 white (glyph). A 2bpp canvas holds them as they are; an 8bpp backend maps
+ * them with its palette.
  *
- * Use: osd_begin() -> draw (osd_text, osd_cross, ...) -> osd_commit().
+ * One full-frame canvas per encoder. Use: osd_begin() -> draw (osd_text,
+ * osd_cross, ...) -> osd_commit().
  */
 #ifndef RKFPV_OSD_H
 #define RKFPV_OSD_H
 
+#include <stdint.h>
+
 typedef struct osd osd_t;
 
-/* handle: RGN handle (unique per region); venc_chn: encoder to attach to */
-osd_t *osd_create(int handle, int venc_chn, int width, int height);
+/* What a board provides. begin: a canvas to draw into (another one than the
+ * encoder reads) and its row length in bytes; commit: show it. 0 = ok. */
+typedef struct {
+	const char *name;
+	int (*begin)(void *ctx, uint8_t **buf, int *stride);
+	int (*commit)(void *ctx);
+	void (*destroy)(void *ctx);
+} osd_backend_t;
+
+/* w, h: canvas size as the backend made it; bpp: 2 or 8 */
+osd_t *osd_new(int w, int h, int bpp, const osd_backend_t *be, void *ctx);
 void osd_destroy(osd_t *o);
+void *osd_backend_ctx(const osd_t *o);
 
 int osd_begin(osd_t *o);                /* get a cleared canvas; 0 = ok */
 void osd_text(osd_t *o, int x, int y, const char *s);   /* top-left pixel */

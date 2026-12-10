@@ -19,6 +19,10 @@
  * rkaiq_3A_server must not run. It starts before the stream and also sets
  * mirror / flip. -n: no rkaiq here (rkaiq_3A_server runs it; no isp_*
  * controls), the fallback fpv-air uses after exit code 4.
+ * The OSD (osd = 1): the same drawing, layout, MAVLink telemetry (udp
+ * 14560 from mavbridge) and external shapes (osd_ext_port) as rkfpv
+ * (osd.c, osd_layout.c, osd_run.c); the encoder blends it (osd_mpp.c).
+ *
  * Exit codes: 3 = camera / stream stalled (restart the pipeline), 4 = rkaiq
  * did not start (IQ file?), 1 = other error.
  *
@@ -27,6 +31,8 @@
  */
 #include "config.h"
 #include "isp.h"
+#include "osd_mpp.h"
+#include "osd_run.h"
 #include "rtp_h265.h"
 
 #include <dirent.h>
@@ -64,6 +70,13 @@ static int xioctl(int fd, unsigned long req, void *arg)
 	int r;
 	do r = ioctl(fd, req, arg); while (r < 0 && errno == EINTR);
 	return r;
+}
+
+static uint64_t now_us(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 }
 
 static double now_ms(void)
@@ -266,6 +279,14 @@ int main(int argc, char **argv)
 	MppEncHeaderMode hm = MPP_ENC_HEADER_MODE_EACH_IDR;	/* VPS/SPS/PPS before every IDR */
 	mpi->control(ctx, MPP_ENC_SET_HEADER_MODE, &hm);
 
+	/* OSD: blended by the encoder; a failure only costs the OSD */
+	osd_t *osd = c.osd ? osd_mpp_create(ctx, mpi, w, h) : NULL;
+	if (c.osd && !osd)
+		fprintf(stderr, "rkcam: no OSD (the video runs without it)\n");
+	static osd_run_t orun;          /* ~5 KB: not on the stack */
+	osd_run_open(&orun, osd != NULL, 0, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
+	uint64_t osd_worst = 0;
+
 	/* export capture buffers as dmabuf and import them into MPP */
 	MppBuffer mbuf[NBUF] = { 0 };
 	for (unsigned i = 0; i < rb.count; i++) {
@@ -315,6 +336,7 @@ int main(int argc, char **argv)
 				isp_apply(&nc.isp);
 				c.isp = nc.isp;
 			}
+			memcpy(c.osd_pos, nc.osd_pos, sizeof c.osd_pos);	/* next OSD redraw */
 		}
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		int r = poll(&p, 1, 2000);
@@ -349,6 +371,7 @@ int main(int argc, char **argv)
 		mpp_frame_set_fmt(frame, MPP_FMT_YUV420SP);
 		mpp_frame_set_buffer(frame, mbuf[b.index]);
 		mpp_frame_set_eos(frame, 0);
+		osd_mpp_attach(osd, frame);
 		if (mpi->encode_put_frame(ctx, frame)) {
 			fprintf(stderr, "rkcam: encode_put_frame failed\n");
 			mpp_frame_deinit(&frame);
@@ -373,6 +396,19 @@ int main(int argc, char **argv)
 			xioctl(fd, VIDIOC_QBUF, &b);
 		}
 		n++;
+
+		osd_run_poll(&orun, now_us());
+		if (osd && osd_run_due(&orun, now_us())) {
+			osd_view_t v;
+			osd_run_view(&orun, &v, "", (unsigned long)n, now_us(), w, h, c.osd_pos);
+			uint64_t d = osd_run_draw(osd, &v, now_us);
+			if (d > osd_worst) {
+				osd_worst = d;
+				fprintf(stderr, "osd: redraw took %llu us - slowest so far\n",
+					(unsigned long long)d);
+			}
+			osd_run_done(&orun, now_us());
+		}
 
 		double l = now_ms() - t_frame;
 		lat_sum += l;
@@ -400,6 +436,8 @@ int main(int argc, char **argv)
 	for (unsigned i = 0; i < rb.count; i++)
 		if (mbuf[i])
 			mpp_buffer_put(mbuf[i]);
+	osd_run_close(&orun);
+	osd_destroy(osd);
 	mpp_enc_cfg_deinit(cfg);
 	mpp_destroy(ctx);
 	close(fd);
