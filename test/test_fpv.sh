@@ -462,6 +462,12 @@ setup
 # mode + reset
 fpv mode debug > /dev/null; [ -e "$T/root/userdata/fpv.off" ] && ok "mode debug" || bad "mode debug"
 fpv mode auto > /dev/null; [ ! -e "$T/root/userdata/fpv.off" ] && ok "mode auto" || bad "mode auto"
+# not writable (adb's shell user without root): an error, not "boot mode: auto"
+chmod a-w "$T/root/userdata"
+if [ -w "$T/root/userdata" ]; then ok "mode unwritable (skipped: running as root)"
+elif fpv mode debug > /dev/null 2>&1; then bad "mode debug succeeds without write access"
+else ok "mode debug fails without write access"; fi
+chmod u+w "$T/root/userdata"
 fpv set bitrate 5000 > /dev/null; fpv reset > /dev/null
 check "reset" "bitrate = 3500" "$(fpv get bitrate)"
 
