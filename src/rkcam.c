@@ -6,19 +6,33 @@
  *   -> MPP hardware encoder, zero copy (the encoder reads the ISP buffer)
  *   -> RTP H.265 (src/rtp_h265.c) -> UDP (wfb_tx -u port)
  *
- *   rkcam [-c /etc/rkfpv.conf] [-d /dev/videoN] [-s key=value ...] [-v]
+ *   rkcam [-c /etc/rkfpv.conf] [-d /dev/videoN] [-i iqdir] [-n] [-s key=value ...] [-v]
  *
  * Settings come from rkfpv.conf (same keys and parser as rkfpv): size, fps,
- * rc, bitrate, max_bitrate, gop, pkt_size, pt, dst, port, stats. -s
- * overrides one key. SIGHUP reloads the file and applies the encoder keys
- * (rc, bitrate, max_bitrate, gop) live; the rest needs a restart.
- * The ISP itself (exposure, white balance) is rkaiq_3A_server's job; the
- * sensor mode, flip and mirror are set by fpv-air before rkcam starts.
+ * rc, bitrate, max_bitrate, gop, pkt_size, pt, dst, port, stats, mirror,
+ * flip and the isp_* image controls. -s overrides one key. SIGHUP reloads
+ * the file and applies the encoder keys (rc, bitrate, max_bitrate, gop) and
+ * the isp_* controls live; the rest needs a restart.
+ *
+ * The ISP: rkaiq runs inside rkcam (src/isp.c, the same code as rkfpv on the
+ * Luckfox boards), with the IQ files in -i (default /etc/iqfiles), so
+ * rkaiq_3A_server must not run. It starts before the stream and also sets
+ * mirror / flip. -n: no rkaiq here (rkaiq_3A_server runs it; no isp_*
+ * controls), the fallback fpv-air uses after exit code 4.
+ * The OSD (osd = 1): the same drawing, layout, MAVLink telemetry (udp
+ * 14560 from mavbridge) and external shapes (osd_ext_port) as rkfpv
+ * (osd.c, osd_layout.c, osd_run.c); the encoder blends it (osd_mpp.c).
+ *
+ * Exit codes: 3 = camera / stream stalled (restart the pipeline), 4 = rkaiq
+ * did not start (IQ file?), 1 = other error.
  *
  * Stats every `stats` seconds on stderr, in rkfpv's format (fpv status):
- *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms
+ *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms | exp 8.3 ms gain 2.1x
  */
 #include "config.h"
+#include "isp.h"
+#include "osd_mpp.h"
+#include "osd_run.h"
 #include "rtp_h265.h"
 
 #include <dirent.h>
@@ -56,6 +70,13 @@ static int xioctl(int fd, unsigned long req, void *arg)
 	int r;
 	do r = ioctl(fd, req, arg); while (r < 0 && errno == EINTR);
 	return r;
+}
+
+static uint64_t now_us(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 }
 
 static double now_ms(void)
@@ -145,20 +166,24 @@ static void set_rc(MppEncCfg cfg, const rkfpv_config_t *c)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: rkcam [-c rkfpv.conf] [-d /dev/videoN] [-s key=value ...] [-v]\n");
+	fprintf(stderr, "usage: rkcam [-c rkfpv.conf] [-d /dev/videoN] [-i iqdir] [-n] [-s key=value ...] [-v]\n");
 }
 
 int main(int argc, char **argv)
 {
 	const char *conf = "/etc/rkfpv.conf";
+	/* the IQ files' place on Radxa OS; rkfpv.conf's iq_dir is the Luckfox one */
+	const char *iq_dir = "/etc/iqfiles";
 	char dev[64] = "";
 	char *ov[MAX_OVERRIDES];
-	int nov = 0, verbose = 0, o;
+	int nov = 0, verbose = 0, use_isp = 1, o;
 
-	while ((o = getopt(argc, argv, "c:d:s:v")) != -1) {
+	while ((o = getopt(argc, argv, "c:d:i:ns:v")) != -1) {
 		switch (o) {
 		case 'c': conf = optarg; break;
 		case 'd': snprintf(dev, sizeof dev, "%s", optarg); break;
+		case 'i': iq_dir = optarg; break;
+		case 'n': use_isp = 0; break;
 		case 's':
 			if (nov < MAX_OVERRIDES)
 				ov[nov++] = optarg;
@@ -190,6 +215,18 @@ int main(int argc, char **argv)
 	}
 	rtp.pt = c.pt;
 	const int w = c.width, h = c.height, fps = c.fps;
+
+	/* rkaiq before the stream starts (it prepares the ISP for the sensor
+	 * mode); mirror / flip through rkaiq, which also fixes the Bayer order */
+	if (use_isp) {
+		int r = isp_start(iq_dir, fps, c.mirror, c.flip, c.sensor_w, c.sensor_h);
+		if (r) {
+			fprintf(stderr, "rkcam: rkaiq did not start (%s)\n",
+				r == ISP_ERR_SENSOR ? "no sensor" : "IQ file in the IQ dir?");
+			return r == ISP_ERR_SENSOR ? 3 : 4;
+		}
+		isp_apply(&c.isp);
+	}
 
 	/* V4L2 */
 	int fd = open(dev, O_RDWR | O_NONBLOCK);
@@ -242,6 +279,14 @@ int main(int argc, char **argv)
 	MppEncHeaderMode hm = MPP_ENC_HEADER_MODE_EACH_IDR;	/* VPS/SPS/PPS before every IDR */
 	mpi->control(ctx, MPP_ENC_SET_HEADER_MODE, &hm);
 
+	/* OSD: blended by the encoder; a failure only costs the OSD */
+	osd_t *osd = c.osd ? osd_mpp_create(ctx, mpi, w, h) : NULL;
+	if (c.osd && !osd)
+		fprintf(stderr, "rkcam: no OSD (the video runs without it)\n");
+	static osd_run_t orun;          /* ~5 KB: not on the stack */
+	osd_run_open(&orun, osd != NULL, 0, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
+	uint64_t osd_worst = 0;
+
 	/* export capture buffers as dmabuf and import them into MPP */
 	MppBuffer mbuf[NBUF] = { 0 };
 	for (unsigned i = 0; i < rb.count; i++) {
@@ -287,6 +332,11 @@ int main(int argc, char **argv)
 				c.gop = nc.gop;
 				c.stats_interval = nc.stats_interval ? nc.stats_interval : c.stats_interval;
 			}
+			if (use_isp) {
+				isp_apply(&nc.isp);
+				c.isp = nc.isp;
+			}
+			memcpy(c.osd_pos, nc.osd_pos, sizeof c.osd_pos);	/* next OSD redraw */
 		}
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		int r = poll(&p, 1, 2000);
@@ -321,6 +371,7 @@ int main(int argc, char **argv)
 		mpp_frame_set_fmt(frame, MPP_FMT_YUV420SP);
 		mpp_frame_set_buffer(frame, mbuf[b.index]);
 		mpp_frame_set_eos(frame, 0);
+		osd_mpp_attach(osd, frame);
 		if (mpi->encode_put_frame(ctx, frame)) {
 			fprintf(stderr, "rkcam: encode_put_frame failed\n");
 			mpp_frame_deinit(&frame);
@@ -346,17 +397,34 @@ int main(int argc, char **argv)
 		}
 		n++;
 
+		osd_run_poll(&orun, now_us());
+		if (osd && osd_run_due(&orun, now_us())) {
+			osd_view_t v;
+			osd_run_view(&orun, &v, "", (unsigned long)n, now_us(), w, h, c.osd_pos);
+			uint64_t d = osd_run_draw(osd, &v, now_us);
+			if (d > osd_worst) {
+				osd_worst = d;
+				fprintf(stderr, "osd: redraw took %llu us - slowest so far\n",
+					(unsigned long long)d);
+			}
+			osd_run_done(&orun, now_us());
+		}
+
 		double l = now_ms() - t_frame;
 		lat_sum += l;
 		if (l > lat_max)
 			lat_max = l;
 		double t = now_ms(), s = (t - t0) / 1000;
 		if (c.stats_interval && s >= c.stats_interval) {
+			char ae[64] = "";
+			float ems, egain;
+			if (use_isp && !isp_exposure(&ems, &egain))
+				snprintf(ae, sizeof ae, " | exp %.1f ms gain %.1fx", ems, egain);
 			fprintf(stderr, "stats: %.1f fps, %.0f kbps, max frame %llu B, %.0f pkt/s, "
-				"send errors %llu | latency avg %.1f max %.1f ms\n",
+				"send errors %llu | latency avg %.1f max %.1f ms%s\n",
 				frames / s, bytes * 8 / s / 1000, (unsigned long long)max_frame,
 				(rtp.pkts_sent - pkts0) / s, (unsigned long long)rtp.send_errors,
-				frames ? lat_sum / frames : 0, lat_max);
+				frames ? lat_sum / frames : 0, lat_max, ae);
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;
@@ -368,9 +436,13 @@ int main(int argc, char **argv)
 	for (unsigned i = 0; i < rb.count; i++)
 		if (mbuf[i])
 			mpp_buffer_put(mbuf[i]);
+	osd_run_close(&orun);
+	osd_destroy(osd);
 	mpp_enc_cfg_deinit(cfg);
 	mpp_destroy(ctx);
 	close(fd);
+	if (use_isp)
+		isp_stop();
 	rtp_h265_close(&rtp);
 	return rc;
 }

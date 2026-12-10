@@ -41,18 +41,18 @@ The parameter table's last column names a capability: `osd`, `dvr`, `blackbox`, 
 - A new setting for a new feature gets the feature's capability in the table from the start.
 
 ### 3. Features live in a shared core; chip libraries stay in a thin backend
-`rkfpv` and `rkcam` are two programs today; they share only the config parser and the RTP code. Every video feature written into `rkfpv` (OSD, DVR, frame tap, preview) has to be written again for `rkcam`. The target:
+`rkfpv` (Luckfox) and `rkcam` (ZERO 3W) are thin backends around the same video code. `VIDEO_SHARED` in the `Makefile` lists it once, and both programs are built from that list:
 
-```
-           shared core                         backend (one per chip family)
-  config, reload, stats, RTP, DVR writer,  <-> open camera, get encoded frame,
-  OSD drawing (bitmap), frame tap, preview      set encoder params, set ISP value,
-                                                grey frame, blend overlay bitmap
-```
+| Shared (`VIDEO_SHARED`) | Luckfox backend (`rkfpv`) | ZERO 3W backend (`rkcam`) |
+|---|---|---|
+| `config.c` settings and reload, `rtp_h265.c` RTP | `main.c`: rockit VI / VENC | `rkcam.c`: V4L2 / MPP |
+| `isp.c` ISP controls (rkaiq uapi2) | SDK rkaiq (ISP3.2) | Radxa OS rkaiq 6.8 (ISP2.1) |
+| `osd.c` drawing, `osd_layout.c` what goes where, `osd_run.c` telemetry / shapes / redraw timing, `osd_ext.c`, `telem.c` | `osd_rgn.c`: rockit region, 2 bits per pixel | `osd_mpp.c`: MPP encoder OSD, 8-bit palette |
+| | DVR, preview, frame tap (Luckfox only so far) | |
 
-- New video features are written against the backend interface, not against rockit or MPP directly.
-- DVR writes containers itself from encoded frames (not through a vendor muxer); OSD draws into a bitmap the backend blends (rockit RGN on RV1106, RGA on RK3566).
-- The split happens when the first video feature moves to the ZERO 3W (likely OSD); until then, keep new rkfpv code in functions that do not call rockit, so they can move.
+- **A backend only supplies the chip calls.** For the OSD that is an `osd_backend_t`: give a canvas (`begin`), show it (`commit`). Everything drawn is the same on every board; `test/test_osd` checks that the 8-bit canvas gives the same picture as the 2-bit one, pixel for pixel.
+- **Where an ISP generation has its own API** (DRC v12 / v10), the shared code uses the one that answers at start, never `#ifdef BOARD`.
+- **New video features are written in shared files**, added to `VIDEO_SHARED`, and need at most a small backend hook. DVR (container writing from encoded frames), preview and frame tap are next: they are still `rkfpv`-only and have to move into shared files before the ZERO 3W gets them.
 
 ### 4. Service logic in portable shell; init systems only call it
 - Scripts are POSIX `sh` and run under busybox `ash` and `dash`. No bashisms.

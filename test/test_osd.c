@@ -12,6 +12,7 @@
 #include "rk_comm_rgn.h"
 #include "rk_mpi_rgn.h"
 #include "../src/osd.h"
+#include "../src/osd_rgn.h"
 #include "../src/osd_layout.h"
 
 static uint8_t *g_buf;
@@ -46,6 +47,19 @@ RK_S32 RK_MPI_RGN_GetCanvasInfo(RGN_HANDLE h, RGN_CANVAS_INFO_S *ci)
 	return 0;
 }
 RK_S32 RK_MPI_RGN_UpdateCanvas(RGN_HANDLE h) { (void)h; g_updates++; return 0; }
+
+/* an 8-bit canvas in memory, like the ZERO 3W's encoder OSD (osd_mpp.c) */
+static uint8_t *g_buf8;
+static int mem8_begin(void *c, uint8_t **buf, int *stride)
+{
+	(void)c;
+	memset(g_buf8, 0x55, (size_t)g_w * g_h);       /* garbage: osd_begin must clear */
+	*buf = g_buf8;
+	*stride = g_w;
+	return 0;
+}
+static int mem8_commit(void *c) { (void)c; return 0; }
+static const osd_backend_t mem8 = { "8-bit test canvas", mem8_begin, mem8_commit, NULL };
 
 int main(int argc, char **argv)
 {
@@ -155,6 +169,22 @@ int main(int argc, char **argv)
 	v.now_ms = now;
 	osd_draw_view(o, &v);               /* picture with the box again */
 	g_updates = 1;
+
+	/* the same view on an 8-bit canvas (ZERO 3W): the same picture, pixel
+	 * for pixel, so both boards show one OSD */
+	g_buf8 = malloc((size_t)g_w * g_h);
+	osd_t *o8 = osd_new(g_w, g_h, 8, &mem8, NULL);
+	if (!o8 || !g_buf8) { printf("FAIL: 8-bit canvas\n"); fails++; }
+	else {
+		osd_draw_view(o8, &v);
+		int diff = 0;
+		for (int yy = 0; yy < g_h; yy++)
+			for (int xx = 0; xx < g_w; xx++)
+				diff += g_buf8[yy * g_w + xx] != PX(xx, yy);
+		if (diff) { printf("FAIL: 8-bit canvas differs in %d pixels\n", diff); fails++; }
+		osd_destroy(o8);
+	}
+	free(g_buf8);
 
 	FILE *f = fopen(argc > 1 ? argv[1] : "osd.pgm", "wb");
 	fprintf(f, "P5 %d %d 255\n", g_w, g_h);

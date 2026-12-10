@@ -45,6 +45,7 @@ if [ "$1" = --rollback ]; then
 	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
 	systemctl daemon-reload
 	[ -f "$BK/rkfpv-air.enabled" ] && systemctl enable rkfpv-air
+	[ -f "$BK/rkaiq_3A.enabled" ] && systemctl enable rkaiq_3A
 	depmod -a
 	echo "rolled back from $BK; reboot to finish"
 	exit 0
@@ -75,6 +76,7 @@ if [ ! -f "$BK/manifest" ]; then
 		[ -e "$f" ] && { mkdir -p "$BK/files$(dirname "$f")"; cp -a "$f" "$BK/files$f"; }
 	done
 	systemctl is-enabled -q rkfpv-air 2>/dev/null && touch "$BK/rkfpv-air.enabled"
+	systemctl is-enabled -q rkaiq_3A 2>/dev/null && touch "$BK/rkaiq_3A.enabled"
 	# the rollback works without the package
 	cp "$0" "$BK/install.sh"
 	echo "backup: $BK (rollback: sudo sh $BK/install.sh --rollback)"
@@ -172,6 +174,10 @@ fi
 install -m 644 $UNITS /etc/systemd/system/
 systemctl daemon-reload
 systemctl disable rkfpv-air 2>/dev/null || true
+# rkaiq runs inside rkcam now; the server only as fpv-air's fallback (started
+# by hand then), so not at boot
+systemctl disable rkaiq_3A 2>/dev/null || true
+systemctl stop rkaiq_3A 2>/dev/null || true
 systemctl enable rkfpv-link rkfpv-video
 systemctl start rkfpv-link rkfpv-video
 
