@@ -3,8 +3,8 @@
 The same `fpv` command, settings files and configurator as on the Luckfox boards, on a Radxa ZERO 3W running Radxa OS (Debian bookworm). The camera is an IMX462 or IMX290 module (2-lane, Raspberry Pi style) through the RK3566 ISP. The radio is wfb-ng with an RTL8812AU or RTL8812CU on the USB host port.
 
 **Status: first port.**
-- Supported: video, radio, camera mode, mirror/flip and status.
-- Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, ISP controls (exposure and white balance come from the IQ file through `rkaiq_3A_server`), and MAVLink telemetry.
+- Supported: video, radio, camera mode, mirror/flip, status and MAVLink telemetry.
+- Not on this board yet: OSD, DVR, blackbox, frame tap, hotspot, and ISP controls (exposure and white balance come from the IQ file through `rkaiq_3A_server`).
 - Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together
@@ -26,6 +26,12 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 - **Link supervisor:** `rkfpv-link.service` brings the radio up and restarts it when the WiFi card drops off USB, the same checks as S99fpv.
 - **`fpv mode debug`** (`/userdata/fpv.off`) keeps both services from starting at boot.
 
+## Flight controller (MAVLink)
+- **Wiring:** FC TX → header **pin 3** (UART3 RX), FC RX → **pin 5** (UART3 TX), GND → pin 6. 3.3 V levels.
+- **Device:** `/dev/ttyS3`, the same name as on the Mini. The installer enables the `rk3568-uart3-m0` overlay; it takes effect at the next boot.
+- **ArduPilot:** on that FC serial port `SERIALn_PROTOCOL 2` (MAVLink2) and `SERIALn_BAUD 115` (115200, `fpv set baud` must match).
+- **What runs:** `mavbridge` and the telemetry wfb ports, started by the shared `wfb.sh` exactly as on the Mini. `mav_local_port` gives programs on the board (rkfpv-pro) their own MAVLink port.
+
 ## Build (PC)
 ```sh
 zero3w/mkpkg.sh [KDIR]     # -> build-z3w/rkfpv-zero3w.tar.gz
@@ -45,6 +51,7 @@ tar xzf /tmp/rkfpv-zero3w.tar.gz -C /tmp && sh /tmp/rkfpv-zero3w/install.sh
 
 What the installer does:
 - **Backup first.** Everything it replaces goes to `/userdata/zero3w-backup/`, on the first install only. To roll back: `sudo sh /userdata/zero3w-backup/install.sh --rollback`.
-- **Settings.** It keeps existing `/etc/rkfpv.conf` and `/etc/wfb.yaml`. On a first install it takes the values from the old test kit's `/opt/rkfpv-air/air.conf`.
+- **Settings.** It keeps existing `/etc/rkfpv.conf` and `/etc/wfb.yaml`. On a first install it takes the values from the old test kit's `/opt/rkfpv-air/air.conf`. The package's defaults are the shared files plus `BOARD_DEFAULTS` from `boards/zero3w.conf`.
+- **FC UART.** It enables UART3-M0 (pins 3/5) for telemetry, unless that UART is the console.
 - **Old kit service.** `rkfpv-air.service` is disabled but stays installed.
 - **sudo rule.** `/etc/sudoers.d/rkfpv-fpv` lets `fpv` run as root without a password. adb's shell user is not root, and `fpv` validates every value before writing.

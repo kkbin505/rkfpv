@@ -554,15 +554,16 @@ fi
 # ---- Radxa ZERO 3W: board profile boards/zero3w.conf as /etc/fpv/board.conf
 setup
 mkdir -p "$T/root/tmp"
-cp "$HERE/zero3w/rkfpv.conf" "$HERE/zero3w/wfb.yaml" "$T/root/etc/"
-cp "$HERE/zero3w/rkfpv.conf" "$HERE/zero3w/wfb.yaml" "$T/root/etc/fpv/defaults/"
+"$HERE/boards/defaults.sh" "$HERE/boards/zero3w.conf" "$T/root/etc"
+cp "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml" "$T/root/etc/fpv/defaults/"
 echo board=zero3w > "$T/root/etc/fpv/version"
 cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 : > "$T/init.log"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id camera" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz camera" "$zkeys"
+check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: defaults 720p60" "video_mode = 720p60|gop = 60|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
 zf set video_mode 1080p30 > /dev/null
 check "zero3w: 1080p30 sets size and fps" "sensor = auto|size = 1920x1080|fps = 30|video_mode = 1080p30" \

@@ -8,7 +8,8 @@
 # What it does:
 #   - backs up everything it replaces to /userdata/zero3w-backup/ (first
 #     install only, so a rollback always returns to the pre-rkfpv state)
-#   - /usr/bin: fpv, fpv-air, wfb.sh, rkcam, fpvd, dvrhttpd
+#   - /usr/bin: the programs listed in `bins` (fpv, fpv-air, wfb.sh, rkcam,
+#     mavbridge, fpvd, ...)
 #   - /etc/fpv/defaults, /etc/fpv/version, /etc/fpv/board.conf (board profile)
 #   - /etc/rkfpv.conf and /etc/wfb.yaml only if missing: from the defaults,
 #     plus the old test kit's /opt/rkfpv-air/air.conf values when it exists
@@ -22,6 +23,9 @@ set -e
 cd "$(dirname "$0")"
 
 BK=/userdata/zero3w-backup
+# flight-controller UART for MAVLink: UART3-M0 = header pin 3 (RX), pin 5
+# (TX) = /dev/ttyS3, the device name the shared wfb.yaml (serial: ttyS3) uses
+UART_DTBO=rk3568-uart3-m0.dtbo
 KVER=$(uname -r)
 DTBO=/boot/dtbo
 
@@ -29,7 +33,6 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
 grep -qa "ZERO 3" /proc/device-tree/model 2>/dev/null || die "not a Radxa ZERO 3 board ($(tr -d '\0' < /proc/device-tree/model 2>/dev/null))"
 
-BINS="fpv fpv-air wfb.sh rkcam fpvd dvrhttpd"
 UNITS="rkfpv-link.service rkfpv-video.service"
 
 if [ "$1" = --rollback ]; then
@@ -47,6 +50,10 @@ if [ "$1" = --rollback ]; then
 	exit 0
 fi
 
+# what goes to /usr/bin: listed by mkpkg.sh (every board's programs + rkcam
+# + the scripts), so a new shared program needs no change here
+[ -f bins ] || die "package incomplete: bins missing"
+BINS=$(cat bins)
 for f in $BINS rkfpv.conf wfb.yaml board.conf $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
 
 # 1. backup (first install only)
@@ -56,7 +63,8 @@ targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/board.
 	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
 	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
 	$DTBO/radxa-zero3-imx462.dtbo $DTBO/radxa-zero3-imx462.dtbo.disabled
-	$DTBO/radxa-zero3-imx290.dtbo $DTBO/radxa-zero3-imx290.dtbo.disabled"
+	$DTBO/radxa-zero3-imx290.dtbo $DTBO/radxa-zero3-imx290.dtbo.disabled
+	$DTBO/$UART_DTBO $DTBO/$UART_DTBO.disabled"
 for m in /lib/modules/$KVER/extra/imx462.ko /lib/modules/$KVER/updates/imx462.ko; do
 	targets="$targets $m"
 done
@@ -141,6 +149,24 @@ for o in imx462 imx290; do
 		install -m 644 radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled
 	fi
 done
+
+# 5b. FC UART overlay (MAVLink telemetry). Radxa OS ships it disabled; it is
+# enabled like rsetup does (rename) and added to every fdtoverlays line
+EXT=/boot/extlinux/extlinux.conf
+if grep -q "console=ttyS3" /proc/cmdline; then
+	echo "warning: ttyS3 is the console here: UART overlay not enabled"
+elif grep -q "$UART_DTBO" "$EXT" 2>/dev/null; then
+	echo "FC UART: $UART_DTBO already enabled"
+elif [ ! -f "$DTBO/$UART_DTBO" ] && [ ! -f "$DTBO/$UART_DTBO.disabled" ]; then
+	echo "warning: no $DTBO/$UART_DTBO: telemetry has no UART (enable UART3-M0 in rsetup)"
+elif ! grep -q "^[[:space:]]*fdtoverlays" "$EXT" 2>/dev/null; then
+	echo "warning: no fdtoverlays line in $EXT: enable UART3-M0 in rsetup"
+else
+	[ -f "$DTBO/$UART_DTBO" ] || mv "$DTBO/$UART_DTBO.disabled" "$DTBO/$UART_DTBO"
+	sed "/^[[:space:]]*fdtoverlays/ s#\$# /boot/dtbo/$UART_DTBO#" "$EXT" > "$EXT.tmp" && mv "$EXT.tmp" "$EXT"
+	sync
+	echo "FC UART: $UART_DTBO enabled (pin 3 RX, pin 5 TX, /dev/ttyS3) from the next boot"
+fi
 
 # 6. services
 install -m 644 $UNITS /etc/systemd/system/

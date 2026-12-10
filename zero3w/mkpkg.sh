@@ -19,10 +19,16 @@ P=build-z3w/rkfpv-zero3w
 make zero3w
 rm -rf "$P"
 mkdir -p "$P"
-cp build-z3w/rkcam build-z3w/fpvd build-z3w/dvrhttpd "$P/"
-cp files/fpv files/wfb.sh zero3w/fpv-air zero3w/install.sh \
-	zero3w/rkfpv.conf zero3w/wfb.yaml zero3w/rkfpv-link.service zero3w/rkfpv-video.service "$P/"
+# programs: every board's (Makefile COMMON_PROGS) + rkcam, and the shared
+# scripts; `bins` tells install.sh what goes to /usr/bin
+BINS="rkcam $(make -s print-common-progs)"
+for b in $BINS; do cp "build-z3w/$b" "$P/"; done
+cp files/fpv files/wfb.sh zero3w/fpv-air "$P/"
+echo "$BINS fpv wfb.sh fpv-air" > "$P/bins"
+cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service "$P/"
 cp boards/zero3w.conf "$P/board.conf"
+# defaults: the shared files + the profile's BOARD_DEFAULTS
+boards/defaults.sh boards/zero3w.conf "$P"
 
 for o in imx462 imx290; do
 	dtc -@ -q -I dts -O dtb -o "$P/radxa-zero3-$o.dtbo" rk356x/imx462/radxa-zero3-$o.dts

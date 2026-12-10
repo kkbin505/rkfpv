@@ -68,9 +68,22 @@ What other programs (rkfpv-pro, plugins, ground stations) rely on:
 
 A board supports an interface fully or lists its capability as missing; never a variant with a different format.
 
-### 6. Every board is a test axis
+### 6. Shared programs and defaults exist once
+- A program for every board goes in `COMMON_PROGS` in the `Makefile`, with its sources (`SRC_<name>`, `DEP_<name>`). One template builds it for armv7 and aarch64. `luckfox/mkoverlay.sh`, `luckfox/push-update.sh` and `zero3w/mkpkg.sh` install what `make print-common-progs` lists; no installer names a shared program.
+- Default settings exist only as `files/rkfpv.conf` and `files/wfb.yaml`. A board's differences are `BOARD_DEFAULTS` pairs in its profile; `boards/defaults.sh` applies them with `fpv set` when the package is built. A new setting in the shared files reaches every board.
+- Board facts that a shared script needs come from data with the same name on every board where possible: the flight-controller UART is `/dev/ttyS3` on the Mini and on the ZERO 3W (UART3-M0), so `wfb.yaml`'s `serial: ttyS3` needs no board override.
+
+### 7. Every board is a test axis
 - `test/test_fpv.sh` runs every check under dash and busybox `sh`, with no profile (Luckfox) and with `boards/zero3w.conf`.
 - A new board adds its profile to the tests; a new feature adds its checks for "capability present" and "capability absent".
+- `test/test_boards.sh` fails when an installer names a shared program by hand, a profile lacks a variable, a shared setting is missing from a board's defaults, a board's defaults don't parse, or a board keeps its own copy of the defaults.
+- `make test` builds the aarch64 programs too when the toolchain is present, so shared code that stops compiling for one board fails the tests.
+
+## Adding a feature
+1. Write it in shared code: a `COMMON_PROGS` program, `files/fpv` / `files/wfb.sh`, or a setting in the shared defaults.
+2. If a board needs something only it has (a video backend call, a device), put that behind the board's pieces (rule 3) or a profile variable (rule 1).
+3. Tag its settings with a capability (rule 2) and add the capability to each board's `CAPS` where it works.
+4. `make test`: both boards build, both profiles pass.
 
 ## Adding a board
 1. `boards/<name>.conf`: video program, service script, capabilities, video modes, rows.
