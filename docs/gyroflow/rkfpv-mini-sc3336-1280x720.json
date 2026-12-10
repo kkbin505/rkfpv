@@ -1,0 +1,69 @@
+{
+  "name": "rkfpv Mini (Luckfox Pico Mini B + SC3336) 1280x720 30fps",
+  "note": "Chessboard calibration, OpenCV fisheye model: 28 pictures, 17 with the board turned >= 30 deg, from rkfpv's frame tap (sensor 2304x1296 scaled to 1280x720: the same view as the 1152x648 binned mode and the 1080p DVR). One module; others of the same kind sit a little differently. Rolling shutter readout not measured: set it in Gyroflow.",
+  "calibrated_by": "rkfpv",
+  "camera_brand": "rkfpv",
+  "camera_model": "Luckfox Pico Mini B + SC3336",
+  "lens_model": "SC3336 module stock lens (about 94 deg horizontal)",
+  "camera_setting": "1280x720 30fps, sensor 2304x1296",
+  "calib_dimension": {
+    "w": 1280,
+    "h": 720
+  },
+  "orig_dimension": {
+    "w": 1280,
+    "h": 720
+  },
+  "output_dimension": {
+    "w": 1280,
+    "h": 720
+  },
+  "frame_readout_time": null,
+  "gyro_lpf": null,
+  "input_horizontal_stretch": 1.0,
+  "input_vertical_stretch": 1.0,
+  "num_images": 28,
+  "fps": 30.0,
+  "crop": null,
+  "official": false,
+  "asymmetrical": false,
+  "fisheye_params": {
+    "RMS_error": 1.5345,
+    "camera_matrix": [
+      [
+        601.7455,
+        0.0,
+        623.7046
+      ],
+      [
+        0.0,
+        604.2294,
+        272.2094
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "distortion_coeffs": [
+      0.07982327,
+      0.23226816,
+      -0.24506772,
+      0.01824599
+    ],
+    "radial_distortion_limit": null
+  },
+  "identifier": "",
+  "calibrator_version": "OpenCV fisheye (cv2.fisheye.calibrate)",
+  "date": "2026-12-10",
+  "compatible_settings": [],
+  "sync_settings": null,
+  "distortion_model": null,
+  "digital_lens": null,
+  "digital_lens_params": null,
+  "interpolations": null,
+  "focal_length": null,
+  "crop_factor": null,
+  "global_shutter": false
+}
