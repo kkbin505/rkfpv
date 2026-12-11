@@ -127,6 +127,9 @@ test/bb_hil.sh
 ## 用黑匣子给 OSD 提供遥测（blackbox_osd）
 飞控只有两个串口（一个接 ELRS、一个接黑匣子）时，没有空余串口接 MAVLink，OSD 只显示 `NO FC DATA`。`blackbox_osd = 1`（默认开）时，bblog 一边保存日志，一边解码它，把里面的电池电压、电流、mAh、RSSI 和飞行模式每秒 5 次发给 OSD。不需要多接线。
 
+- **要打开 `blackbox = 1`：** bblog 只在 `blackbox = 1` 时运行，`blackbox_osd` 单独打开不起作用。
+- **不需要 TF 卡：** 没有录像卡时 bblog 照样运行，只是不保存 `.bbl`，日志只解码给 OSD 用。`fpv blackbox status` 会显示 `mode: no recording card ...`，文件一栏显示 `not saved: no recording card`。
+
 - **Betaflight：** Blackbox 页勾选记录 **Battery** 和 **RSSI**（CLI：`set blackbox_disable_bat = OFF`、`set blackbox_disable_rssi = OFF`），然后 `save`。没勾选的值 OSD 上不显示；飞行模式和解锁状态不需要额外设置。
 - **只在解锁时有数据：** `blackbox_mode = NORMAL` 时飞控只在解锁时发日志，所以上锁后 OSD 回到 `NO FC DATA`。日志在跑就当作已解锁，飞行计时也从这里开始。
 - **飞行模式：** 和 Betaflight 自己的 MAVLink 一样显示：ANGLE / HORIZON 显示 `STABILIZE`，其他显示 `ACRO`，GPS 救援显示 `RTL`。

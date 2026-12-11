@@ -156,9 +156,9 @@ dvr_rc|rkfpv||enum|vbr,cbr||vbr|venc|DVR|Recording rate control: vbr spends bits
 dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 holds one GOP in RAM (bitrate x GOP): keep about 1 s
 dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a power cut), ts = MPEG-TS; from the next file
 dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)
-blackbox|rkfpv||bool|0|1|0|video|DVR|Save the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL) as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow
+blackbox|rkfpv||bool|0|1|0|video|DVR|Read the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL): saved as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow (needs a recording card), and decoded for the OSD (blackbox_osd, works without a card)
 blackbox_baud|rkfpv||enum|115200,230400,460800,500000,921600,1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'
-blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Turn off if MAVLink on UART3 also feeds the OSD
+blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Needs blackbox = 1; works without a recording card. Turn off if MAVLink on UART3 also feeds the OSD
 EOF
 }
 
@@ -921,6 +921,7 @@ dvr_cmd() {
 # ----------------------------------------------------------- blackbox log
 # bblog saves the flight controller's Betaflight blackbox (serial, UART4)
 # as rec_SSSS_NN.bbl next to the recording; S99fpv starts it with rkfpv.
+# Without a recording card it still runs (-o -), decoding for the OSD only.
 
 blackbox_status() {
 	en=$(get_value blackbox); baud=$(get_value blackbox_baud)
@@ -937,6 +938,8 @@ blackbox_status() {
 		echo "blackbox: $st (blackbox = ${en:-0}, $BB_DEV @ $baud)"
 		if running bblog; then
 			why=$(bb_field why)
+			dvr_mounted || echo "mode:     no recording card: logs not saved, decoded for the OSD only (blackbox_osd = $(get_value blackbox_osd))"
+			[ "$why" = no-card ] && why="no recording card"
 			echo "file:     $(bb_field file)${why:+ (not saved: $why)}"
 			echo "logs:     $(bb_field logs), $(bb_field bytes) bytes, $(bb_field dropped) dropped outside logs, $(bb_field errors) errors"
 			off=$(bb_field offset_ms)
