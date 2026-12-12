@@ -41,6 +41,10 @@ dvr_local_dir = os.path.join(os.path.expanduser("~"), "Videos", "rkfpv-dvr")
 TIMEOUT = 20
 # a page from another site could POST to localhost; it cannot read this token
 TOKEN = secrets.token_hex(16)
+# names this server answers to. A page on another site that points its own
+# name at 127.0.0.1 (DNS rebinding) sends its own name as Host and is refused,
+# so it can't read the token out of index.html.
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 # files `install` copies to the board: (repo path, board path, mode)
 BOARD_FILES = [
@@ -547,6 +551,32 @@ def open_folder():
     return {"ok": True, "path": dvr_local_dir}
 
 
+def host_ok(host, port):
+    """True when the Host header names this server: 127.0.0.1, localhost or
+    [::1], with our port (browsers leave the port out only when it is 80)."""
+    allowed = {f"{h}:{port}" for h in LOCAL_HOSTS}
+    if port == 80:
+        allowed.update(LOCAL_HOSTS)
+    return (host or "").strip().lower() in allowed
+
+
+def static_path(path):
+    """The file under UI_DIR that a GET path names, or None. The resolved
+    path must stay inside UI_DIR: no "..", no absolute or drive paths
+    ("/C:/Users/..." on Windows) and no symlinks out of it."""
+    root = os.path.realpath(UI_DIR)
+    rel = path.lstrip("/\\")
+    if not rel or "\0" in rel:
+        return None
+    full = os.path.realpath(os.path.join(root, rel))
+    try:
+        if os.path.commonpath([root, full]) != root or full == root:
+            return None
+    except ValueError:          # another drive on Windows
+        return None
+    return full if os.path.isfile(full) else None
+
+
 def files_version():
     """The firmware version of this checkout (as luckfox/version.sh names it): the
     scripts `install` copies come from here and must match the board's binaries."""
@@ -603,7 +633,16 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj))
 
+    def _host_ok(self):
+        if host_ok(self.headers.get("Host"), self.server.server_address[1]):
+            return True
+        self._send(403, "wrong Host: open this page as http://127.0.0.1:%d/\n"
+                   % self.server.server_address[1], "text/plain")
+        return False
+
     def do_GET(self):
+        if not self._host_ok():
+            return
         path = self.path.split("?", 1)[0]
         if path == "/":
             path = "/index.html"
@@ -619,9 +658,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Token") != TOKEN:
                 return self._json({"ok": False, "error": "bad token"}, 403)
             return self._json(Adb.devices() if path == "/api/devices" else list_presets())
-        name = os.path.normpath(path.lstrip("/"))
-        full = os.path.join(UI_DIR, name)
-        if name.startswith("..") or not os.path.isfile(full):
+        full = static_path(path)
+        if not full:
             return self._send(404, "not found", "text/plain")
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
                  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
@@ -629,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
             os.path.splitext(full)[1], "application/octet-stream")
         with open(full, "rb") as f:
             data = f.read()
-        if name == "index.html":
+        if full == os.path.join(os.path.realpath(UI_DIR), "index.html"):
             data = data.replace(b"__TOKEN__", TOKEN.encode())
         self._send(200, data, ctype)
 
@@ -655,6 +693,8 @@ class Handler(BaseHTTPRequestHandler):
             pass                    # the page stopped reading
 
     def do_POST(self):
+        if not self._host_ok():
+            return
         if self.headers.get("X-Token") != TOKEN:
             return self._json({"ok": False, "error": "bad token"}, 403)
         try:
