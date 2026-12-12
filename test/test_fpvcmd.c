@@ -206,6 +206,24 @@ int main(int argc, char **argv)
 	check("output of exactly 256 KB passes", out && len == 262144, NULL);
 	free(out);
 
+	/* ---- hotspot rule */
+	{
+		char *fmt[] = { "dvr", "format", "--yes" }, *mf[] = { "mode", "fpv" },
+		     *md[] = { "mode", "debug" }, *dl[] = { "dvr", "list" }, *m1[] = { "mode" };
+		check("cable only: dvr format", fpvcmd_cable_only(fmt, 3), NULL);
+		check("cable only: mode fpv", fpvcmd_cable_only(mf, 2), NULL);
+		check("hotspot ok: mode debug", !fpvcmd_cable_only(md, 2), NULL);
+		check("hotspot ok: dvr list", !fpvcmd_cable_only(dl, 2), NULL);
+		check("hotspot ok: mode (status)", !fpvcmd_cable_only(m1, 1), NULL);
+		check("cable iface: usb0", fpvcmd_cable_iface("usb0"), NULL);
+		check("cable iface: rndis0", fpvcmd_cable_iface("rndis0"), NULL);
+		check("cable iface: lo", fpvcmd_cable_iface("lo"), NULL);
+		check("hotspot iface: wlan0", !fpvcmd_cable_iface("wlan0"), NULL);
+		check("hotspot iface: eth0", !fpvcmd_cable_iface("eth0"), NULL);
+		check("hotspot iface: lo0 is not lo", !fpvcmd_cable_iface("lo0"), NULL);
+		check("hotspot iface: unknown (NULL)", !fpvcmd_cable_iface(NULL), NULL);
+	}
+
 	/* ---- fpv missing / silent */
 	write_fpv("exit 0");
 	out = run("status", 5000, &len);

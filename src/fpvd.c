@@ -36,7 +36,14 @@
  * `restart` or `set` is not executed twice. The same id with another
  * command is a new request.
  *
- *   fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v]
+ * Hotspot clients (anyone with the WiFi password, on wlan0) get the same
+ * rule as in dvrhttpd: no `dvr format` and no `mode fpv` (which turns ADB
+ * off at every boot); those need the USB cable (fpvcmd_cable_only). The
+ * interface a datagram arrived on (IP_PKTINFO) decides: usb* / rndis* / lo
+ * is the cable, anything else or unknown counts as the hotspot. -W treats
+ * every client as a hotspot client.
+ *
+ *   fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v] [-W]
  *        [-r <port>:<reply ip>:<reply port>]          radio path, 127.0.0.1 only
  *        [-a <adc file>] [-H 2000] [-m /tmp/mode.status] [-x /etc/init.d/S99fpv]
  *
@@ -54,6 +61,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -80,6 +88,7 @@ static volatile sig_atomic_t g_quit;
 static void on_signal(int s) { (void)s; g_quit = 1; }
 
 static int g_verbose;
+static int g_all_hotspot;               /* -W: every client is a hotspot client */
 
 /* what the radio socket accepts (ping is handled before): reading, settings,
  * recording on/off. Nothing that takes the link down (mode, hotspot, reset,
@@ -204,8 +213,10 @@ static void cache_put(const char *id, const struct sockaddr_in *peer, const char
 	e->age = ++g_clock;
 }
 
-/* peer: where the reply goes (the sender, or the radio path's fixed address) */
-static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, int radio)
+/* peer: where the reply goes (the sender, or the radio path's fixed address);
+ * hotspot: the request may come from a WiFi hotspot client */
+static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, int radio,
+		   int hotspot)
 {
 	req[n] = '\0';
 	char raw[MAX_REQ];              /* strtok below cuts req up */
@@ -243,9 +254,12 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, 
 		len = out ? strlen(out) : 0;
 	} else if (radio && !radio_allowed(tok + 2, nt - 2)) {
 		out = fpvcmd_error("command not allowed over the radio link", &len);
+	} else if (hotspot && fpvcmd_cable_only(tok + 2, nt - 2)) {
+		out = fpvcmd_error("only over the USB cable, not from the WiFi hotspot", &len);
 	} else {
 		if (g_verbose) {
-			fprintf(stderr, "fpvd: %s from %s:", id, radio ? "radio" : inet_ntoa(peer->sin_addr));
+			fprintf(stderr, "fpvd: %s from %s%s:", id, radio ? "radio" : inet_ntoa(peer->sin_addr),
+				hotspot ? " (hotspot)" : "");
 			for (int i = 2; i < nt; i++)
 				fprintf(stderr, " %s", tok[i]);
 			fputc('\n', stderr);
@@ -324,6 +338,32 @@ static int udp_bind(const char *ip, int port)
 	return fd;
 }
 
+/* recvfrom that also says whether the datagram may come from a hotspot
+ * client: 0 only when it arrived on the USB network or loopback */
+static ssize_t recv_from(int fd, char *buf, size_t size, struct sockaddr_in *peer, int *hotspot)
+{
+	char ctl[CMSG_SPACE(sizeof(struct in_pktinfo))];
+	struct iovec iov = { .iov_base = buf, .iov_len = size };
+	struct msghdr m = {
+		.msg_name = peer, .msg_namelen = sizeof *peer,
+		.msg_iov = &iov, .msg_iovlen = 1,
+		.msg_control = ctl, .msg_controllen = sizeof ctl,
+	};
+	ssize_t n = recvmsg(fd, &m, 0);
+	*hotspot = 1;
+	if (n <= 0 || g_all_hotspot)
+		return n;
+	for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+		if (c->cmsg_level != IPPROTO_IP || c->cmsg_type != IP_PKTINFO)
+			continue;
+		struct in_pktinfo pi;
+		memcpy(&pi, CMSG_DATA(c), sizeof pi);
+		char name[IF_NAMESIZE];
+		*hotspot = !fpvcmd_cable_iface(if_indextoname((unsigned)pi.ipi_ifindex, name));
+	}
+	return n;
+}
+
 /* "<port>:<ip>:<port>" -> listen port + reply address */
 static int parse_radio(const char *s, int *port, struct sockaddr_in *reply)
 {
@@ -349,12 +389,13 @@ int main(int argc, char **argv)
 	int radio_port = 0;
 	struct sockaddr_in radio_reply;
 	int c;
-	while ((c = getopt(argc, argv, "p:b:f:va:H:m:x:r:h")) != -1) {
+	while ((c = getopt(argc, argv, "p:b:f:vWa:H:m:x:r:h")) != -1) {
 		switch (c) {
 		case 'p': port = atoi(optarg); break;
 		case 'b': bind_ip = optarg; break;
 		case 'f': g_fpv = optarg; break;
 		case 'v': g_verbose = 1; break;
+		case 'W': g_all_hotspot = 1; break;
 		case 'a': sw_adc = optarg; break;
 		case 'H': hold_ms = atoi(optarg); break;
 		case 'm': sw_mode = optarg; break;
@@ -366,7 +407,7 @@ int main(int argc, char **argv)
 			}
 			break;
 		default:
-			fprintf(stderr, "usage: fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v]\n"
+			fprintf(stderr, "usage: fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v] [-W: all hotspot]\n"
 				"            [-a adc_file] [-H hold_ms] [-m mode_file] [-x /etc/init.d/S99fpv]\n"
 				"            [-r port:reply_ip:reply_port]   radio path (wfb), 127.0.0.1\n");
 			return c == 'h' ? 0 : 1;
@@ -393,6 +434,11 @@ int main(int argc, char **argv)
 	int fd = udp_bind(bind_ip, port);
 	if (fd < 0)
 		return 1;
+	/* the arrival interface, for the hotspot rule; without it every client
+	 * counts as the hotspot */
+	int on = 1;
+	if (setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, sizeof on) < 0)
+		perror("fpvd: IP_PKTINFO (every client counts as the hotspot)");
 	/* radio socket: only wfb_rx on this board talks to it */
 	int rfd = -1;
 	if (radio_port) {
@@ -417,15 +463,15 @@ int main(int argc, char **argv)
 
 		if (pf[0].revents & POLLIN) {
 			struct sockaddr_in peer;
-			socklen_t pl = sizeof peer;
-			ssize_t n = recvfrom(fd, buf, MAX_REQ, 0, (struct sockaddr *)&peer, &pl);
+			int hotspot;
+			ssize_t n = recv_from(fd, buf, MAX_REQ, &peer, &hotspot);
 			if (n > 0)
-				handle(fd, buf, (size_t)n, &peer, 0);
+				handle(fd, buf, (size_t)n, &peer, 0, hotspot);
 		}
 		if (rfd >= 0 && (pf[1].revents & POLLIN)) {
 			ssize_t n = recv(rfd, buf, MAX_REQ, 0);
 			if (n > 0)
-				handle(rfd, buf, (size_t)n, &radio_reply, 1);
+				handle(rfd, buf, (size_t)n, &radio_reply, 1, 1);
 		}
 		if (swfd < 0)
 			continue;
