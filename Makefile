@@ -40,7 +40,7 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/dvr.c src/dvr_rkmuxer.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/preview.c src/frametap.c
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
-all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
+all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump build/bootenv
 
 # -MMD -MP: each object also depends on the headers it includes, so a
 # changed struct (config.h) rebuilds every file that uses it
@@ -69,6 +69,10 @@ build/bbsim: test/bbsim.c src/serial.h | build
 
 # frame tap reader / test tool (no SDK libs)
 build/ftdump: src/ftdump.c src/frametap.h | build
+	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
+
+# boot env editor for the video memory pool (fpv pool; no SDK libs)
+build/bootenv: src/bootenv.c | build
 	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
 
 build/dvrhttpd: src/dvrhttpd.c src/fpvcmd.c src/fpvcmd.h | build
@@ -118,6 +122,9 @@ build-host/ftdump: src/ftdump.c src/frametap.h | build-host
 build-host/test_frametap: test/test_frametap.c src/frametap.c src/frametap.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_frametap.c src/frametap.c -lpthread
 
+build-host/bootenv: src/bootenv.c | build-host
+	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
+
 build-host/dvrhttpd: src/dvrhttpd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/dvrhttpd.c src/fpvcmd.c
 
@@ -140,7 +147,7 @@ build-host/test_fpvcmd: test/test_fpvcmd.c src/fpvcmd.c src/fpvcmd.h | build-hos
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
@@ -152,6 +159,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	python3 -I test/test_mavbridge.py build-host/mavbridge
 	python3 -I test/test_mavbridge_req.py build-host/mavbridge > build-host/t3.log 2>&1 || { cat build-host/t3.log; exit 1; }; tail -1 build-host/t3.log
 	test/test_fpv.sh
+	python3 -I test/test_bootenv.py build-host/bootenv > build-host/bootenv.log || { cat build-host/bootenv.log; exit 1; }; tail -1 build-host/bootenv.log
 	mkdir -p build-host/fpvcmd && ./build-host/test_fpvcmd build-host/fpvcmd > build-host/fpvcmd.log || { cat build-host/fpvcmd.log; exit 1; }; tail -1 build-host/fpvcmd.log
 	python3 -I test/test_fpvd.py build-host/fpvd files/fpv
 	python3 -I test/test_switch.py build-host/fpvd > build-host/t4.log 2>&1 || { cat build-host/t4.log; exit 1; }; tail -1 build-host/t4.log

@@ -324,6 +324,9 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		return 0;
 	}
 	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
+	/* fpv / S99fpv's key (video memory pool at boot): rkfpv only accepts it */
+	if (!strcmp(key, "mem_pool"))
+		return strcmp(val, "auto") && strcmp(val, "24") ? -1 : 0;
 	return -1;
 }
 
