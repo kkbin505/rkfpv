@@ -135,7 +135,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->isp.nr_temporal = 0;
 	c->isp.dehaze = ISP_IQ;
 	c->isp.wb = WB_AUTO;
-	c->isp.ev = c->isp.ae_strategy = c->isp.oe_ctrl = ISP_IQ;
+	c->isp.ev = c->isp.ae_strategy = ISP_IQ;
 	c->isp.drc = c->isp.gamma = ISP_IQ;
 
 	c->osd = 1;             /* OSD on by default (release default) */
@@ -254,9 +254,8 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	ISP_KEY("isp_nr_temporal", nr_temporal, 1, 100, 1);
 	ISP_KEY("isp_dehaze", dehaze, 1, 100, 1);
 	ISP_KEY("isp_ev", ev, -100, 100, 0);
-	ISP_KEY("isp_oe_ctrl", oe_ctrl, 1, 100, 1);
 	ISP_KEY("isp_drc", drc, 1, 100, 1);
-	ISP_KEY("isp_gamma", gamma, 0, 100, 0);
+	ISP_KEY("isp_gamma", gamma, 10, 50, 0);
 	if (!strcmp(key, "dvr_size")) {
 		if (!strcmp(val, "link")) { c->dvr_width = c->dvr_height = 0; return 0; }
 		return parse_size(val, &c->dvr_width, &c->dvr_height);

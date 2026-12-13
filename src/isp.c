@@ -31,7 +31,7 @@ static struct {
 	Uapi_ExpSwAttrV2_t exp;
 	opMode_t wb;
 	unsigned int sharp, bright, contrast, sat, hue;
-	int have_lin;           /* linear AE attr: Evbias, strategy, overexposure ctrl */
+	int have_lin;           /* linear AE attr: Evbias, strategy */
 	Uapi_LinExpAttrV2_t lin;
 	int drc_api;            /* 0 none, 1 v12 lite (RV1106), 2 v12 */
 	int drc_en, have_drc_gain, have_drc_hilit;
@@ -356,13 +356,18 @@ static void apply_exposure(const isp_settings_t *s, const isp_settings_t *p)
 	}
 }
 
-/* Outdoor exposure: AE target bias, AE strategy, overexposure control (one
- * get-modify-set of the linear AE attributes), DRC (local tone mapping) and
- * gamma. First-guess mappings from the 1..100 settings, all in this block:
- *   isp_oe_ctrl n -> OverExpCtrl.StrBias = (n - 50) * 2 %  (50 = IQ tuning)
+/* Outdoor exposure: AE target bias and AE strategy (one get-modify-set of
+ * the linear AE attributes), DRC (local tone mapping) and gamma.
  *   isp_drc n     -> DRC gain 1 + 3n/100 (1..4), highlight strength n/100
- *   isp_gamma n   -> rk_aiq_uapi2_setGammaCoef(n, 0)
- * To be tuned from field footage (docs/imaging.md, "Outdoor test"). */
+ *   isp_gamma n   -> rk_aiq_uapi2_setGammaCoef(n / 10, 0): a real exponent,
+ *                    rkaiq's default 2.2; the IQ curve is close to 2.2 on the
+ *                    SC3336 (board test 2026-12-07: 2.0 a little darker, 3.0
+ *                    brighter, 1.0 very dark)
+ * The linear AE attributes also hold OverExpCtrl and BackLightCtrl, which
+ * rk_aiq_uapi2_setHLC* / setBLC* write (isp_hlc n = OverExpCtrl on, StrBias
+ * n; isp_blc n = BackLightCtrl on, StrBias n, read back on the board). The
+ * get-modify-set below changes only Evbias and StrategyMode, so it never
+ * undoes highlight or backlight compensation. */
 static int drc_set_enable(int on)
 {
 	if (g_base.drc_api == 1) {
@@ -384,8 +389,7 @@ static int drc_set_enable(int on)
 
 static void apply_outdoor(const isp_settings_t *s, const isp_settings_t *p)
 {
-	if ((changed(s->ev, p->ev) || changed(s->ae_strategy, p->ae_strategy) ||
-	     changed(s->oe_ctrl, p->oe_ctrl)) && g_base.have_lin) {
+	if ((changed(s->ev, p->ev) || changed(s->ae_strategy, p->ae_strategy)) && g_base.have_lin) {
 		Uapi_LinExpAttrV2_t l;
 		if (rk_aiq_user_api2_ae_getLinExpAttr(g_ctx, &l) == XCAM_RETURN_NO_ERROR) {
 			CalibDb_LinearAE_AttrV2_t *a = &l.Params;
@@ -394,17 +398,11 @@ static void apply_outdoor(const isp_settings_t *s, const isp_settings_t *p)
 			a->StrategyMode = s->ae_strategy == ISP_IQ ? b->StrategyMode
 					: s->ae_strategy == AE_STRAT_HIGHLIGHT ? AECV2_STRATEGY_MODE_HIGHLIGHT
 					: AECV2_STRATEGY_MODE_LOWLIGHT;
-			if (s->oe_ctrl == ISP_IQ) {
-				a->OverExpCtrl.Enable = b->OverExpCtrl.Enable;
-				a->OverExpCtrl.StrBias = b->OverExpCtrl.StrBias;
-			} else {
-				a->OverExpCtrl.Enable = s->oe_ctrl > 0;
-				a->OverExpCtrl.StrBias = s->oe_ctrl > 0 ? (s->oe_ctrl - 50) * 2.0f : 0.0f;
-			}
 			CHK(rk_aiq_user_api2_ae_setLinExpAttr(g_ctx, l),
-			    "AE evbias %.0f%%, strategy %s, overexposure ctrl %s bias %.0f%%",
+			    "AE evbias %.0f%%, strategy %s (highlight comp %s %.0f, backlight comp %s %.0f kept)",
 			    a->Evbias, a->StrategyMode == AECV2_STRATEGY_MODE_HIGHLIGHT ? "highlight" : "lowlight",
-			    a->OverExpCtrl.Enable ? "on" : "off", a->OverExpCtrl.StrBias);
+			    a->OverExpCtrl.Enable ? "on" : "off", a->OverExpCtrl.StrBias,
+			    a->BackLightCtrl.Enable ? "on" : "off", a->BackLightCtrl.StrBias);
 		}
 	}
 
@@ -437,7 +435,7 @@ static void apply_outdoor(const isp_settings_t *s, const isp_settings_t *p)
 		if (s->gamma == ISP_IQ)
 			fprintf(stderr, "isp: gamma back to iq takes effect after 'fpv restart video'\n");
 		else
-			CHK(rk_aiq_uapi2_setGammaCoef(g_ctx, (float)s->gamma, 0.0f), "gamma coef %d", s->gamma);
+			CHK(rk_aiq_uapi2_setGammaCoef(g_ctx, s->gamma / 10.0f, 0.0f), "gamma %.1f", s->gamma / 10.0f);
 	}
 }
 

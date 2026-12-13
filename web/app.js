@@ -103,7 +103,7 @@ function showTab(tab) {
   placeCanvas();
   if (tab === "status") { $("#tab-status").hidden = false; refreshStatus(); renderForm("Hotspot", $("#hsSettings")); loadHotspot(); }
   else if (tab === "live") { $("#tab-live").hidden = false; renderLive(); if (!pv.on && previewPossible()) previewStart(); }
-  else if (tab === "osd") { $("#tab-osd").hidden = false; renderOsd(); }
+  else if (tab === "osd") { $("#tab-osd").hidden = false; renderOsd(); renderForm("OSD", $("#osdSettings")); }
   else if (tab === "logs") { $("#tab-logs").hidden = false; loadLog(); }
   else if (tab === "cli") { $("#tab-cli").hidden = false; $("#cliIn").focus(); }
   else if (tab === "presets") { $("#tab-presets").hidden = false; loadPresets(); }
@@ -380,7 +380,8 @@ function addSlider(p, outer, wrap, num, validate, onChange) {
 }
 
 function renderForm(group, body = $("#formBody")) {
-  renderParams(tf(`group.${group}`, group), state.schema.filter((p) => p.group === group), body);
+  // osd_layout (type layout) has its own editor on the OSD tab
+  renderParams(tf(`group.${group}`, group), state.schema.filter((p) => p.group === group && p.type !== "layout"), body);
   if (group === "Radio" || group === "Telemetry") radioNotes(group, body);
 }
 
@@ -459,7 +460,7 @@ function updateSaveBar() {
 // which settings were saved and which were not.
 const SET_CHUNK = 12;
 // keys fpv checks against each other in one call: keep them together
-const SET_TOGETHER = [["fec_k", "fec_n"], ["sensor", "size", "fps"]];
+const SET_TOGETHER = [["fec_k", "fec_n"], ["video_mode", "sensor", "size", "fps"]];
 
 function setChunks(values) {
   const entries = Object.entries(values);
@@ -591,6 +592,7 @@ function rerenderForms() {
   else if (state.tab === "image") renderImage();
   else if (state.tab === "status") renderForm("Hotspot", $("#hsSettings"));
   else if (state.tab === "live") renderLive();
+  else if (state.tab === "osd") { renderOsd(); renderForm("OSD", $("#osdSettings")); }
 }
 
 function revert() {

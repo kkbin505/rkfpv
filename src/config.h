@@ -29,9 +29,8 @@ typedef struct {
 	int wb;                 /* WB_* */
 	int ev;                 /* iq | -100..100: AE target bias, % (negative = darker) */
 	int ae_strategy;        /* iq | AE_STRAT_*: protect highlights or shadows */
-	int oe_ctrl;            /* iq | 0 off | 1..100: lower exposure when much of the picture clips */
 	int drc;                /* iq | 0 off | 1..100: local tone mapping strength */
-	int gamma;              /* iq | 0..100: gamma coefficient (lower = flatter) */
+	int gamma;              /* iq | 10..50: gamma x0.1 (22 = 2.2, higher = brighter shadows) */
 } isp_settings_t;
 
 /* OSD elements, in the order of their names in osd_layout (config.c) */

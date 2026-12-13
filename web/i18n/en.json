@@ -50,6 +50,7 @@
  "group.Camera": "Camera",
  "group.Radio": "Radio",
  "group.Telemetry": "Telemetry",
+ "group.OSD": "OSD settings",
  "nc.local.title": "Connect to the board",
  "nc.local.step1.html": "Plug the board's USB into this PC <em>without</em> the WiFi adapter and power it up. It boots into debug mode and ADB appears after ~15&nbsp;s.",
  "nc.local.step2.html": "Pick the device above and press <b>Connect</b>.",

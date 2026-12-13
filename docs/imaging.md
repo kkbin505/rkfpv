@@ -1,8 +1,8 @@
 # Outdoor exposure
 
 The SC3336 IQ file is tuned for a security camera: auto-exposure protects
-the shadows (`StrategyMode = LOWLIGHT`), overexposure control and DRC are
-off, and the gamma curve is fixed. Outdoors, with rkfpv's default
+the shadows (`StrategyMode = LOWLIGHT`), overexposure control (highlight
+compensation) and DRC are off, and the gamma curve is fixed. Outdoors, with rkfpv's default
 `isp_metering = bottom_strong` exposing for the ground, the sky and sunlit
 gaps between trees clip.
 
@@ -14,16 +14,23 @@ tab), and log each call in `fpv log rkfpv`.
 |---|---|---|
 | `isp_ev` | iq, -100..100 | AE target bias in %. Negative = darker. |
 | `isp_ae_strategy` | iq, highlight, lowlight | What auto-exposure protects: `highlight` keeps bright areas from clipping. |
-| `isp_oe_ctrl` | iq, off, 1..100 | Lowers exposure when much of the picture clips. 50 = the IQ file's strength. |
 | `isp_drc` | iq, off, 1..100 | Local tone mapping: holds bright areas back and lifts shadows in the same frame. High values can add noise in shadows and halos at edges. |
-| `isp_gamma` | iq, 0..100 | Gamma coefficient: lower = flatter, more highlight detail. Going back to `iq` needs `fpv restart video`. |
+| `isp_gamma` | iq, 10..50 | Gamma x0.1: 22 = 2.2, close to the IQ curve. Higher = brighter shadows, flatter; lower = darker, more contrast. Going back to `iq` needs `fpv restart video`. |
 
-The mapping from 1..100 to rkaiq's own parameters is a first guess, kept in
-one place in `src/isp.c` (`apply_outdoor`):
+The mapping to rkaiq's own parameters is kept in one place in `src/isp.c`
+(`apply_outdoor`):
 
-- `isp_oe_ctrl n`: overexposure `StrBias = (n - 50) * 2` %;
-- `isp_drc n`: DRC gain `1 + 3n/100` (1..4), highlight strength `n/100`;
-- `isp_gamma n`: `rk_aiq_uapi2_setGammaCoef(n, 0)`.
+- `isp_drc n`: DRC gain `1 + 3n/100` (1..4), highlight strength `n/100` (first guess);
+- `isp_gamma n`: `rk_aiq_uapi2_setGammaCoef(n / 10, 0)`, a real gamma exponent
+  (board test: 1.0 very dark, 2.0 a little darker than the IQ curve, 3.0 brighter).
+
+Highlight and backlight compensation (`isp_hlc`, `isp_blc`) are the AE's
+`OverExpCtrl` and `BackLightCtrl`: `isp_hlc n` = overexposure control on with
+`StrBias n` (read back on the board). There is no separate overexposure
+setting: an earlier `isp_oe_ctrl` wrote the same field and silently turned
+highlight compensation off whenever `isp_ev` or `isp_ae_strategy` changed.
+`isp_blc` applies on `fpv restart`: switched off live, the picture stayed
+brighter (top of the picture 52 instead of 43) until the video restarted.
 
 At start rkfpv logs the IQ file's values (`isp: IQ AE evbias ...`,
 `isp: IQ DRC ...`), including which DRC API the ISP answered.
@@ -38,10 +45,10 @@ picture:
 | A | defaults |
 | B | `fpv set isp_ae_strategy highlight isp_ev -30` |
 | C | B, plus `fpv set isp_drc 50` |
-| D | C, plus `fpv set isp_oe_ctrl 50 isp_gamma 60` |
+| D | C, plus `fpv set isp_gamma 26` |
 
 Back to the defaults:
-`fpv set isp_ev iq isp_ae_strategy iq isp_drc iq isp_oe_ctrl iq isp_gamma iq`
+`fpv set isp_ev iq isp_ae_strategy iq isp_drc iq isp_gamma iq`
 (then `fpv restart video` for the gamma).
 
 For each clip, compare the share of clipped pixels and how bright the ground
