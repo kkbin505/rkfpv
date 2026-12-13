@@ -11,8 +11,13 @@
  *
  *   mavbridge [-d /dev/ttyS3] [-b 115200] [-o 127.0.0.1:14551] [-i 14550]
  *             [-a 15] [-m 1000] [-t 30] [-r] [-s 0] [-c 127.0.0.1:14560]...
- *             [-j 14570]
+ *             [-j 14570] [-U]
  *
+ * -U: no uplink from the radio. Datagrams on -i are read and dropped (and
+ *     counted), nothing reaches the UART. wfb.sh sets it while the board
+ *     uses OpenIPC's public default key (telemetry_uplink = auto), so that
+ *     nobody in range can disarm the FC, switch modes or write parameters.
+ *     The downlink, -c, -j and -q are unchanged.
  * -c: also send a copy of every downlink datagram there (rkfpv decodes it
  *     for the OSD); fire and forget, nothing listens -> nothing happens.
  *     Up to MAX_COPY times.
@@ -176,7 +181,7 @@ typedef struct {
 	int out_msgs;
 	uint64_t out_since;
 
-	uint64_t frames, datagrams, bytes_down, bytes_up, bytes_local, junk;
+	uint64_t frames, datagrams, bytes_down, bytes_up, bytes_local, junk, bytes_dropped;
 
 	/* -q */
 	int req_hz;                     /* 0 = off */
@@ -405,13 +410,15 @@ static void usage(const char *p)
 		"  -q hz        ask the FC for the OSD messages (SYS_STATUS, BATTERY_STATUS,\n"
 		"               RC_CHANNELS) at hz while they do not arrive (0 = off)\n"
 		"  -r           raw: forward UART bytes without MAVLink framing\n"
-		"  -s sec       print stats every sec     (0 = off)\n", p);
+		"  -s sec       print stats every sec     (0 = off)\n"
+		"  -U           drop the radio uplink (-i): nothing from the radio reaches\n"
+		"               the UART (public default key)\n", p);
 }
 
 int main(int argc, char **argv)
 {
 	const char *dev = "/dev/ttyS3", *out = "127.0.0.1:14551";
-	int baud = 115200, in_port = 14550, raw = 0, stats = 0, opt;
+	int baud = 115200, in_port = 14550, raw = 0, stats = 0, no_uplink = 0, opt;
 	bridge_t b;
 	memset(&b, 0, sizeof(b));
 	b.max_msgs = 15;
@@ -420,7 +427,7 @@ int main(int argc, char **argv)
 	b.loc = -1;
 
 	int loc_port = 0;
-	while ((opt = getopt(argc, argv, "d:b:o:i:a:m:t:rs:c:j:q:h")) != -1) {
+	while ((opt = getopt(argc, argv, "d:b:o:i:a:m:t:rs:c:j:q:Uh")) != -1) {
 		switch (opt) {
 		case 'd': dev = optarg; break;
 		case 'b': baud = atoi(optarg); break;
@@ -431,6 +438,7 @@ int main(int argc, char **argv)
 		case 't': b.flush_ms = atoi(optarg); break;
 		case 'r': raw = 1; break;
 		case 's': stats = atoi(optarg); break;
+		case 'U': no_uplink = 1; break;
 		case 'c':
 			if (b.ncopy == MAX_COPY) {
 				fprintf(stderr, "at most %d -c\n", MAX_COPY);
@@ -492,8 +500,8 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 
-	fprintf(stderr, "mavbridge: %s@%d -> %s, udp:%d -> uart, %s, %d frames/%d B/%d ms, %d copies, local %d, osd requests %d Hz\n",
-		dev, baud, out, in_port, raw ? "raw" : "mavlink",
+	fprintf(stderr, "mavbridge: %s@%d -> %s, udp:%d -> %s, %s, %d frames/%d B/%d ms, %d copies, local %d, osd requests %d Hz\n",
+		dev, baud, out, in_port, no_uplink ? "dropped (-U)" : "uart", raw ? "raw" : "mavlink",
 		b.max_msgs, b.max_bytes, b.flush_ms, b.ncopy, loc_port, b.req_hz);
 
 	uint8_t rx[RXBUF];
@@ -538,8 +546,13 @@ int main(int argc, char **argv)
 		if (p[1].revents & POLLIN) {
 			uint8_t up[2048];
 			ssize_t n = recv(b.udp, up, sizeof(up), 0);
-			if (n > 0)
+			if (n > 0 && no_uplink) {
+				if (!b.bytes_dropped)
+					fprintf(stderr, "mavbridge: uplink from the radio dropped (-U: public default key)\n");
+				b.bytes_dropped += (uint64_t)n;
+			} else if (n > 0) {
 				b.bytes_up += write_uart(ser, up, n);
+			}
 		}
 		/* one thread writes the UART: datagrams from the ground and from
 		 * local programs never interleave inside a datagram */
@@ -560,9 +573,10 @@ int main(int argc, char **argv)
 			request_tick(&b);
 
 		if (stats && now_ms() - t_stats >= (uint64_t)stats * 1000u) {
-			fprintf(stderr, "stats: frames %llu, datagrams %llu, down %llu B, up %llu B, local up %llu B, junk %llu B, requests %llu\n",
+			fprintf(stderr, "stats: frames %llu, datagrams %llu, down %llu B, up %llu B, up dropped %llu B, local up %llu B, junk %llu B, requests %llu\n",
 				(unsigned long long)b.frames, (unsigned long long)b.datagrams,
 				(unsigned long long)b.bytes_down, (unsigned long long)b.bytes_up,
+				(unsigned long long)b.bytes_dropped,
 				(unsigned long long)b.bytes_local, (unsigned long long)b.junk,
 				(unsigned long long)b.requests);
 			t_stats = now_ms();

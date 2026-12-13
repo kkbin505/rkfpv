@@ -249,6 +249,10 @@ async function refreshStatus() {
     $("#stRadioSub").textContent = s.driver ? t("status.driverLoaded", { d: s.driver }) : t("status.noDriver");
   }
 
+  // MAVLink from the ground to the FC with the public default key (docs/keys.md)
+  const upl = { "blocked-default-key": "status.uplinkBlocked", "on-default-key": "status.uplinkOpen" }[s.fc_uplink];
+  if (upl) $("#stRadioSub").textContent += "\n" + t(upl);
+
   $("#stBoard").textContent = s.temp_c ? `${s.temp_c} °C` : "–";
   const mem = s.mem_avail_kb ? t("status.memFree", { mb: (s.mem_avail_kb / 1024).toFixed(1) }) : "";
   $("#stBoardSub").textContent = `${mem}\n` + t("status.up", { t: fmtUptime(s.uptime_s) }) +

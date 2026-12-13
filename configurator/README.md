@@ -102,7 +102,7 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 
 调试模式下 USB 口接的是电脑，WiFi 网卡没接，无线链路不运行。这时改的设置会保存，下次以 FPV 模式开机时生效；画面相关的设置可以用上面的有线预览直接看效果。
 
-飞行中从地面站改设置用 `gs/fpv_air.py`（经 wfb-ng 无线下发，`remote_enabled`）。这个功能**默认关闭**：发布的镜像用的是公开的默认密钥，任何人都能发命令。用默认密钥打开时网页会弹出板子给的警告。打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`。见 `docs/keys.md`。
+飞行中从地面站改设置用 `gs/fpv_air.py`（经 wfb-ng 无线下发，`remote_enabled`）。这个功能**默认关闭**：发布的镜像用的是公开的默认密钥，任何人都能发命令。用默认密钥打开时网页会弹出板子给的警告。打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`。无线上的 `set` 不能改信道、频宽、link_id、热点、`remote_enabled`、`telemetry_uplink`、`dvr_min_free` / `dvr_overwrite`，TX 功率不超过默认值；热点密码读出来是空的。见 `docs/keys.md`。
 
 ## 安全
 

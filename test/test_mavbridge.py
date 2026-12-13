@@ -183,5 +183,56 @@ def main():
             sys.exit(1)
 
 
+def no_uplink(exe):
+    """-U (public default key): the radio uplink is dropped, the local port
+    (-j) and the downlink still work"""
+    master, slave = pty.openpty()
+    tty.setraw(master)
+    os.set_blocking(master, False)
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(2)
+    up_port, loc_port = UP_PORT + 10, LOCAL_PORT + 10
+    proc = subprocess.Popen(
+        [exe, "-d", os.ttyname(slave), "-o", f"127.0.0.1:{rx.getsockname()[1]}",
+         "-i", str(up_port), "-j", str(loc_port), "-U", "-s", "1"], stderr=subprocess.PIPE)
+    time.sleep(0.3)
+
+    def uart(n, secs):
+        buf, deadline = b"", time.time() + secs
+        while len(buf) < n and time.time() < deadline:
+            try:
+                buf += os.read(master, 4096)
+            except BlockingIOError:
+                time.sleep(0.01)
+        return buf
+
+    try:
+        up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        disarm = v2(76, bytes(range(33)))          # COMMAND_LONG from "the ground"
+        up.sendto(disarm, ("127.0.0.1", up_port))
+        assert uart(1, 0.7) == b"", "-U: radio uplink reached the UART"
+        print("ok: -U drops the radio uplink")
+        loc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cmd = v2(76, bytes(range(40, 73)))
+        loc.sendto(cmd, ("127.0.0.1", loc_port))
+        assert uart(len(cmd), 2) == cmd, "-U: local port no longer reaches the UART"
+        print("ok: -U keeps the local port")
+        hb = v2(0, bytes(9))
+        os.write(master, hb)
+        assert rx.recvfrom(4096)[0] == hb, "-U: downlink lost"
+        print("ok: -U keeps the downlink")
+        time.sleep(1.2)
+    finally:
+        proc.terminate()
+        _, err = proc.communicate(timeout=2)
+    err = err.decode()
+    assert "dropped (-U)" in err and "uplink from the radio dropped" in err, err
+    assert f"up dropped {len(disarm)} B" in err, err
+    print("ok: -U logged and counted")
+    print("all -U tests passed")
+
+
 if __name__ == "__main__":
     main()
+    no_uplink(sys.argv[1])

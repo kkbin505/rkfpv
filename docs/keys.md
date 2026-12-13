@@ -9,7 +9,17 @@ rkfpv images ship **OpenIPC's default key pair**, the same files OpenIPC puts on
 The default key is public: it is in OpenIPC's source code. With it, your link is **not private and not protected**:
 
 - anyone with an OpenIPC-compatible ground station on your channel can **watch** your video;
-- anyone who can transmit on your channel with the default key can **spoof** packets to the air unit (telemetry to your flight controller) and to your ground station (fake video or OSD), and anyone can **jam** the channel (no key protects against plain jamming).
+- anyone who can transmit on your channel with the default key can **spoof** packets to the air unit and to your ground station (fake video or OSD), and anyone can **jam** the channel (no key protects against plain jamming).
+
+### MAVLink to the flight controller is off with the default key
+
+The telemetry link has two directions. The FC's telemetry comes **down** to the ground station (and feeds the OSD) whatever the key. The **uplink**, MAVLink from the ground station to the FC, is the dangerous one: with a public key, anyone in range could disarm, switch flight modes or write parameters. So (`telemetry_uplink`, Telemetry tab):
+
+- `auto` (default): the uplink reaches the FC only once the board has **its own key**. With the default key, the air unit drops it; `fpv status` shows `fc uplink: blocked: public default key`. A ground station then sees the telemetry but can't change parameters or send commands.
+- `on`: always, also with the default key. Setting it shows a warning, and `fpv status` flags it.
+- `off`: never.
+
+Programs on the board (`mav_local_port`) and the OSD's message requests (`mav_request_hz`) are not affected: they don't come over the radio.
 
 ### Commands over the radio link are off by default
 
@@ -18,8 +28,10 @@ The air unit can take `fpv` commands from the ground station over wfb-ng (`remot
 - `remote_enabled` is **off** (`false`) by default;
 - turning it on while the default key is installed shows a warning (in the web configurator and in the `fpv set` output);
 - even when on, the air unit accepts only these commands over the radio: `get`, `status`, `log`, `set`, `restart`, `version`, `schema`, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Formatting the card, deleting recordings, installing IQ files, the self-tests, boot mode, hotspot and reset are refused over the radio; use USB or the hotspot for those.
+- `set` over the radio refuses the settings that could cut or take over the link, destroy data or damage the card: `channel`, `width`, `link_id`, `remote_enabled`, `telemetry_uplink`, every `hotspot_*` setting, `dvr_min_free` and `dvr_overwrite` (they decide which recordings get deleted), and TX power above the default (55 on the 8812AU, 40 on the 8812CU / 8812EU).
+- `get` and `schema` over the radio show the hotspot password as empty.
 
-Note that `set` is on the list: with the default key, someone else could still change your settings (channel, TX power, ...) if you turn radio commands on. Turn them on only with your own key pair.
+So nothing over the radio can delete recordings, open the hotspot or lock you out. With the default key, someone else could still change the other settings (bitrate, MCS, picture) if you turn radio commands on. Turn them on only with your own key pair.
 
 That is fine for bench tests and most hobby flying with radio commands off. Use your own key pair if it matters to you, for example at a busy field, when you turn radio commands on, or when you control the aircraft through the link.
 

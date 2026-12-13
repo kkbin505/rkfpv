@@ -241,6 +241,12 @@ mav_local() {
 start_telemetry() {
 	[ "$telemetry_enabled" = "true" ] || return 0
 	: "${serial:=ttyS3}" "${baud:=115200}" "${tun_index:=1}"
+	case "$(uplink_arg)" in
+	-U) [ "${telemetry_uplink:-auto}" = off ] && log "telemetry: uplink to the FC off (telemetry_uplink)" ||
+		log "telemetry: uplink to the FC blocked: public default key (docs/keys.md; telemetry_uplink)" ;;
+	*) [ "${telemetry_uplink:-auto}" = on ] && [ "$(md5sum 2>/dev/null < "$wfb_key" | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ] &&
+		log "telemetry: WARNING uplink to the FC on with the public default key" ;;
+	esac
 	log "telemetry: /dev/$serial @ $baud$(mav_local | sed -e 's/^-j /, local MAVLink port /' -e 's/^-q \(.*\)/, OSD requests \1 Hz/' | tr '\n' ' ' | sed 's/ $//')"
 	# -R: libpcap's default 2 MB capture ring is resident memory; the uplink
 	# carries a few hundred bytes/s, 128 KB is plenty (VmRSS 4.4 -> 2.8 MB)
@@ -262,12 +268,26 @@ start_telemetry() {
 	start_mavbridge
 }
 
+# MAVLink from the ground to the FC: with OpenIPC's public default key
+# anyone in range could send it (disarm, modes, parameters), so by default
+# (telemetry_uplink = auto) mavbridge drops the radio uplink until the board
+# has its own key. on = always, off = never. Same rule as `fpv status`.
+OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
+uplink_arg() {
+	case "${telemetry_uplink:-auto}" in
+	on) return 0 ;;
+	off) echo -U; return 0 ;;
+	esac
+	[ "$(md5sum 2>/dev/null < "$wfb_key" | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ] && echo -U
+	return 0
+}
+
 # detached (start-stop-daemon -b, like rkfpv): started from `adb shell fpv
 # preview on`, a plain `&` child dies when that adb shell exits, and the
 # OSD loses the FC a moment later
 start_mavbridge() {
 	start-stop-daemon -S -q -b -x /usr/bin/mavbridge -- -d /dev/"$serial" -b "$baud" \
-		-o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local)
+		-o 127.0.0.1:14551 -i 14550 -a 15 -m 1000 -t 30 -c 127.0.0.1:14560 $(mav_local) $(uplink_arg)
 }
 
 # fpv commands from the ground station (gs/fpv_air.py) without a tunnel:

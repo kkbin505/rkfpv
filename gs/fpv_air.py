@@ -6,7 +6,7 @@
     gs/fpv_air.py set txpower_8812eu 40
 
 Needs gs/gs_start.sh and gs/gs_remote.sh running (sudo), and
-remote_enabled = true on the air unit (the default). Prints fpv's JSON;
+remote_enabled = true on the air unit (off by default; install your own key first, docs/keys.md). Prints fpv's JSON;
 exit status 1 when the board answers ok:false, 2 when it does not answer.
 mode, hotspot, reset, preview and plugins are refused over the air.
 """

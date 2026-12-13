@@ -107,7 +107,7 @@ fpv reset                       # 恢复出厂设置
 
 加 `--json` 输出机器可读格式。新增参数只要在 `files/fpv` 的参数表里加一行。
 
-**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），也可以从地面站经 wfb-ng 无线下发（`remote_enabled`，`gs/fpv_air.py`）。无线下发**默认关闭**；用公开的默认密钥打开时会给出警告；打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`，格式化、删除、装 IQ 文件、自测这些只能走 USB 或热点。热点上的客户端（知道 WiFi 密码的人）和 dvrhttpd 一样不能格式化卡（`dvr format`），也不能把开机模式锁成 FPV（`mode fpv`，会关掉 ADB），这两个只能走 USB 线；fpvd 按请求进来的网卡判断（usb*/rndis*/lo 算 USB 线）。
+**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），也可以从地面站经 wfb-ng 无线下发（`remote_enabled`，`gs/fpv_air.py`）。无线下发**默认关闭**；用公开的默认密钥打开时会给出警告；打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`，格式化、删除、装 IQ 文件、自测这些只能走 USB 或热点。无线上的 `set` 也不能改信道、频宽、link_id、热点设置、`remote_enabled`、`telemetry_uplink`、决定删哪些录像的 `dvr_min_free` / `dvr_overwrite`，TX 功率不能超过默认值；`get` / `schema` 里热点密码显示为空。地面站发给飞控的 MAVLink（上行）在默认公钥下默认丢弃（`telemetry_uplink` = auto），换成自己的密钥后才转给飞控，见 `docs/keys.md`。热点上的客户端（知道 WiFi 密码的人）和 dvrhttpd 一样不能格式化卡（`dvr format`），也不能把开机模式锁成 FPV（`mode fpv`，会关掉 ADB），这两个只能走 USB 线；fpvd 按请求进来的网卡判断（usb*/rndis*/lo 算 USB 线）。
 
 协议很简单，按无线丢包设计：请求 `FPV1 <id> <命令> [参数…]`；回复按 1200 字节分片，每片格式 `FPV1 <id> <序号>/<总数>\n<JSON 片段>`。丢包时客户端用**同一个 id** 重发，fpvd 直接返回缓存的结果，不会重复执行（比如 restart 不会跑两次）。
 

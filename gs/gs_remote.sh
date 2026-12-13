@@ -2,7 +2,8 @@
 # Ground side of the fpv command link (no tunnel), after gs/gs_start.sh:
 #   gs/fpv_air.py -> unix @rkfpv_cmd -> wfb_tx -p 145 ==air==> fpvd
 #   gs/fpv_air.py <- udp 127.0.0.1:7002 <- wfb_rx -p 17 <==air== fpvd
-# The air unit runs its half when remote_enabled is true (wfb.yaml, default).
+# The air unit runs its half when remote_enabled is true (wfb.yaml; off by
+# default: install your own key first, docs/keys.md).
 #   sudo gs/gs_remote.sh [key]          start (or restart)
 #   sudo gs/gs_remote.sh stop
 # The uplink input is an abstract unix socket, so only programs on this PC

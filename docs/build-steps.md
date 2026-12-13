@@ -186,7 +186,8 @@ sudo gs/gs_remote.sh stop
 
 - Air side: `wfb.sh start_remote` (`remote_enabled`, **default false**: the release images use the public OpenIPC key, docs/keys.md; turning it on with that key prints a warning), fpvd `-r 7003:127.0.0.1:7004`.
 - Encrypted with the link keys; the GS input is an abstract unix socket, so only programs on that PC can send. With the default key anyone can send, hence off by default.
-- Over the air fpvd accepts only `get`, `status`, `log`, `set`, `restart`, `version`, `schema`, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Everything else (`mode`, `hotspot`, `reset`, `preview`, `plugins`, `dvr format|delete`, `iq install`, self-tests) is refused over the radio.
+- Over the air fpvd accepts only `get`, `status`, `log`, `set`, `restart`, `version`, `schema`, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Everything else (`mode`, `hotspot`, `reset`, `preview`, `plugins`, `dvr format|delete`, `iq install`, self-tests) is refused over the radio. fpvd runs radio requests with `FPV_ORIGIN=radio`, and `fpv set` then also refuses `channel`, `width`, `link_id`, `remote_enabled`, `telemetry_uplink`, `hotspot_*`, `dvr_min_free`, `dvr_overwrite` and TX power above the default; `get` / `schema` return the hotspot password empty (`files/fpv` `radio_denied`, `SECRET_KEYS`).
+- FC uplink (`telemetry_uplink`, default `auto`): with the public default key `wfb.sh` starts `mavbridge -U`, which drops the radio uplink (ground → FC) and keeps the downlink, `-j` and `-q`.
 - Radio ports follow OpenIPC's convention (high bit = uplink) and stay clear of video 0, MAVLink 16/144 and the tunnel 32/160.
 - `txsweep.py` steps the level (0.5 dB per level on every card), restores the original level at the end or on Ctrl-C, and stops if the link collapses (brown-out).
 - The GS card must be able to inject: the 8812AU on the svpcom driver does; check the 8812CU on rtw88 before relying on it.

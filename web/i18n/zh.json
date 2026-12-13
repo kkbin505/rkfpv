@@ -166,6 +166,8 @@
  "status.noRkfpv": "rkfpv 没有运行",
  "status.txpower": "发射功率 {p}（{card}）",
  "status.iwDbm": "，驱动报告 {dbm} dBm",
+ "status.uplinkBlocked": "飞控上行已屏蔽：用的是公开的默认密钥（遥测照常下传；换成自己的密钥见 docs/keys.md）",
+ "status.uplinkOpen": "⚠ 飞控上行已打开且用的是公开默认密钥：附近任何人都能控制飞控",
  "status.driverLoaded": "已加载驱动 {d}",
  "status.noDriver": "没有加载 WiFi 网卡驱动",
  "status.memFree": "可用 {mb} MB",

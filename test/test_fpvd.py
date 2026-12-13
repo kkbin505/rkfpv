@@ -185,6 +185,18 @@ def main():
             r, _, _ = radio(f"rb{i}", cmd)
             check(f"radio: refused {cmd}", r and r["ok"] is False and "radio" in r["error"], r)
         check("radio: refused commands never ran fpv", runs() == n)
+        # fpv's own radio rules (files/fpv radio_denied): fpvd marks radio
+        # requests with FPV_ORIGIN=radio, and only those
+        r, _, _ = radio("rc1", "set channel 149")
+        check("radio: link settings refused by fpv", r and r["ok"] is False and "radio link" in r["error"], r)
+        r, _, _ = request(s, "uc1", "set hotspot_pass Secret_99x")
+        check("USB socket: same rules as before (hotspot_pass set)", r and r["ok"], r)
+        r, _, _ = radio("rc2", "get hotspot_pass")
+        check("radio: hotspot password reads back empty", r and r["values"] == {"hotspot_pass": ""}, r)
+        r, _, _ = request(s, "uc2", "get hotspot_pass")
+        check("USB socket: hotspot password readable", r and r["values"] == {"hotspot_pass": "Secret_99x"}, r)
+        r, _, _ = radio("rc3", "set txpower_8812cu 63")
+        check("radio: TX power above the default refused", r and r["ok"] is False and "at most 40" in r["error"], r)
         r, _, _ = request(s, "rb0", "hotspot status")
         check("same id on the USB socket is a separate request",
               r and "not allowed" not in r.get("error", "") and "radio" not in r.get("error", ""), r)

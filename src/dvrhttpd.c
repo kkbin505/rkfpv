@@ -846,6 +846,8 @@ int main(int argc, char **argv)
 	}
 	g_host = bind_ip;
 	g_port = port;
+	/* fpv's radio rules are for fpvd's radio socket only */
+	unsetenv("FPV_ORIGIN");
 	int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	int one = 1;
 	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);

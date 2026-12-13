@@ -29,6 +29,13 @@
  *   ground: udp -> wfb_tx -p 145 ==> air: wfb_rx -p 145 -> fpvd -r <port>
  *   ground: udp <- wfb_rx -p 17  <== air: wfb_tx -p 17  <- fpvd reply
  *
+ * fpv runs radio requests with FPV_ORIGIN=radio in its environment (and
+ * every other request without it). files/fpv then refuses, over the radio,
+ * settings that cut the link or lock the radio out, open the hotspot or the
+ * FC uplink, delete recordings or raise TX power above the default, and
+ * reads the hotspot password back empty. Requests can't set it: they are
+ * argv words only.
+ *
  * The link may drop datagrams, so a client resends a request with the SAME
  * id until it has every chunk. fpvd keeps the last CACHE replies for
  * CACHE_TTL_MS and answers a repeated request (same id, same sender, same
@@ -264,8 +271,14 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, 
 				fprintf(stderr, " %s", tok[i]);
 			fputc('\n', stderr);
 		}
-		/* whitelist and argument check are in fpvcmd_run */
+		/* whitelist and argument check are in fpvcmd_run; fpv's own
+		 * radio rules see FPV_ORIGIN (inherited by the child) */
+		if (radio)
+			setenv("FPV_ORIGIN", "radio", 1);
+		else
+			unsetenv("FPV_ORIGIN");
 		out = fpvcmd_run(g_fpv, tok + 2, nt - 2, EXEC_TIMEOUT_MS, &len);
+		unsetenv("FPV_ORIGIN");
 	}
 	if (!out)
 		return;

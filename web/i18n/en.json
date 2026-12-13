@@ -166,6 +166,8 @@
  "status.noRkfpv": "rkfpv not running",
  "status.txpower": "TX power {p} ({card})",
  "status.iwDbm": ", driver reports {dbm} dBm",
+ "status.uplinkBlocked": "FC uplink blocked: public default key (telemetry still comes down; install your own key, docs/keys.md)",
+ "status.uplinkOpen": "⚠ FC uplink ON with the public default key: anyone in range can control the flight controller",
  "status.driverLoaded": "driver {d} loaded",
  "status.noDriver": "no WiFi adapter driver loaded",
  "status.memFree": "{mb} MB free",

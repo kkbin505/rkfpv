@@ -78,6 +78,40 @@ WFB_CMD_PORT=8000
 WLAN=wlan0
 # OpenIPC's public default drone.key (docs/keys.md)
 OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
+# 1 if /etc/drone.key is OpenIPC's public default key
+default_key() { [ "$(md5sum 2>/dev/null < "$R/etc/drone.key" | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; }
+
+# Requests that came over the radio link (fpvd -r sets FPV_ORIGIN=radio;
+# nothing a client sends can set it). Anyone with the link key can send
+# them, and with the public default key that is anyone in range, so:
+#  - settings that cut the link, lock the radio out, open the hotspot or
+#    the FC uplink, delete recordings, or overheat the card are refused;
+#  - secrets (the hotspot password) read back empty.
+from_radio() { [ "${FPV_ORIGIN:-}" = radio ]; }
+SECRET_KEYS="hotspot_pass"
+# radio_denied <key> <value>: prints why and returns 0 when refused
+radio_denied() {
+	case "$1" in
+	hotspot_*|remote_enabled|telemetry_uplink|dvr_min_free|dvr_overwrite|channel|width|link_id)
+		echo "$1: not over the radio link (use the USB cable, the hotspot or adb)"
+		return 0 ;;
+	txpower_8812au) lim=55 ;;
+	txpower_8812cu|txpower_8812eu) lim=40 ;;
+	*) return 1 ;;
+	esac
+	# TX power: up to the default (auto), more only on the bench
+	[ "$2" = auto ] && return 1
+	[ "$2" -le "$lim" ] 2>/dev/null && return 1
+	echo "$1: at most $lim (the default) over the radio link; more only over the USB cable, the hotspot or adb"
+	return 0
+}
+# get_value, but secrets read back empty over the radio
+shown_value() {
+	if from_radio; then
+		case " $SECRET_KEYS " in *" $1 "*) return 0 ;; esac
+	fi
+	get_value "$1"
+}
 
 # ---------------------------------------------------------------------------
 # Parameter table: the only place settings are defined. Add a line here and
@@ -151,7 +185,8 @@ fec_k|wfb|broadcast|int|1|32|8|fec|Radio|FEC data packets per block|
 fec_n|wfb|broadcast|int|2|32|12|fec|Radio|FEC packets per block incl. recovery (> fec_k)|
 link_id|wfb|broadcast|int|0|16777215|7669206|link|Radio|Link ID (ground station must match)|
 telemetry_enabled|wfb|telemetry|enum|true,false||true|link|Telemetry|MAVLink telemetry over wfb-ng|telemetry
-remote_enabled|wfb|remote|enum|true,false||false|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down). Allowed over the radio: get, set, schema, status, log, restart, version, dvr status/start/stop/list, blackbox status, iq status/list. Off by default: anyone with the link key can send commands, so install your own key first (docs/keys.md)|remote
+telemetry_uplink|wfb|telemetry|enum|auto,on,off||auto|link|Telemetry|MAVLink from the ground station to the flight controller. auto = only with your own key: with the public default key anyone in range could disarm, switch modes or write parameters, so the uplink is dropped (the FC's telemetry still comes down, the OSD still works). on = always, also with the default key (risky). off = never. See docs/keys.md|telemetry
+remote_enabled|wfb|remote|enum|true,false||false|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down). Allowed over the radio: get, set, schema, status, log, restart, version, dvr status/start/stop/list, blackbox status, iq status/list; set refuses channel, width, link_id, hotspot and DVR-deletion settings and TX power above the default. Off by default: anyone with the link key can send commands, so install your own key first (docs/keys.md)|remote
 baud|wfb|telemetry|enum|57600,115200,230400,460800,921600||115200|link|Telemetry|Flight-controller UART baud rate|telemetry
 mav_local_port|wfb|telemetry|int|0|65535|0|link|Telemetry|MAVLink port on 127.0.0.1 for programs on the board: what they send goes to the flight controller, and every sender gets its stream back (0 = off, e.g. 14570; see docs/extending.md)|telemetry
 mav_request_hz|wfb|telemetry|int|0|20|2|link|Telemetry|Ask the flight controller for the OSD's battery (voltage, current, mAh) and RC link messages at this rate while they do not arrive: ArduPilot and PX4 send them only when a ground station asks. Kept in the FC's RAM, nothing saved (0 = off)|telemetry
@@ -533,12 +568,12 @@ cmd_get() {
 		printf '{"ok":true,"values":{'
 		sep=
 		for k in "$@"; do
-			printf '%s"%s":"%s"' "$sep" "$k" "$(jesc "$(get_value "$k")")"
+			printf '%s"%s":"%s"' "$sep" "$k" "$(jesc "$(shown_value "$k")")"
 			sep=,
 		done
 		printf '}}\n'
 	else
-		for k in "$@"; do echo "$k = $(get_value "$k")"; done
+		for k in "$@"; do echo "$k = $(shown_value "$k")"; done
 	fi
 }
 
@@ -550,7 +585,7 @@ cmd_schema() {
 				enum) range=$min ;; *) range="$min..$max" ;;
 			esac
 			[ "$type" != "${type#*+}" ] && range="$range,$(echo "${type#*+}" | tr + ,)"
-			printf '%-18s %-9s %-8s %-22s %-10s %s\n' "$k" "$group" "$apply" "$range" "$(get_value "$k")" "$help"
+			printf '%-18s %-9s %-8s %-22s %-10s %s\n' "$k" "$group" "$apply" "$range" "$(shown_value "$k")" "$help"
 		done
 		return
 	fi
@@ -569,7 +604,7 @@ cmd_schema() {
 			printf '"min":%s,"max":%s,' "$min" "$max"
 		fi
 		printf '"default":"%s","apply":"%s","group":"%s","help":"%s","value":"%s"}' \
-			"$def" "$apply" "$group" "$(jesc "$help")" "$(jesc "$(get_value "$k")")"
+			"$def" "$apply" "$group" "$(jesc "$help")" "$(jesc "$(shown_value "$k")")"
 		sep=,
 	done
 	printf ']}\n'
@@ -583,6 +618,9 @@ cmd_set() {
 	n=$#
 	while [ $# -gt 0 ]; do
 		e=$(validate "$1" "$2") || errs="$errs${errs:+; }$e"
+		if from_radio && e=$(radio_denied "$1" "$2"); then
+			errs="$errs${errs:+; }$e"
+		fi
 		shift 2
 	done
 	[ -z "$errs" ] || die "$errs"
@@ -594,13 +632,14 @@ cmd_set() {
 	# values over the current config)
 	fk=$(get_value fec_k); fn=$(get_value fec_n)
 	sen=$(get_value sensor); sz=$(get_value size); fr=$(get_value fps)
-	cam=0; remote_on=0
+	cam=0; remote_on=0; uplink_on=0
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
 		case "$k" in
 			fec_k) fk=$v ;; fec_n) fn=$v ;;
 			sensor) sen=$v; cam=1 ;; size) sz=$v; cam=1 ;; fps) fr=$v; cam=1 ;;
 			remote_enabled) [ "$v" = true ] && remote_on=1 ;;
+			telemetry_uplink) [ "$v" = on ] && uplink_on=1 ;;
 		esac
 		i=$((i + 2))
 	done
@@ -669,8 +708,11 @@ EOF
 	case "$applies" in *link*)
 		warn="channel / width / link_id / telemetry: the ground station must use the same values" ;;
 	esac
-	if [ $remote_on = 1 ] && [ "$(md5sum < "$R/etc/drone.key" 2>/dev/null | cut -d' ' -f1)" = "$OPENIPC_KEY_MD5" ]; then
+	if [ $remote_on = 1 ] && default_key; then
 		warn="$warn${warn:+; }This board uses the public default key: anyone in range can send it commands. Install your own key first (docs/keys.md)."
+	fi
+	if [ $uplink_on = 1 ] && default_key; then
+		warn="$warn${warn:+; }This board uses the public default key: anyone in range can send MAVLink to the flight controller (disarm, modes, parameters). Install your own key first (docs/keys.md)."
 	fi
 	# video settings and mem_pool decide the video pool of the next boot
 	pnote=; preboot=false
@@ -793,6 +835,13 @@ cmd_status() {
 	ver=$(version_field version)
 	# radio restarts by S99fpv's link supervisor (card dropped off USB, ...)
 	lrs=$(cat "$R/tmp/link_restarts" 2>/dev/null); lrs=${lrs:-0}
+	# MAVLink from the ground to the FC (wfb.sh uplink_allowed decides the same way)
+	upl=$(get_value telemetry_uplink)
+	if [ "$(get_value telemetry_enabled)" != true ]; then uplink=off
+	elif [ "$upl" = off ]; then uplink=off
+	elif [ "$upl" = on ]; then default_key && uplink=on-default-key || uplink=on
+	elif default_key; then uplink=blocked-default-key
+	else uplink=on; fi
 
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":true,"version":"%s","mode":"%s","override":"%s","usb_role":"%s",' "$(jesc "${ver:-unknown}")" "$mode" "$override" "$role"
@@ -802,8 +851,8 @@ cmd_status() {
 		printf '"txpower_key":"%s","txpower":"%s","txpower_iw_dbm":"%s",' "$txk" "$txl" "$txiw"
 		printf '"mem_avail_kb":"%s","temp_c":"%s","uptime_s":"%s",' "$mem" "$temp" "$up"
 		printf '"pool_mb":"%s","pool_needed_mb":"%s","pool_note":"%s",' "$prun" "$pneed" "$(jesc "$pnote")"
-		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s","link_restarts":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
-			"$(jesc "$board")" "$bbst" "$plug" "$lrs"
+		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s","link_restarts":"%s","fc_uplink":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
+			"$(jesc "$board")" "$bbst" "$plug" "$lrs" "$uplink"
 	else
 		echo "version:   ${ver:-unknown}"
 		[ -n "$board" ] && echo "board:     $board"
@@ -819,6 +868,11 @@ cmd_status() {
 		has_cap dvr && echo "dvr:       $dvrst${dvrfile:+ $dvrfile}"
 		has_cap blackbox && echo "blackbox:  $bbst"
 		[ -n "$plug" ] && echo "plugins:   $plug started"
+		case "$uplink" in
+		blocked-default-key) echo "fc uplink: blocked: public default key (telemetry down still works; docs/keys.md)" ;;
+		on-default-key) echo "fc uplink: ON with the public default key: anyone in range can control the FC" ;;
+		*) echo "fc uplink: $uplink" ;;
+		esac
 	fi
 	return 0
 }

@@ -211,6 +211,61 @@ check "remote_enabled stored" "remote_enabled = true" "$(fpv get remote_enabled)
 case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true)" in *"public default key"*) ok "warning in text output" ;; *) bad "text warning" ;; esac
 case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled false --json)" in *"public default key"*) bad "warning when turning off" ;; *) ok "no warning when turning off" ;; esac
 
+# FC uplink (telemetry_uplink): dropped with the default key unless "on".
+# wfb.sh's uplink_arg with this test's dummy key counted as the default one
+uplinkarg() { # uplinkarg <yaml> <md5 that counts as the default key>
+	$SH -c '
+		. /dev/stdin <<"EOS"
+'"$(sed -n -e '/^wfb_yaml()/,/^}/p' -e '/^uplink_arg()/,/^}/p' "$HERE/files/wfb.sh")"'
+EOS
+		OPENIPC_KEY_MD5=$2; wfb_key=$3; wfb_yaml "$1"; echo "[$(uplink_arg)]"' x "$1" "$2" "$T/root/etc/drone.key"
+}
+DK=$(md5sum < "$T/root/etc/drone.key" | cut -d' ' -f1)
+grep -q '^OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd$' "$HERE/files/wfb.sh" && ok "wfb.sh knows the default key's md5" || bad "default key md5 in wfb.sh"
+check "uplink: default key, auto -> dropped (-U)" "[-U]" "$(uplinkarg "$T/root/etc/wfb.yaml" "$DK")"
+check "uplink: own key, auto -> to the FC" "[]" "$(uplinkarg "$T/root/etc/wfb.yaml" 00000000000000000000000000000000)"
+grep -v telemetry_uplink "$T/root/etc/wfb.yaml" > "$T/old.yaml"
+check "uplink: yaml from before the key, default key -> dropped" "[-U]" "$(uplinkarg "$T/old.yaml" "$DK")"
+upl() { FPV_ROOT=$T/root $SH "$FPVK" status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["fc_uplink"])'; }
+check "status: uplink blocked with the default key" "blocked-default-key" "$(upl)"
+check "status: uplink on with an own key" "on" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["fc_uplink"])')"
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set telemetry_uplink on --json)" in
+	*'"ok":true'*"anyone in range can send MAVLink to the flight controller"*) ok "telemetry_uplink on with the default key: set, with the warning" ;;
+	*) bad "uplink warning: $(FPV_ROOT=$T/root $SH "$FPVK" set telemetry_uplink on --json)" ;; esac
+check "uplink: on -> to the FC even with the default key" "[]" "$(uplinkarg "$T/root/etc/wfb.yaml" "$DK")"
+check "status: on with the default key is flagged" "on-default-key" "$(upl)"
+case "$(FPV_ROOT=$T/root $SH "$FPVK" status)" in *"fc uplink: ON with the public default key"*) ok "status text warns" ;; *) bad "status text" ;; esac
+fpv set telemetry_uplink off > /dev/null
+check "uplink: off -> dropped with an own key too" "[-U]" "$(uplinkarg "$T/root/etc/wfb.yaml" 00000000000000000000000000000000)"
+check "status: uplink off" "off" "$(upl)"
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set telemetry_uplink auto --json)" in *"public default key"*) bad "warning for auto" ;; *) ok "no warning for auto" ;; esac
+fpv set telemetry_enabled false > /dev/null
+check "status: no telemetry, no uplink" "off" "$(upl)"
+fpv set telemetry_enabled true > /dev/null
+
+# requests over the radio link (fpvd -r runs fpv with FPV_ORIGIN=radio)
+rfpv() { FPV_ORIGIN=radio FPV_ROOT=$T/root $SH "$FPV" "$@"; }
+fpv set hotspot_pass Secret_12.ab bitrate 3500 > /dev/null
+for kv in "hotspot_pass newpass12" "hotspot_ssid x1" "hotspot_channel 1" "hotspot_country DE" "remote_enabled false" \
+	"telemetry_uplink on" "dvr_min_free 100000" "dvr_overwrite 0" "channel 149" "width 40" "link_id 1" \
+	"txpower_8812au 56" "txpower_8812cu 41" "txpower_8812eu 63"; do
+	r=$(rfpv set $kv 2>&1) && bad "radio: set $kv accepted" || case "$r" in
+		*"radio link"*) ok "radio: set $kv refused" ;; *) bad "radio: set $kv: $r" ;; esac
+done
+for kv in "txpower_8812au 55" "txpower_8812cu 40" "txpower_8812eu auto" "txpower_8812eu 10" "mcs_index 3" "telemetry_enabled true"; do
+	rfpv set $kv > /dev/null 2>&1 && ok "radio: set $kv allowed" || bad "radio: set $kv refused: $(rfpv set $kv 2>&1)"
+done
+rfpv set bitrate 4100 channel 149 > /dev/null 2>&1 && bad "radio: a refused key in a batch let the batch through" ||
+	check "radio: a refused key stops the whole batch" "bitrate = 3500|channel = 161" "$(fpv get bitrate channel | tr '\n' '|' | sed 's/|$//')"
+check "radio: refused sets changed nothing" "hotspot_pass = Secret_12.ab" "$(fpv get hotspot_pass)"
+check "radio: hotspot password reads back empty" "hotspot_pass = " "$(rfpv get hotspot_pass)"
+check "radio: empty in JSON too" "" "$(rfpv get hotspot_pass --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["values"]["hotspot_pass"])')"
+check "radio: empty in the schema" "" "$(rfpv schema --json | python3 -c 'import json,sys; print(next(p for p in json.load(sys.stdin)["params"] if p["key"]=="hotspot_pass")["value"])')"
+case "$(rfpv schema)" in *Secret_12.ab*) bad "radio: password in the schema text" ;; *) ok "radio: not in the schema text" ;; esac
+check "cable / hotspot: password still readable" "hotspot_pass = Secret_12.ab" "$(fpv get hotspot_pass)"
+FPV_ORIGIN=usb FPV_ROOT=$T/root $SH "$FPV" set channel 149 > /dev/null && ok "other FPV_ORIGIN values: no radio rules" || bad "FPV_ORIGIN=usb refused"
+fpv set channel 161 > /dev/null
+
 # only changed files are rewritten
 setup
 ls -i "$T/root/etc/wfb.yaml" > "$T/ino"
@@ -232,7 +287,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 81 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 82 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -568,7 +623,7 @@ cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze osd osd_ext_port osd_ext_ttl_ms osd_layout camera" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled telemetry_uplink baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze osd osd_ext_port osd_ext_ttl_ms osd_layout camera" "$zkeys"
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
@@ -608,7 +663,7 @@ zc set osd 0 > /dev/null && ok "capability osd: settable" || bad "capability osd
 zc get isp_wb > /dev/null && bad "capability isp absent: isp_wb visible" || ok "other capabilities stay hidden"
 zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capability dvr: command refused"
 zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
-check "no profile = Luckfox: 81 keys" 81 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "no profile = Luckfox: 82 keys" 82 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # fpv-air camera-sync: overlay files and extlinux.conf
 A=$HERE/zero3w/fpv-air
