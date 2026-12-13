@@ -146,6 +146,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log
 	test/test_plugins.sh > build-host/plugins.log || { cat build-host/plugins.log; exit 1; }; grep "all passed" build-host/plugins.log
 	python3 -I test/test_preview_relay.py | tail -1
+	python3 -I test/test_rkfpvconf_security.py | tail -1
 
 clean:
 	rm -rf build build-host

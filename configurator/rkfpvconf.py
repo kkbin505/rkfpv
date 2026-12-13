@@ -571,8 +571,57 @@ def install(t):
     return {"ok": True, "installed": installed}
 
 
+# DNS rebinding: a page on evil.example can re-point its own name at 127.0.0.1
+# and then read "/" (and the token in it) as same-origin. The browser still
+# sends Host: evil.example, so only answer requests addressed to loopback.
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+
+
+def host_ok(host):
+    """True if a Host header names this machine's loopback (any port)."""
+    if not host:
+        return False
+    host = host.strip().lower()
+    if host.startswith("["):                       # [::1] or [::1]:port
+        name, _, rest = host.partition("]")
+        name += "]"
+        if rest and not re.fullmatch(r":\d{1,5}", rest):
+            return False
+    else:
+        name, sep, port = host.partition(":")
+        if sep and not re.fullmatch(r"\d{1,5}", port):
+            return False
+    return name in LOCAL_HOSTS
+
+
+def static_path(root, url_path, pathmod=os.path):
+    """Map a URL path to a file under root, or None if it would leave root.
+    pathmod is os.path; tests pass ntpath to check the Windows rules on any OS."""
+    name = url_path.lstrip("/")
+    if "\0" in name:
+        return None
+    root = pathmod.abspath(root)
+    # join() drops root when name is absolute (C:\..., \\server\share, /etc, C:x),
+    # so resolve first and check containment on the result, not on name
+    full = pathmod.abspath(pathmod.join(root, name))
+    try:
+        if pathmod.commonpath([root, full]) != root:
+            return None
+    except ValueError:                             # different drives on Windows
+        return None
+    if full == root:
+        return None
+    return full
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "fpvconf"
+
+    def _host_ok(self):
+        if host_ok(self.headers.get("Host")):
+            return True
+        self._send(403, "bad host", "text/plain")
+        return False
 
     def log_message(self, fmt, *a):
         if os.environ.get("FPVCONF_DEBUG"):
@@ -591,6 +640,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj))
 
     def do_GET(self):
+        if not self._host_ok():
+            return
         path = self.path.split("?", 1)[0]
         if path == "/":
             path = "/index.html"
@@ -602,9 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("X-Token") != TOKEN:
                 return self._json({"ok": False, "error": "bad token"}, 403)
             return self._json(Adb.devices() if path == "/api/devices" else list_presets())
-        name = os.path.normpath(path.lstrip("/"))
-        full = os.path.join(UI_DIR, name)
-        if name.startswith("..") or not os.path.isfile(full):
+        full = static_path(UI_DIR, path)
+        if full is None or not os.path.isfile(full):
             return self._send(404, "not found", "text/plain")
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript",
                  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
@@ -612,7 +662,7 @@ class Handler(BaseHTTPRequestHandler):
             os.path.splitext(full)[1], "application/octet-stream")
         with open(full, "rb") as f:
             data = f.read()
-        if name == "index.html":
+        if full == os.path.join(os.path.abspath(UI_DIR), "index.html"):
             data = data.replace(b"__TOKEN__", TOKEN.encode())
         self._send(200, data, ctype)
 
@@ -638,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
             pass                    # the page stopped reading
 
     def do_POST(self):
+        if not self._host_ok():
+            return
         if self.headers.get("X-Token") != TOKEN:
             return self._json({"ok": False, "error": "bad token"}, 403)
         try:
