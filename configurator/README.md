@@ -9,7 +9,7 @@
 | 打开方式 | 浏览器打开 https://kkbin505.github.io/rkfpv/app/ | `python3 configurator/rkfpvconf.py` |
 | 怎么连板子 | **网络（USB 线 / WiFi）**：USB 线插电脑或连上板子的 WiFi 热点，直接访问 `http://10.0.0.1`；或者 **USB**：浏览器直接用 WebUSB 走 ADB（要先关掉 adb），电脑上不用装 adb 和 Python | ADB（USB）、fpvd、热点，经过本机的 Python 服务 |
 | 布局 | 手机竖屏：标签在底部，预览在顶部；电脑横屏：和电脑版一样 | 横屏 |
-| 能做什么 | USB：和电脑版一样，包括安装脚本、IQ 文件上传下载、任意 shell 命令、有线预览、录像下载。热点：所有设置、实时画面、录像下载、预设、备份、日志、`fpv` 命令 | 全部功能，另外还能用 ffplay 播放预览、fpvd 和 SSH 连接 |
+| 能做什么 | USB：和电脑版一样，包括安装脚本、IQ 文件上传下载、任意 shell 命令、有线预览、录像下载。热点：所有设置、实时画面、录像下载、预设、备份、日志、`fpv` 命令 | 全部功能，另外还能用 ffplay 播放预览、fpvd 连接 |
 | 浏览器 | USB：电脑或安卓手机上的 Chrome、Edge。热点：Chrome、Edge、三星浏览器（见下面“网页版”） | Chrome 或 Edge |
 
 ## 运行
@@ -24,7 +24,7 @@ python3 configurator/rkfpvconf.py --no-browser --port 9000
 ```
 
 1. 不插 WiFi 网卡，板子 USB 直接接电脑，上电。约 10 秒后进入调试模式（开机找不到网卡就切回 USB 设备模式），ADB 出现。
-2. 选设备，点 **Connect**。如果板子上还没有 `fpv`，界面会提示 **Install it now**。也可以在 Status 页点 **Install / update on board**，会把仓库里的 `files/fpv`、`files/S99fpv` 和 `files/wfb.sh` 推到板子上。
+2. 选设备，点 **Connect**。如果板子上还没有 `fpv`，界面会提示 **Install it now**。也可以在 Status 页点 **Install / update on board**，会把仓库里的 `files/fpv`、`files/S99fpv` 和 `files/wfb.sh` 推到板子上。安装前会弹窗显示板子上的固件版本（`fpv version`）和这些脚本的版本；两者不一致时要输入 `install` 才会继续：脚本必须和镜像里的程序同一版本，否则下次开机可能没有图传甚至没有 ADB。Mini A 还能把卡拿到电脑上修，Mini B / Pro（SPI NAND）只能重新刷机。正常升级请刷新版镜像。
 3. 在 Video / Camera / Radio / Telemetry 页修改参数，改过的项会标成橙色，然后点 **Save**。
 
 URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备并跳到 Radio 页。
@@ -81,7 +81,7 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 ## 备份、恢复和预设
 
 - **Save backup to PC**：把当前所有设置（`fpv get`）存成 `rkfpv-backup-日期-时间.json`。ADB 和 fpvd 两种连接都能用。
-- **Restore from file…** 和预设都会先打开对比表：列出板子上的当前值 → 新值，每行一个勾选框。只有勾选的项会写入，而且是一条 `fpv set`，`fpv` 会先校验全部参数再写。
+- **Restore from file…** 和预设都会先打开对比表：列出板子上的当前值 → 新值，每行一个勾选框。只有勾选的项会写入。写入时每条 `fpv set` 最多 12 项（命令行太长热点和无线通道传不了；`fec_k` / `fec_n` 总在同一条里），每一条 `fpv` 都先校验全部参数再写。中间某一条失败时，提示里会列出哪些已经写入、哪些没有。
   - **link 类设置**（信道、带宽、link_id、遥测）默认不勾选。如果只改板子、不改地面站，会断链。
   - 板子上没有的参数（比如新版本备份里多出来的）、超出范围的值，都会列出来并跳过。
 - **预设**就是 `configurator/presets/` 下的 JSON 文件：`{"name", "description", "values": {...}}`。可以直接加新文件；`make test` 会检查每个预设都能被 `fpv` 接受。预设里永远不放 link 类设置。
@@ -91,8 +91,8 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 | 方式 | 地址 | 能做什么 |
 |---|---|---|
 | ADB (USB) | 自动列出设备 | 全部功能，包括安装脚本和任意 shell 命令 |
-| fpvd (UDP) | `10.0.0.1`（USB 线上的网卡），以后是 `10.5.0.10`（wfb 隧道） | 只能执行 `fpv` 命令；不能安装文件，也不能执行 shell 命令 |
-| SSH | `10.5.0.10` | 预留，只支持密钥登录 |
+| fpvd (UDP) | `10.0.0.1`（USB 线上的网卡） | 只能执行 `fpv` 命令；不能安装文件，也不能执行 shell 命令 |
+| SSH | — | 镜像里没有开 SSH（也没有走网络的 ADB）；界面里的选项是给自己编译、自己开了 SSH 的板子留的 |
 
 走 USB 线时电脑上会多出一个网卡，板子用 DHCP 给它分 10.0.0.10–50 的地址，不用手动设置。
 
@@ -102,7 +102,7 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 
 调试模式下 USB 口接的是电脑，WiFi 网卡没接，无线链路不运行。这时改的设置会保存，下次以 FPV 模式开机时生效；画面相关的设置可以用上面的有线预览直接看效果。
 
-要在飞行中实时调参，需要通过 wfb 隧道走 SSH（还没做）。界面已经预留了 SSH 选项，只支持密钥登录。
+飞行中从地面站改设置用 `gs/fpv_air.py`（经 wfb-ng 无线下发，`remote_enabled`）。这个功能**默认关闭**：发布的镜像用的是公开的默认密钥，任何人都能发命令。用默认密钥打开时网页会弹出板子给的警告。打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`。见 `docs/keys.md`。
 
 ## 安全
 
@@ -120,7 +120,7 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 - 板子上的网页是 `configurator/build_site.py --board` 生成、`luckfox/mkoverlay.sh` 放进镜像的 `/usr/share/fpv/web`（约 470 KB），和固件永远是同一版。`luckfox/push-update.sh` 也会更新它。由 `dvrhttpd -w` 提供，只给这个目录里的文件，文件名只允许字母、数字和 `. _ - @ /`。
 - **实时画面**：`http://10.0.0.1/` 不是 HTTPS，浏览器不给用 WebCodecs，所以这里的画面改走 MSE：把 H.265 打包成 fMP4 交给 `<video>` 解码（`web/mp4mux.js`），延迟比 WebCodecs 大一点（约 100–300 ms）。两种方式都要电脑能硬件解码 H.265（Windows / macOS 上的 Chrome、Edge，Safari；Firefox 不行）。
 - **安装脚本、IQ 文件、shell** 走不了 HTTP，要用网页版的 USB（WebUSB）或电脑版。
-- **Windows 10/11**：板子在 USB 描述符里声明了 RNDIS，系统自带驱动会自动装上。**macOS** 没有 RNDIS 驱动，暂时不支持（以后试 NCM）。**Linux** 直接能用。
+- **Windows 10/11**：板子在 USB 描述符里声明了 RNDIS，系统自带驱动应该会自动装上（预期如此，**还没实测**）。**macOS** 没有 RNDIS 驱动，暂时不支持（以后试 NCM）。**Linux** 直接能用。
 - 10.0.0.1 和热点是同一个地址（两者不会同时开：唯一的 USB 口要么接电脑，要么接网卡）。家里路由器也是 10.0.0.x 网段的话会冲突，网页会提示“不是 rkfpv 板子”；需要别的地址请提出来。
 
 ## 网页版：USB（WebUSB）
@@ -162,7 +162,7 @@ URL 加上 `?connect&tab=Radio`，打开页面时会自动连接第一个设备�
 同一个网页，上面选 **网络（USB 线 / WiFi）**。板子在热点上也提供自己的网页：手机浏览器直接打开 `http://10.0.0.1/` 也行（不用先安装）。
 
 1. **先在有网的时候**用手机 Chrome 打开网页，菜单里选 **安装应用 / 添加到主屏幕**。以后在热点上没有网也能打开（离线缓存）。
-2. 板子（接着 WiFi 网卡）正常开机后，**按住 BOOT 约 2 秒**，WiFi 网卡变成热点 `rkfpv-XXXX`（名称和密码见 `fpv hotspot`）。
+2. 板子（接着 WiFi 网卡和天线）正常开机后，**按住 BOOT 约 2 秒**，WiFi 网卡变成热点 `rkfpv-XXXX`（名称和第一次开机时生成的随机密码，USB 连着时在 Status 页或 `fpv hotspot status` 里看）。8812CU 网卡目前起不来 5 GHz 热点（issue #16），开热点请用 8812AU / 8812EU。
 3. 手机连上这个热点。提示“无法上网”时选 **保持连接**，或者关掉手机流量。
 4. 打开刚才安装的应用，点 **Connect**。Chrome 会问是否允许访问**本地网络上的设备**：选允许。
 5. **Live** 页看实时画面，拖动下面的滑块（码率、曝光、亮度、对比度、降噪…）画面马上变化。其他页面改设置时，画面固定在页面顶部。需要重启视频的设置（分辨率、帧率）点 Save 后再点 Restart video，预览会自动重连。

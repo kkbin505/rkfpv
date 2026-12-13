@@ -13,23 +13,28 @@
  *
  *   <id>     1-16 chars [A-Za-z0-9_-], chosen by the client, new per request
  *   <cmd>    get set schema status log restart mode reset dvr preview hotspot
- *            iq (the list is in fpvcmd.c, shared with dvrhttpd), or ping
+ *            iq blackbox plugins version (the list is in fpvcmd.c, shared
+ *            with dvrhttpd), or ping
  *   payload  the JSON that `fpv <cmd> [arg ...] --json` prints, split into
  *            chunks of at most CHUNK bytes; seq counts from 1
  *
  * Radio path (-r): wfb_rx hands uplink datagrams to a second socket from an
  * ephemeral port, so replies there go to a fixed address instead (the
- * downlink wfb_tx's input). That socket only takes the commands in
- * RADIO_ALLOWED: nothing that takes the link down (mode, hotspot, reset,
- * preview) or installs code (plugins).
+ * downlink wfb_tx's input). That socket only takes get, set, schema, status,
+ * log, restart, version, dvr status|start|stop|list, blackbox status and
+ * iq status|list (RADIO_ALLOWED, RADIO_SUB): nothing that takes the link
+ * down (mode, hotspot, reset, preview), installs code (plugins, iq install)
+ * or destroys data (dvr format / delete / delete-all, iq rollback).
  *
  *   ground: udp -> wfb_tx -p 145 ==> air: wfb_rx -p 145 -> fpvd -r <port>
  *   ground: udp <- wfb_rx -p 17  <== air: wfb_tx -p 17  <- fpvd reply
  *
  * The link may drop datagrams, so a client resends a request with the SAME
- * id until it has every chunk. fpvd keeps the last CACHE replies and answers
- * a repeated id from the cache instead of running the command again: a
- * retried `restart` or `set` is not executed twice.
+ * id until it has every chunk. fpvd keeps the last CACHE replies for
+ * CACHE_TTL_MS and answers a repeated request (same id, same sender, same
+ * text) from the cache instead of running the command again: a retried
+ * `restart` or `set` is not executed twice. The same id with another
+ * command is a new request.
  *
  *   fpvd [-p 7000] [-b 0.0.0.0] [-f /usr/bin/fpv] [-v]
  *        [-r <port>:<reply ip>:<reply port>]          radio path, 127.0.0.1 only
@@ -68,6 +73,7 @@
 #define MAX_ID      16
 #define CHUNK       1200          /* fits a wfb-ng packet with room for headers */
 #define CACHE       8
+#define CACHE_TTL_MS 30000
 #define EXEC_TIMEOUT_MS 20000
 
 static volatile sig_atomic_t g_quit;
@@ -75,23 +81,47 @@ static void on_signal(int s) { (void)s; g_quit = 1; }
 
 static int g_verbose;
 
-/* commands the radio socket accepts (ping is handled before) */
+/* what the radio socket accepts (ping is handled before): reading, settings,
+ * recording on/off. Nothing that takes the link down (mode, hotspot, reset,
+ * preview), installs code (plugins, iq install) or destroys data (dvr
+ * format / delete, iq rollback) */
 static const char *const RADIO_ALLOWED[] = {
-	"get", "set", "schema", "status", "log", "restart", "dvr", "iq", "blackbox", NULL
+	"get", "set", "schema", "status", "log", "restart", "version", NULL
+};
+/* <cmd> <sub>: allowed subcommands; no subcommand = the first one (fpv's default) */
+static const char *const RADIO_SUB[][6] = {
+	{ "dvr", "status", "start", "stop", "list", NULL },
+	{ "blackbox", "status", NULL },
+	{ "iq", "status", "list", NULL },
 };
 
-static int radio_allowed(const char *cmd)
+static int in_list(const char *s, const char *const *list)
 {
-	for (int i = 0; RADIO_ALLOWED[i]; i++)
-		if (!strcmp(cmd, RADIO_ALLOWED[i]))
+	for (int i = 0; list[i]; i++)
+		if (!strcmp(s, list[i]))
 			return 1;
+	return 0;
+}
+
+static int radio_allowed(char **args, int nargs)
+{
+	if (in_list(args[0], RADIO_ALLOWED))
+		return 1;
+	for (size_t i = 0; i < sizeof RADIO_SUB / sizeof RADIO_SUB[0]; i++)
+		if (!strcmp(args[0], RADIO_SUB[i][0]))
+			return nargs == 1 || in_list(args[1], RADIO_SUB[i] + 1);
 	return 0;
 }
 static const char *g_fpv = "/usr/bin/fpv";
 
+/* a cached reply: same id, same peer and the same request text (a reused id
+ * with another command runs it), not older than CACHE_TTL_MS */
 struct entry {
 	char id[MAX_ID + 1];
 	struct sockaddr_in peer;
+	char req[MAX_REQ];
+	size_t req_len;
+	uint64_t when;
 	char *out;
 	size_t len;
 	unsigned long long age;
@@ -132,17 +162,27 @@ static void send_reply(int fd, const struct sockaddr_in *peer, const char *id,
 	}
 }
 
-static struct entry *cache_find(const char *id, const struct sockaddr_in *peer)
+static struct entry *cache_find(const char *id, const struct sockaddr_in *peer,
+				const char *req, size_t req_len)
 {
-	for (int i = 0; i < CACHE; i++)
-		if (g_cache[i].out && !strcmp(g_cache[i].id, id) &&
-		    g_cache[i].peer.sin_addr.s_addr == peer->sin_addr.s_addr &&
-		    g_cache[i].peer.sin_port == peer->sin_port)
-			return &g_cache[i];
+	uint64_t now = now_ms();
+	for (int i = 0; i < CACHE; i++) {
+		struct entry *e = &g_cache[i];
+		if (e->out && now - e->when > CACHE_TTL_MS) {
+			free(e->out);           /* expired */
+			e->out = NULL;
+		}
+		if (e->out && !strcmp(e->id, id) &&
+		    e->peer.sin_addr.s_addr == peer->sin_addr.s_addr &&
+		    e->peer.sin_port == peer->sin_port &&
+		    e->req_len == req_len && !memcmp(e->req, req, req_len))
+			return e;
+	}
 	return NULL;
 }
 
-static void cache_put(const char *id, const struct sockaddr_in *peer, char *out, size_t len)
+static void cache_put(const char *id, const struct sockaddr_in *peer, const char *req,
+		      size_t req_len, char *out, size_t len)
 {
 	struct entry *e = &g_cache[0];
 	for (int i = 0; i < CACHE; i++) {
@@ -156,6 +196,9 @@ static void cache_put(const char *id, const struct sockaddr_in *peer, char *out,
 	free(e->out);
 	snprintf(e->id, sizeof e->id, "%s", id);
 	e->peer = *peer;
+	memcpy(e->req, req, req_len);
+	e->req_len = req_len;
+	e->when = now_ms();
 	e->out = out;
 	e->len = len;
 	e->age = ++g_clock;
@@ -165,6 +208,8 @@ static void cache_put(const char *id, const struct sockaddr_in *peer, char *out,
 static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, int radio)
 {
 	req[n] = '\0';
+	char raw[MAX_REQ];              /* strtok below cuts req up */
+	memcpy(raw, req, n);
 	char *tok[MAX_ARGS + 3];
 	int nt = 0;
 	for (char *s = strtok(req, " \t\r\n"); s; s = strtok(NULL, " \t\r\n")) {
@@ -178,7 +223,7 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, 
 		return;                 /* not for us: no reply */
 	const char *id = tok[1];
 
-	struct entry *hit = cache_find(id, peer);
+	struct entry *hit = cache_find(id, peer, raw, n);
 	if (hit) {
 		if (g_verbose)
 			fprintf(stderr, "fpvd: %s repeated, cached reply\n", id);
@@ -196,7 +241,7 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, 
 	else if (!strcmp(tok[2], "ping")) {
 		out = strdup("{\"ok\":true,\"pong\":true}");
 		len = out ? strlen(out) : 0;
-	} else if (radio && !radio_allowed(tok[2])) {
+	} else if (radio && !radio_allowed(tok + 2, nt - 2)) {
 		out = fpvcmd_error("command not allowed over the radio link", &len);
 	} else {
 		if (g_verbose) {
@@ -211,7 +256,7 @@ static void handle(int fd, char *req, size_t n, const struct sockaddr_in *peer, 
 	if (!out)
 		return;
 	send_reply(fd, peer, id, out, len);
-	cache_put(id, peer, out, len);
+	cache_put(id, peer, raw, n, out, len);
 }
 
 /* ---- hotspot button (BOOT, on the ADC) --------------------------------- */

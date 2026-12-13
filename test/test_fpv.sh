@@ -12,6 +12,8 @@ if [ $# -eq 0 ]; then
 		echo "== $sh"
 		"$0" "$sh" || rc=1
 	done
+	# S99fpv: video watchdog, hotspot / link failure paths
+	"$HERE/test/test_s99fpv.sh" || rc=1
 	exit $rc
 fi
 SH=$1
@@ -38,15 +40,23 @@ check "get bitrate" "bitrate = 3500" "$(fpv get bitrate)"
 check "get mcs_index (yaml)" "mcs_index = 2" "$(fpv get mcs_index)"
 check "get unset txpower -> auto" "txpower_8812eu = auto" "$(fpv get txpower_8812eu)"
 check "get commented max_bitrate -> default" "max_bitrate = 0" "$(fpv get max_bitrate)"
-check "get mirror ignores inline comment" "mirror = 1" "$(fpv get mirror)"
+check "get mirror ignores inline comment" "mirror = 0" "$(fpv get mirror)"
+check "release defaults: upright camera, OSD on, no remote commands" "flip = 0|osd = 1|remote_enabled = false" \
+	"$(fpv get flip osd remote_enabled | tr '\n' '|' | sed 's/|$//')"
+check "schema defaults match the files" "0 0 1 false" \
+	"$(fpv schema --json | python3 -c 'import json,sys; d={p["key"]:p["default"] for p in json.load(sys.stdin)["params"]}; print(d["mirror"], d["flip"], d["osd"], d["remote_enabled"])')"
+
+# dvr is read when rkfpv starts: `fpv restart` (video) applies it, no reboot
+check "dvr applies on a video restart" "video" \
+	"$(fpv schema --json | python3 -c 'import json,sys; print([p["apply"] for p in json.load(sys.stdin)["params"] if p["key"]=="dvr"][0])')"
 
 fpv set bitrate 4000 mcs_index 3 > /dev/null
 check "set bitrate" "bitrate = 4000" "$(fpv get bitrate)"
 check "set mcs_index" "mcs_index = 3" "$(fpv get mcs_index)"
 check "only one bitrate line" 1 "$(grep -c '^bitrate' "$T/root/etc/rkfpv.conf")"
 
-fpv set mirror 0 > /dev/null
-check "inline comment kept" "mirror = 0                  # mirror + flip = rotate 180° (camera mounted upside down)" \
+fpv set mirror 1 > /dev/null
+check "inline comment kept" "mirror = 1                  # mirror + flip = rotate 180° (camera mounted upside down)" \
 	"$(grep '^mirror' "$T/root/etc/rkfpv.conf")"
 
 fpv set max_bitrate 4500 > /dev/null
@@ -125,8 +135,73 @@ fpv set rc xyz > /dev/null 2>&1 && bad "bad enum accepted" || ok "bad enum rejec
 fpv set nosuch 1 > /dev/null 2>&1 && bad "unknown key accepted" || ok "unknown key rejected"
 fpv set fec_k 12 fec_n 12 > /dev/null 2>&1 && bad "fec_n <= fec_k accepted" || ok "fec_n <= fec_k rejected"
 fpv set bitrate > /dev/null 2>&1 && bad "odd args accepted" || ok "odd args rejected"
+# keys are names, never patterns
+fpv set channe. 36 > /dev/null 2>&1 && bad "key 'channe.' accepted" || ok "key 'channe.' rejected"
+fpv set '.*' 36 > /dev/null 2>&1 && bad "key '.*' accepted" || ok "key '.*' rejected"
+fpv set 'channel|' 36 > /dev/null 2>&1 && bad "key 'channel|' accepted" || ok "key 'channel|' rejected"
+fpv get 'bitrat.' > /dev/null 2>&1 && bad "get 'bitrat.' accepted" || ok "get 'bitrat.' rejected"
+check "get '.*' is no key" "" "$(fpv get '.*' 2>/dev/null)"
+# numbers: too long for test(1), signs, leading zeros
+for v in 12345678901234567890 99999999999 1000000000 +5 -5 05 '' ' 5' 5x 0x10; do
+	fpv set bitrate "$v" > /dev/null 2>&1 && bad "bitrate '$v' accepted" || ok "bitrate '$v' rejected"
+done
+fpv set isp_ev -12345678901234567890 > /dev/null 2>&1 && bad "isp_ev -20 digits accepted" || ok "isp_ev -20 digits rejected"
+fpv set link_id 16777216 > /dev/null 2>&1 && bad "link_id over max accepted" || ok "link_id over max rejected"
+# enums and special words: one whole choice only
+for kv in "rc cbr,vbr" "rc ,cbr" "rc cbr," "width 20,40" "isp_wb auto,shade" "telemetry_enabled true,false" "rc cb*"; do
+	fpv set $kv > /dev/null 2>&1 && bad "enum '$kv' accepted" || ok "enum '$kv' rejected"
+done
+for kv in "isp_oe_ctrl iq+off" "isp_oe_ctrl off+iq" "isp_oe_ctrl +iq" "isp_oe_ctrl iq+" "isp_drc iq+off" "txpower_8812au auto+" "isp_oe_ctrl ''"; do
+	fpv set $kv > /dev/null 2>&1 && bad "special '$kv' accepted" || ok "special '$kv' rejected"
+done
 cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && cmp -s "$T/b" "$T/root/etc/wfb.yaml" \
 	&& ok "files untouched after errors" || bad "files changed after errors"
+check "no junk keys written" "" "$(grep -e 'channe\.' -e '^\.' "$T/root/etc/rkfpv.conf" "$T/root/etc/wfb.yaml")"
+
+# 60 fps mode: sensor, size and fps checked together, as they will be
+setup
+fpv set sensor 1152x648 > /dev/null 2>&1 && bad "sensor 1152x648 alone accepted" || ok "sensor 1152x648 needs size 1152x648"
+fpv set size 1152x648 > /dev/null 2>&1 && bad "size 1152x648 with sensor auto accepted" || ok "size 1152x648 needs the binned sensor"
+fpv set fps 60 > /dev/null 2>&1 && bad "fps 60 with sensor auto accepted" || ok "fps 60 needs the binned sensor"
+case "$(fpv set fps 60 2>&1)" in *"sensor = 1152x648"*) ok "fps 60: the error says how" ;; *) bad "fps 60 error: $(fpv set fps 60 2>&1)" ;; esac
+fpv set sensor 1152x648 size 1152x648 fps 60 > /dev/null && ok "one command switches to 60 fps" || bad "60 fps switch: $(fpv set sensor 1152x648 size 1152x648 fps 60 2>&1)"
+check "60 fps stored" "sensor = 1152x648|size = 1152x648|fps = 60" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
+fpv set fps 45 > /dev/null && ok "fps change in the binned mode" || bad "fps 45 in the binned mode"
+fpv set size 1280x720 > /dev/null 2>&1 && bad "size 1280x720 with the binned sensor accepted" || ok "binned sensor keeps size 1152x648"
+fpv set sensor auto > /dev/null 2>&1 && bad "sensor auto with size 1152x648 accepted" || ok "sensor auto alone refused"
+fpv set sensor auto size 1280x720 fps 30 > /dev/null && ok "one command switches back to 30 fps" || bad "switch back: $(fpv set sensor auto size 1280x720 fps 30 2>&1)"
+check "30 fps stored" "sensor = auto|size = 1280x720|fps = 30" "$(fpv get sensor size fps | tr '\n' '|' | sed 's/|$//')"
+fpv set sensor auto size 1920x1080 fps 31 > /dev/null 2>&1 && bad "fps 31 with sensor auto accepted" || ok "fps 31 with sensor auto refused"
+
+# ground-station commands with the public default key: allowed, with a warning
+setup
+printf 'drone' > "$T/root/etc/drone.key"
+warn() { fpv set remote_enabled true --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["warning"])'; }
+case "$(warn)" in *"public default key"*) bad "warning with a personal key" ;; *) ok "no key warning with a personal key" ;; esac
+# the real default key is not in this repo: a copy of fpv that takes this
+# file's md5 for the default one (fpv compares only the md5)
+FPVK=$T/fpv-key; sed "s/^OPENIPC_KEY_MD5=.*/OPENIPC_KEY_MD5=$(md5sum < "$T/root/etc/drone.key" | cut -d' ' -f1)/" "$FPV" > "$FPVK"
+grep -q '^OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd$' "$FPV" && ok "fpv knows the default key's md5" || bad "default key md5 in fpv"
+out=$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true --json)
+case "$out" in *'"ok":true'*"This board uses the public default key: anyone in range can send it commands. Install your own key first (docs/keys.md)."*) ok "remote_enabled with the default key: set, with the warning" ;;
+	*) bad "default key warning: $out" ;; esac
+check "remote_enabled stored" "remote_enabled = true" "$(fpv get remote_enabled)"
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled true)" in *"public default key"*) ok "warning in text output" ;; *) bad "text warning" ;; esac
+case "$(FPV_ROOT=$T/root $SH "$FPVK" set remote_enabled false --json)" in *"public default key"*) bad "warning when turning off" ;; *) ok "no warning when turning off" ;; esac
+
+# only changed files are rewritten
+setup
+ls -i "$T/root/etc/wfb.yaml" > "$T/ino"
+fpv set bitrate 4000 > /dev/null
+check "wfb.yaml not rewritten for an rkfpv.conf key" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/wfb.yaml")"
+ls -i "$T/root/etc/rkfpv.conf" > "$T/ino"
+fpv set bitrate 4000 > /dev/null
+check "rkfpv.conf not rewritten for the same value" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/rkfpv.conf")"
+fpv reset > /dev/null
+ls -i "$T/root/etc/wfb.yaml" > "$T/ino"
+fpv reset > /dev/null
+check "reset leaves unchanged files" "$(cat "$T/ino")" "$(ls -i "$T/root/etc/wfb.yaml")"
+check "reset: no temp files" "" "$(ls "$T/root/etc" | grep -e '\.tmp$' -e 'conf\.' -e 'yaml\.')"
 check "no temp files left" "" "$(ls "$T/root/etc" | grep -v -e '^rkfpv.conf$' -e '^wfb.yaml$' -e '^fpv$')"
 
 # JSON output parses
@@ -182,13 +257,18 @@ check "version json" "v0.1.0-alpha.1 mini abc123456 824b817f8" \
 	"$(fpv version --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["version"], d["board"], d["rkfpv_commit"], d["sdk_commit"])')"
 check "status has version" "v0.1.0-alpha.1" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 check "status text version" "version:   v0.1.0-alpha.1" "$(fpv status | grep '^version:')"
+echo installed=push-update >> "$T/root/etc/fpv/version"
+check "version: installed=push-update" "installed=push-update" "$(fpv version | grep '^installed=')"
+check "version json: installed" "push-update" "$(fpv version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installed"])')"
 rm -f "$T/root/etc/fpv/version"
 
 # Betaflight blackbox (bblog): settings, status, selftest guards
 fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null
 check "blackbox settings written" "dvr_osd = 0|blackbox = 1|blackbox_baud = 2000000" \
 	"$(grep -E '^(dvr_osd|blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
-fpv set blackbox_baud 115200 > /dev/null 2>&1 && bad "blackbox_baud 115200 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set blackbox_baud 250000 > /dev/null 2>&1 && bad "blackbox_baud 250000 accepted" || ok "blackbox_baud not in the list rejected"
+fpv set blackbox_baud 500000 > /dev/null && ok "blackbox_baud 500000 accepted" || bad "blackbox_baud 500000 rejected"
+fpv set blackbox_baud 2000000 > /dev/null
 fpv set dvr_trigger arm dvr_arm_tail 10 > /dev/null
 check "arm trigger settings written" "dvr_trigger = arm|dvr_arm_tail = 10" \
 	"$(grep -E '^(dvr_trigger|dvr_arm_tail) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
@@ -210,6 +290,9 @@ fpv set mav_local_port 0 > /dev/null
 check "mav_request_hz default 2" "2" "$(fpv get mav_request_hz | sed 's/^[^=]*= *//')"
 fpv set mav_request_hz 21 > /dev/null 2>&1 && bad "mav_request_hz 21 accepted" || ok "mav_request_hz out of range rejected"
 fpv blackbox selftest -r x > /dev/null 2>&1 && bad "selftest bad rate accepted" || ok "selftest bad rate rejected"
+for r in 251 1000 99999999999999999999 -1 007; do
+	case "$(fpv blackbox selftest -r $r 2>&1)" in *"0..250"*) ok "selftest rate $r rejected" ;; *) bad "selftest rate $r: $(fpv blackbox selftest -r $r 2>&1)" ;; esac
+done
 check "selftest without UART4" "no /dev/ttyS4" \
 	"$(fpv blackbox selftest 2>&1 | sed -n 's/.*\(no \/dev\/ttyS4\).*/\1/p')"
 fpv blackbox nope > /dev/null 2>&1 && bad "blackbox bad subcommand accepted" || ok "blackbox bad subcommand rejected"
@@ -315,6 +398,13 @@ fpv iq rollback sc3336_T.json 5 > /dev/null
 cmp -s "$T/v5" "$C/sc3336_T.json" && ok "rollback restores byte-identical" || bad "rollback content"
 fpv iq rollback sc3336_T.json > /dev/null
 check "rollback without a version = previous" "v7" "$(cat "$C/sc3336_T.json")"
+echo 2 > "$C/.tries"
+printf 'v8' > "$C/sc3336_T.json.new"
+fpv iq install sc3336_T.json "$(md5sum "$C/sc3336_T.json.new" | cut -d' ' -f1)" > /dev/null
+[ ! -e "$C/.tries" ] && ok "install clears rkfpv's IQ failure count" || bad "install left .tries"
+echo 2 > "$C/.tries"
+fpv iq rollback sc3336_T.json > /dev/null
+[ ! -e "$C/.tries" ] && ok "rollback clears rkfpv's IQ failure count" || bad "rollback left .tries"
 fpv iq install ../x.json 0123456789abcdef0123456789abcdef > /dev/null 2>&1 && bad "path name accepted" || ok "path name rejected"
 fpv iq install other.json 0123456789abcdef0123456789abcdef > /dev/null 2>&1 && bad "non-stock name accepted" || ok "non-stock name rejected"
 cmp -s "$T/stock.orig" "$S/sc3336_T.json" && ok "stock file never changed" || bad "stock file changed"

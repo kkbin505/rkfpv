@@ -18,6 +18,8 @@ static char dir[256];
 static struct { char file[64]; int key; int idx; size_t len; } wlog[MAXLOG];
 static int nlog, opens, closes, flushes;
 static long long cap_kb = 1 << 30;      /* fake card size; "MB" = KB here */
+static int fail_writes;                 /* > 0: that many writes fail (card removed) */
+static long long total_kb = -1;         /* filesystem size reported, -1 unknown */
 
 struct fh { FILE *f; char name[64]; };
 
@@ -38,6 +40,10 @@ static int f_write(void *hp, const uint8_t *frame, size_t len, int64_t pts, int 
 {
 	(void)pts;
 	struct fh *h = hp;
+	if (fail_writes > 0) {
+		fail_writes--;
+		return -1;
+	}
 	fwrite(frame, 1, len, h->f);
 	fflush(h->f);
 	if (nlog < MAXLOG) {
@@ -69,7 +75,9 @@ static long long dir_kb(void)
 }
 static long long f_free(const char *d) { (void)d; long long f = cap_kb - dir_kb(); return f < 0 ? 0 : f; }
 
-static const dvr_writer W = { f_open, f_write, f_flush, f_close, f_free };
+static long long f_total(const char *d) { (void)d; return total_kb; }
+
+static const dvr_writer W = { f_open, f_write, f_flush, f_close, f_free, f_total };
 
 /* ---- synthetic H.265 frames: [start code + NAL header]... + 4-byte index */
 static size_t make_frame(uint8_t *b, int key, int idx, size_t payload)
@@ -132,6 +140,8 @@ static void reset(void)
 	frame_no = 0;
 	now_us = 1000000;
 	cap_kb = 1 << 30;
+	fail_writes = 0;
+	total_kb = -1;
 }
 
 static dvr_config cfg(int seg)
@@ -369,6 +379,128 @@ int main(void)
 	dvr_stop(d);
 	dvr_process(d);
 	CHECK(!dvr_recording(d), "stopped after the tail");
+	dvr_destroy(d);
+
+	/* a write error: the retry 5 s later opens the next segment, it never
+	 * reopens (truncates) the file that had the error */
+	reset();
+	c = cfg(600);
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	feed(d, 3, 30, 1000, 1);
+	long long size0;
+	{
+		char p[512];
+		struct stat sb;
+		snprintf(p, sizeof p, "%s/rec_0001_00.mp4", dir);
+		size0 = stat(p, &sb) ? -1 : (long long)sb.st_size;
+	}
+	fail_writes = 1;
+	feed(d, 1, 30, 1000, 1);
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=error") != NULL, "write error shown: %s", st);
+	feed(d, 6, 30, 1000, 1);
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=recording") && strstr(st, "file=rec_0001_01.mp4"),
+	      "after the error a new segment records: %s", st);
+	{
+		char p[512];
+		struct stat sb;
+		snprintf(p, sizeof p, "%s/rec_0001_00.mp4", dir);
+		CHECK(!stat(p, &sb) && (long long)sb.st_size == size0 && size0 > 0,
+		      "the file with the error is kept as it was (%lld -> %lld bytes)", size0,
+		      stat(p, &sb) ? -1LL : (long long)sb.st_size);
+	}
+	CHECK(opens == 2, "two files opened (%d)", opens);
+	/* a second error in the new file: the next try is segment 02 */
+	fail_writes = 1;
+	feed(d, 7, 30, 1000, 1);
+	CHECK(exists("rec_0001_02.mp4"), "second error -> segment 02");
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+
+	/* DVR directory unreadable: no session guessed (rec_0001 would be
+	 * overwritten), error, retried */
+	reset();
+	CHECK(dvr_next_session("/nonexistent/dvr") == -1, "unreadable dir: no session number");
+	c = cfg(600);
+	snprintf(c.dir, sizeof c.dir, "%s/missing", dir);
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	feed(d, 2, 30, 100, 1);
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=error") && opens == 0, "unreadable dir: error, nothing opened: %s", st);
+	{
+		char p[300];
+		snprintf(p, sizeof p, "%s/missing", dir);
+		mkdir(p, 0755);
+	}
+	feed(d, 6, 30, 100, 1);
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=recording") && strstr(st, "rec_0001_00"), "dir back: records: %s", st);
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+	{
+		char cmd[400];
+		snprintf(cmd, sizeof cmd, "rm -rf %s/missing", dir);
+		if (system(cmd)) {}
+	}
+
+	/* min_free larger than half the card: capped, recordings not all deleted */
+	reset();
+	c = cfg(1);
+	c.min_free_mb = 5000;                   /* "MB" = KB in the fake */
+	d = dvr_create(&c, &W, 0);
+	total_kb = 4000;
+	cap_kb = 4000;
+	dvr_start(d);
+	feed(d, 6, 30, 10000, 1);               /* ~300 KB per 1 s file */
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=recording") != NULL, "min_free > card: still recording: %s", st);
+	CHECK(exists("rec_0001_00.mp4") && count_files() >= 5, "min_free capped: nothing deleted (%d files)",
+	      count_files());
+	feed(d, 10, 30, 10000, 1);              /* now the card really fills up to half */
+	CHECK(!exists("rec_0001_00.mp4") && dir_kb() > 1500 && dir_kb() < 2600,
+	      "capped min_free (2000) kept: %lld KB used", dir_kb());
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+
+	/* a keyframe larger than the ring: ring grows once (while empty) */
+	reset();
+	c = cfg(600);
+	c.ring_bytes = 64 * 1024;
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	feed(d, 2, 30, 100 * 1024, 1);          /* 100 KB frames into a 64 KB ring */
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=recording") && nlog == 60, "ring grew for 100 KB frames (%d written): %s", nlog, st);
+	dvr_stop(d);
+	dvr_process(d);
+	dvr_destroy(d);
+	/* larger than DVR_RING_MAX: an error in the status, not "recording" */
+	reset();
+	c = cfg(600);
+	d = dvr_create(&c, &W, 0);
+	dvr_start(d);
+	{
+		static uint8_t big[DVR_RING_MAX + 4096];
+		size_t n = make_frame(big, 1, 0, DVR_RING_MAX);
+		dvr_push(d, big, n, (uint64_t)now_us, 1);
+		dvr_process(d);
+		dvr_status(d, st, sizeof st);
+		CHECK(strstr(st, "state=error") && strstr(st, "larger_than_dvr_buffer_kb") && nlog == 0,
+		      "oversized keyframe reported: %s", st);
+		now_us += 33334;
+		frame_no = 1;
+	}
+	feed(d, 2, 30, 100, 1);                 /* normal frames again */
+	dvr_status(d, st, sizeof st);
+	CHECK(strstr(st, "state=recording") && !strstr(st, "error="), "normal keyframes record again: %s", st);
+	dvr_stop(d);
+	dvr_process(d);
 	dvr_destroy(d);
 
 	/* threaded mode: everything written by destroy */

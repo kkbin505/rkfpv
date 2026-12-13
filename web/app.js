@@ -20,6 +20,7 @@ const state = {
   log: "rkfpv",
   pollTimer: null,
   txpowerKey: "",    // txpower_<card> of the adapter in use (from status)
+  overHotspot: false, // connected over the WiFi hotspot (status mode): no always-FPV, no card format
 };
 
 const NON_FORM_TABS = ["status", "live", "osd", "image", "dvr", "presets", "logs", "cli"];
@@ -39,8 +40,15 @@ const APPLY_TAG = {
 };
 const applyTag = (p) => {
   const [cls, key] = APPLY_TAG[p.apply] || ["restart", ""];
-  return [cls, key ? t(key) : p.apply];
+  return [cls, key ? t(key) : String(p.apply)];
 };
+// <span class="tag cls">text</span> with the text as text (it may come from the board)
+function tagSpan(cls, text) {
+  const s = document.createElement("span");
+  s.className = `tag ${cls}`;
+  s.textContent = text;
+  return s;
+}
 
 // ---------------------------------------------------------------- transport
 
@@ -145,8 +153,7 @@ async function connect() {
     if (!r.ok) {
       if (r.missing_fpv && board.caps.install) {
         toast(t("toast.noFpv"), "err", [[t("toast.installNow"), async () => {
-          const i = await board.install();
-          i.ok ? (toast(t("toast.installed", { files: i.installed.join(", ") }), "ok"), connect()) : toast(i.error, "err");
+          if (await installScripts(false)) connect();
         }]]);
       } else toast(r.error, "err");
       return;
@@ -212,6 +219,10 @@ async function refreshStatus() {
     return;
   }
   setBadge(s.mode);
+  // over the WiFi hotspot the board refuses always-FPV and formatting the
+  // card (only over the USB cable): do not offer them there
+  state.overHotspot = s.mode === "hotspot";
+  hotspotLimits();
   if ((s.txpower_key || "") !== state.txpowerKey) {
     state.txpowerKey = s.txpower_key || "";
     if (state.tab === "Radio") renderForm("Radio");   // move the "in use" tag
@@ -244,6 +255,15 @@ async function refreshStatus() {
     (s.version ? "\n" + t("status.version", { v: s.version }) : "");
 
   $$("#bootMode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === s.override));
+}
+
+function hotspotLimits() {
+  const fpvBtn = $('#bootMode button[data-mode="fpv"]');
+  fpvBtn.disabled = !!state.overHotspot;
+  fpvBtn.title = state.overHotspot ? t("hs.usbOnly") : "";
+  const fmt = $("#dvrFormat");
+  fmt.disabled = !!state.overHotspot;
+  fmt.title = state.overHotspot ? t("hs.usbOnly") : "";
 }
 
 async function setBootMode(mode) {
@@ -296,7 +316,7 @@ function control(p, value, slider = false) {
     num.max = p.max;
     const validate = () => {
       const v = num.value;
-      const bad = v === "" || !/^-?\d+$/.test(v) || +v < p.min || +v > p.max;
+      const bad = !validValue({ ...p, specials: [] }, v);
       num.classList.toggle("invalid", bad);
       return !bad;
     };
@@ -386,8 +406,12 @@ function renderParams(title, params, body, sliders = false) {
     row.dataset.key = p.key;
     const [cls, label] = applyTag(p);
     const range = p.type === "int" ? ` · ${p.min}–${p.max}` : "";
-    const inUse = p.key === state.txpowerKey ? `<span class="tag inuse">${t("form.inUse")}</span>` : "";
-    row.innerHTML = `<div class="name">${p.key}<span class="tag ${cls}">${label}</span>${inUse}</div>`;
+    // key and apply mode come from the board: text only, never markup
+    const name = document.createElement("div");
+    name.className = "name";
+    name.append(p.key, tagSpan(cls, label));
+    if (p.key === state.txpowerKey) name.append(tagSpan("inuse", t("form.inUse")));
+    row.appendChild(name);
     const value = p.key in state.edits && state.edits[p.key] !== null ? state.edits[p.key] : state.values[p.key];
     row.appendChild(control(p, value, sliders));
     const help = document.createElement("div");
@@ -427,21 +451,76 @@ function updateSaveBar() {
       keys.map((k) => `${k}=${state.edits[k]}`).join("  ");
 }
 
-// one `fpv set` for a {key: value} object (form Save, presets, restore);
-// fpv validates every pair before it writes anything
+// `fpv set` for a {key: value} object (form Save, presets, restore). A
+// restore can hold every setting: one command line that long is too much
+// for the hotspot / radio path, so the pairs go in calls of at most
+// SET_CHUNK. fpv validates every pair of one call before it writes any;
+// when a later call fails the earlier ones are saved, and the toast says
+// which settings were saved and which were not.
+const SET_CHUNK = 12;
+// keys fpv checks against each other in one call: keep them together
+const SET_TOGETHER = [["fec_k", "fec_n"], ["sensor", "size", "fps"]];
+
+function setChunks(values) {
+  const entries = Object.entries(values);
+  const groups = [];
+  const done = new Set();
+  for (const [k] of entries) {
+    if (done.has(k)) continue;
+    const tie = SET_TOGETHER.find((g) => g.includes(k));
+    const keys = tie ? tie.filter((x) => x in values) : [k];
+    keys.forEach((x) => done.add(x));
+    groups.push(keys.map((x) => [x, values[x]]));
+  }
+  const chunks = [];
+  for (const g of groups) {
+    const last = chunks[chunks.length - 1];
+    if (last && last.length + g.length <= SET_CHUNK) last.push(...g);
+    else chunks.push([...g]);
+  }
+  return chunks;
+}
+
 async function applyValues(values) {
-  const args = ["set"];
-  for (const [k, v] of Object.entries(values)) args.push(k, v);
-  if (args.length === 1) return null;
-  const r = await fpv(...args);
-  if (!r.ok) { toast(r.error, "err"); return r; }
+  const chunks = setChunks(values);
+  if (!chunks.length) return null;
+  const all = { ok: true, results: [], warnings: [], fpv_running: true };
+  let failed = null;
+  for (let i = 0; i < chunks.length; i++) {
+    const args = ["set"];
+    for (const [k, v] of chunks[i]) args.push(k, String(v));
+    let r;
+    try { r = await fpv(...args); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+    if (!r.ok) { failed = { i, error: r.error }; break; }
+    all.results.push(...r.results);
+    if (r.warning && !all.warnings.includes(r.warning)) all.warnings.push(r.warning);
+    if (!r.fpv_running) all.fpv_running = false;
+  }
+  const r = all;
+  r.warning = all.warnings.join("\n");
 
   for (const res of r.results) state.values[res.key] = res.value;
   state.schema.forEach((p) => (p.value = state.values[p.key]));
 
+  if (failed) {
+    r.ok = false;
+    r.error = failed.error;
+    const notSaved = chunks.slice(failed.i).flat().map(([k]) => k);
+    if (!r.results.length) { toast(failed.error, "err"); return r; }
+    // some calls went through: say exactly what is on the board now
+    toast(t("save.partial", {
+      saved: r.results.map((x) => `${x.key} = ${x.value}`).join(", "),
+      notSaved: notSaved.join(", "), e: failed.error,
+    }), "err");
+    return r;
+  }
+
   const lines = r.results.map((x) => `${x.key} = ${x.value}  → ${x.result}`);
   if (r.warning) lines.push("", "⚠ " + r.warning);
   if (!r.fpv_running) lines.push("", t("toast.savedOff"));
+  // radio commands turned on: the board's warning (public key etc.) must not
+  // vanish in a toast
+  if (String(values.remote_enabled) === "true" && r.warning) alert(t("save.remoteWarning", { w: r.warning }));
   const needs = new Set(r.results.filter((x) => x.result === "restart-needed").map((x) => x.apply));
   const actions = [];
   if (needs.size) {
@@ -492,7 +571,14 @@ async function save() {
   $("#save").disabled = true;
   const r = await applyValues(state.edits);
   $("#save").disabled = false;
-  if (!r || !r.ok) return;
+  if (!r) return;
+  if (!r.ok) {
+    // keep the edits that did not reach the board
+    for (const res of r.results) delete state.edits[res.key];
+    updateSaveBar();
+    rerenderForms();
+    return;
+  }
   state.edits = {};
   updateSaveBar();
   rerenderForms();
@@ -511,6 +597,37 @@ function revert() {
   state.edits = {};
   updateSaveBar();
   rerenderForms();
+}
+
+// ---------------------------------------------------------------- install
+
+// "Install / update on board": the scripts (fpv, S99fpv, wfb.sh) have to match
+// the binaries in the image (rkfpv, fpvd, dvrhttpd, ...). Say which firmware
+// the board runs and which one this page's files come from; when they differ,
+// the user must type a word to go on. A NAND board (Mini B, Pro) that no longer
+// boots cannot be fixed by pulling a card: it needs reflashing.
+async function installScripts(haveFpv) {
+  const [bv, fv] = await Promise.all([
+    haveFpv ? fpv("version") : Promise.resolve({ ok: false }),
+    board.filesVersion(),
+  ]);
+  const boardVer = bv.ok ? `${bv.version || "unknown"} (${bv.rkfpv_commit || "?"})` : t("install.unknown");
+  const filesVer = fv.ok ? `${fv.version} (${fv.commit || "?"})` : t("install.unknown");
+  const short = (c) => String(c || "").slice(0, 9);
+  const same = bv.ok && fv.ok && bv.version && bv.version === fv.version &&
+    short(bv.rkfpv_commit) === short(fv.commit) && !/unknown|dirty/.test(bv.version + fv.version);
+  const vars = { board: boardVer, files: filesVer, kind: bv.board || "?" };
+  if (same) {
+    if (!confirm(t("install.confirmSame", vars))) return false;
+  } else {
+    const word = t("install.word");
+    const a = prompt(t("install.confirmDiff", { ...vars, word }));
+    if (a === null) return false;
+    if (a.trim().toLowerCase() !== word.toLowerCase()) { toast(t("install.cancelled"), "err"); return false; }
+  }
+  const r = await board.install();
+  r.ok ? toast(t("toast.installed", { files: r.installed.join(", ") }), "ok") : toast(r.error, "err");
+  return r.ok;
 }
 
 // ---------------------------------------------------------------- hotspot
@@ -640,19 +757,21 @@ async function iqUpload(file) {
 // the third of the picture the box is in.
 
 const OSD_ELEMS = [
-  // name, label, longest text (sets the box width), sample shown on the wallpaper
-  ["mode", "Flight mode", "GUIDED NOGPS", "ACRO"],
-  ["armed", "Armed / disarmed", "DISARMED", "ARMED"],
-  ["rec", "Recording", "CARD FULL", "REC"],
-  ["timer", "Flight timer", "T 00:00", "T 03:12"],
-  ["temp", "CPU temperature", "CPU 100C", "CPU 52C"],
-  ["battery", "Battery V / A / %", "25.2V 123.4A 100%", "16.4V 12.3A 78%"],
-  ["mah", "Used capacity", "12345 mAh", "1234 mAh"],
-  ["video", "Resolution / fps", "2304x1296 120fps", "1280x720 30fps"],
-  ["uplink", "Uplink RSSI / LQ", "UL -100dBm 100%", "UL -48dBm 98%"],
-  ["lq", "RC link quality", "LQ 100%", "LQ 99%"],
-  ["cross", "Crosshair", "+", "+"],
+  // name, longest text (sets the box width), sample shown on the wallpaper;
+  // the label is the language file's osd.el.<name>
+  ["mode", "GUIDED NOGPS", "ACRO"],
+  ["armed", "DISARMED", "ARMED"],
+  ["rec", "CARD FULL", "REC"],
+  ["timer", "T 00:00", "T 03:12"],
+  ["temp", "CPU 100C", "CPU 52C"],
+  ["battery", "25.2V 123.4A 100%", "16.4V 12.3A 78%"],
+  ["mah", "12345 mAh", "1234 mAh"],
+  ["video", "2304x1296 120fps", "1280x720 30fps"],
+  ["uplink", "UL -100dBm 100%", "UL -48dBm 98%"],
+  ["lq", "LQ 100%", "LQ 99%"],
+  ["cross", "+", "+"],
 ];
+const osdLabel = (n) => t(`osd.el.${n}`);
 const osd = { pos: {}, drag: null };
 
 function osdParse(s) {
@@ -687,9 +806,7 @@ function osdGeom() {
 function osdBg(here) {
   const stage = $("#osdStage");
   stage.classList.toggle("live", here);
-  $("#osdBgNote").textContent = here
-    ? "Live preview: the OSD you see is the one the board draws; the outlines are what you drag."
-    : "No preview: wallpaper with sample values. Press ▶ Preview (board on USB) to see the real picture here.";
+  $("#osdBgNote").textContent = t(here ? "osd.bgLive" : "osd.bgWallpaper");
 }
 
 function renderOsd() {
@@ -702,15 +819,16 @@ function renderOsd() {
   $("#osdOff").hidden = state.values.osd === "1";
   const list = $("#osdItems");
   list.innerHTML = "";
-  for (const [n, label] of OSD_ELEMS) {
+  for (const [n] of OSD_ELEMS) {
+    const label = osdLabel(n);
     const l = document.createElement("label");
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.checked = osd.pos[n].on;
     cb.onchange = () => { osd.pos[n].on = cb.checked; osdDraw(); osdApply(); };
-    const t = document.createElement("span");
-    t.textContent = label;
-    l.append(cb, t);
+    const span = document.createElement("span");
+    span.textContent = label;
+    l.append(cb, span);
     list.appendChild(l);
   }
   placeCanvas();
@@ -722,7 +840,8 @@ function osdDraw() {
   const sw = stage.clientWidth, s = sw / g.w;
   if (!sw) return;
   boxes.innerHTML = "";
-  for (const [n, label, longest, sample] of OSD_ELEMS) {
+  for (const [n, longest, sample] of OSD_ELEMS) {
+    const label = osdLabel(n);
     const p = osd.pos[n];
     if (!p.on) continue;
     const b = document.createElement("div");
@@ -818,16 +937,14 @@ async function osdApply() {
   }
   state.values.osd_layout = v;
   state.schema.forEach((p) => { if (p.key === "osd_layout") p.value = v; });
-  $("#osdInfo").textContent = r.fpv_running || pv.on
-    ? "Saved and applied: the board redraws the OSD within a second."
-    : "Saved. FPV is not running: used when it starts.";
+  $("#osdInfo").textContent = t(r.fpv_running || pv.on ? "osd.savedLive" : "osd.savedOff");
   if (osdAgain) { osdAgain = false; osdApply(); }
 }
 
 $("#osdStage").onpointermove = osdDragMove;
 $("#osdStage").onpointerup = $("#osdStage").onpointercancel = osdDragEnd;
 $("#osdReset").onclick = () => {
-  if (!confirm("Put every OSD element back to its default place and turn them all on?")) return;
+  if (!confirm(t("osd.resetConfirm"))) return;
   osd.pos = osdDefault();
   state.values.osd_layout = osdString();
   renderOsd();
@@ -854,11 +971,12 @@ async function refreshDvr() {
   badge.className = "recbadge" + (r.state === "recording" || r.state === "waiting" ? " rec"
     : ["full", "error", "no-card", "unformatted"].includes(r.state) ? " warn" : "");
   $("#dvrFormat").hidden = r.state !== "unformatted";
+  hotspotLimits();
   const rec = r.state === "recording" || r.state === "waiting";
   btn.textContent = t(rec ? "dvr.stop" : "dvr.start");
   btn.disabled = !r.fpv_running || r.state === "no-card" || r.state === "unformatted";
   $("#dvrFile").textContent = rec && r.file !== "-" ? r.file : "";
-  $("#dvrSub").textContent = r.state === "unformatted" ? t("dvr.unformatted")
+  $("#dvrSub").textContent = r.state === "unformatted" ? t("dvr.unformatted") + (state.overHotspot ? " " + t("hs.usbOnly") : "")
     : !r.fpv_running ? t("dvr.fpvOff")
     : rec ? t("dvr.written", { mb: fmtMB(+r.bytes) }) + (+r.drops ? t("dvr.drops", { n: r.drops }) : "") +
       (r.mem_avail_kb ? t("dvr.ram", { mb: (r.mem_avail_kb / 1024).toFixed(1) }) : "")
@@ -1018,13 +1136,26 @@ async function pullAll() {
 
 // ---------------------------------------------------------------- presets + backup
 
-// same rules as files/fpv validate(); fpv checks again on save
+// same rules as files/fpv validate(), per schema type; fpv checks again on save.
+// Used by the forms, backup / restore, presets and factory defaults.
+const OSD_COORD = "([0-9]|[1-9][0-9]|[1-9][0-9][0-9]|1000)";
 function validValue(p, v) {
+  v = String(v);
   if (p.specials && p.specials.includes(v)) return true;
-  if (p.type === "str") return /^[A-Za-z0-9_.-]*$/.test(v) && v.length >= p.min && v.length <= p.max;
-  if (p.type === "enum") return p.choices.includes(v);
-  if (!/^\d+$/.test(v)) return false;
-  return +v >= p.min && +v <= p.max;
+  switch (p.type) {
+    case "str":
+      return /^[A-Za-z0-9_.-]*$/.test(v) && v.length >= p.min && v.length <= p.max;
+    case "enum":
+      return p.choices.includes(v);
+    case "layout": {
+      // name:on:x:y items, single commas, names the board knows, x y 0..1000
+      if (!v || v.length > p.max || /[^a-z0-9:,]/.test(v)) return false;
+      const item = new RegExp(`^(${OSD_ELEMS.map(([n]) => n).join("|")}):[01]:${OSD_COORD}:${OSD_COORD}$`);
+      return v.split(",").every((it) => item.test(it));
+    }
+    default:   // int, bool: a whole number, negative ones too (isp_ev -30)
+      return /^-?\d+$/.test(v) && +v >= p.min && +v <= p.max;
+  }
 }
 
 function factoryPreset() {
@@ -1121,9 +1252,10 @@ function showDiff(title, desc, values) {
     tr.children[2].textContent = state.values[key];
     tr.children[4].textContent = v;
     const [cls, label] = applyTag(p);
-    tr.children[5].innerHTML = !ok ? `<span class="tag link">${t("diff.invalid")}</span>`
-      : link ? `<span class="tag link">${t("apply.link")}</span> ${t("diff.gsMatch")}`
-      : `<span class="tag ${cls}">${label}</span>`;
+    const note = tr.children[5];
+    if (!ok) note.append(tagSpan("link", t("diff.invalid")));
+    else if (link) note.append(tagSpan("link", t("apply.link")), " " + t("diff.gsMatch"));
+    else note.append(tagSpan(cls, label));
     if (!ok) tr.className = "bad";
     cb.onchange = updateDiffButton;
     tb.appendChild(tr);
@@ -1260,7 +1392,7 @@ function liveFullscreen() {
   }).catch(() => {});
 }
 
-const DEFAULT_HOST = { fpvd: "10.0.0.1", ssh: "10.5.0.10", hotspot: "10.0.0.1" };
+const DEFAULT_HOST = { fpvd: "10.0.0.1", hotspot: "10.0.0.1" };
 $("#transport").onchange = () => {
   const tr = $("#transport").value;
   if (board.hosted) return hostedTransport(tr);
@@ -1278,10 +1410,7 @@ $("#pvFfplay").onclick = previewFfplay;
 $("#connect").onclick = connect;
 $$("#tabs a").forEach((a) => (a.onclick = () => showTab(a.dataset.tab)));
 $$("#bootMode button").forEach((b) => (b.onclick = () => setBootMode(b.dataset.mode)));
-$("#install").onclick = async () => {
-  const r = await board.install();
-  r.ok ? toast(t("toast.installed", { files: r.installed.join(", ") }), "ok") : toast(r.error, "err");
-};
+$("#install").onclick = () => installScripts(true);
 $$("#logSel button").forEach((b) => (b.onclick = () => {
   state.log = b.dataset.log;
   $$("#logSel button").forEach((x) => x.classList.toggle("on", x === b));

@@ -102,8 +102,13 @@ static void read_baseline(void)
 /* rk_aiq_uapi2_sysctl_prepare() only checks the size it is given, it never
  * switches the sensor mode: set it on the sensor subdev ourselves, before
  * AIQ/VI read the format. Rockchip sensor subdevs are named
- * "m<NN>_<f|b>_<sensor> <bus>-<addr>". */
-static int sensor_set_size(int w, int h)
+ * "m<NN>_<f|b>_<sensor> <bus>-<addr>".
+ * The mode is sticky in the driver (sc3336: cur_mode only changes in
+ * set_fmt), so w = h = 0 (sensor = auto) sets the driver's first mode
+ * (supported_modes[0], the default at boot: 2304x1296 on SC3336) - else a
+ * 1152x648 run would leave the binned mode for every later start.
+ * *got_w / *got_h: the mode the sensor is in afterwards. */
+static int sensor_set_size(int w, int h, int *got_w, int *got_h)
 {
 	char path[64], name[64];
 	for (int i = 0; i < 16; i++) {
@@ -131,18 +136,38 @@ static int sensor_set_size(int w, int h)
 		fmt.pad = 0;
 		int r = ioctl(fd, VIDIOC_SUBDEV_G_FMT, &fmt);
 		if (!r) {
+			*got_w = (int)fmt.format.width;
+			*got_h = (int)fmt.format.height;
+		}
+		if (!r && !w) {
+			struct v4l2_subdev_frame_size_enum fse;
+			memset(&fse, 0, sizeof(fse));
+			fse.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+			fse.pad = 0;
+			fse.index = 0;
+			fse.code = fmt.format.code;
+			r = ioctl(fd, VIDIOC_SUBDEV_ENUM_FRAME_SIZE, &fse);
+			if (r)
+				perror("isp: sensor modes");
+			w = (int)fse.max_width;
+			h = (int)fse.max_height;
+		}
+		if (!r && ((int)fmt.format.width != w || (int)fmt.format.height != h)) {
 			fmt.format.width = w;
 			fmt.format.height = h;
 			r = ioctl(fd, VIDIOC_SUBDEV_S_FMT, &fmt);
+			if (r)
+				perror("isp: sensor set format");
+			else if (!ioctl(fd, VIDIOC_SUBDEV_G_FMT, &fmt)) {
+				*got_w = (int)fmt.format.width;
+				*got_h = (int)fmt.format.height;
+			}
 		}
 		close(fd);
-		if (r) {
-			perror("isp: sensor set format");
+		if (r)
 			return -1;
-		}
-		fprintf(stderr, "isp: sensor %s mode %ux%u (asked %dx%d)\n", name,
-			fmt.format.width, fmt.format.height, w, h);
-		if ((int)fmt.format.width != w || (int)fmt.format.height != h) {
+		fprintf(stderr, "isp: sensor %s mode %dx%d (asked %dx%d)\n", name, *got_w, *got_h, w, h);
+		if (*got_w != w || *got_h != h) {
 			fprintf(stderr, "isp: sensor has no %dx%d mode\n", w, h);
 			return -1;
 		}
@@ -160,12 +185,19 @@ int isp_start(const char *iq_dir, int fps, int mirror, int flip,
 
 	setenv("HDR_MODE", "0", 1);
 
-	if (sensor_w && sensor_h && sensor_set_size(sensor_w, sensor_h))
-		return -1;
+	/* a mode that cannot be set is not fatal (and not the IQ file's
+	 * fault): the video runs in whatever mode the sensor is in */
+	int got_w = 0, got_h = 0;
+	if (sensor_set_size(sensor_w, sensor_h, &got_w, &got_h)) {
+		fprintf(stderr, "isp: WARNING: could not set the sensor mode %s%dx%d, "
+			"continuing in its current mode %dx%d\n", sensor_w ? "" : "auto = ",
+			sensor_w, sensor_h, got_w, got_h);
+		sensor_w = sensor_h = 0;        /* prepare() takes the current mode */
+	}
 
 	if (rk_aiq_uapi2_sysctl_enumStaticMetasByPhyId(0, &info)) {
 		fprintf(stderr, "isp: no sensor found\n");
-		return -1;
+		return ISP_ERR_SENSOR;
 	}
 	snprintf(g_sensor, sizeof g_sensor, "%s", info.sensor_info.sensor_name);
 	fprintf(stderr, "isp: sensor %s, iq dir %s\n", info.sensor_info.sensor_name, iq_dir);

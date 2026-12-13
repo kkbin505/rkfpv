@@ -7,6 +7,7 @@
 #     work; FPV link is not started (debug mode). The PC gets an address
 #     by DHCP and the configurator is at http://10.0.0.1/ (usb_net_start)
 # Override: touch /userdata/fpv.force (always FPV) or /userdata/fpv.off (never).
+# A link that cannot start (no usable WiFi card) always ends in debug mode.
 
 # Rockchip env: LD_LIBRARY_PATH for /oem/usr/lib, PATH for /oem/usr/bin
 [ -f /etc/profile.d/RkEnv.sh ] && . /etc/profile.d/RkEnv.sh
@@ -14,7 +15,14 @@
 # dwc3 role switch (DTS: usb-role-switch). Writing the PHY's otg_mode alone
 # does not move dwc3 out of device mode ("illegal mode").
 USB_ROLE=$(ls /sys/class/usb_role/*/role 2>/dev/null | head -1)
+# rkfpv's pid, written and removed by rkfpv itself (-p). bblog -P sends
+# SIGRTMIN to it, which would kill a shell: the supervisor loop around
+# rkfpv has its own pid file and never writes this one.
 PIDFILE=/var/run/rkfpv.pid
+SUP_PIDFILE=/var/run/rkfpv-sup.pid
+RKFPV=/usr/bin/rkfpv
+# rkfpv.log is emptied above this (stats every 5 s add ~70 KB an hour)
+RKFPV_LOG_MAX=524288
 
 # Everything this script starts (wfb_tx/rx, rkfpv, mavbridge, fpvd), also
 # on restart-video, inherits this: when RAM runs out the kernel kills
@@ -34,6 +42,8 @@ log() {
 # keep the previous boot's logs, cap fpv.log
 rotate_logs() {
 	[ -f "$LOGDIR/rkfpv.log" ] && mv -f "$LOGDIR/rkfpv.log" "$LOGDIR/rkfpv.prev.log"
+	rm -f "$LOGDIR/rkfpv.prev.log.1"
+	[ -f "$LOGDIR/rkfpv.log.1" ] && mv -f "$LOGDIR/rkfpv.log.1" "$LOGDIR/rkfpv.prev.log.1"
 	[ -f "$LOGDIR/bblog.log" ] && mv -f "$LOGDIR/bblog.log" "$LOGDIR/bblog.prev.log"
 	if [ -f "$LOGDIR/fpv.log" ] && [ "$(wc -c < "$LOGDIR/fpv.log")" -gt 65536 ]; then
 		tail -n 200 "$LOGDIR/fpv.log" > "$LOGDIR/fpv.log.tmp" && mv -f "$LOGDIR/fpv.log.tmp" "$LOGDIR/fpv.log"
@@ -49,11 +59,82 @@ start_video() {
 	mode=$(cat /tmp/mode.status 2>/dev/null)
 	[ "$mode" = hotspot ] && extra="-s dvr=0"
 	[ "$mode" = debug ] && [ "$(fpv_val dvr_usb)" != 1 ] && extra="-s dvr_idle=1"
-	# -b would send rkfpv's output to /dev/null; keep it in a log instead
-	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- -c \
-		"exec /usr/bin/rkfpv -c /etc/rkfpv.conf $extra >> $LOGDIR/rkfpv.log 2>&1"
+	# rkfpv runs under video_supervise (restarted when it exits); its
+	# output goes to rkfpv.log
+	if [ -z "$(sup_pid)" ]; then
+		rm -f "$SUP_PIDFILE"
+		start-stop-daemon -S -b -m -p "$SUP_PIDFILE" -x /bin/sh -- /etc/init.d/S99fpv video-supervise $extra
+	fi
 	[ "$mode" = hotspot ] || start_blackbox
 	start_plugins
+}
+
+# pid of the running video_supervise loop, if any
+sup_pid() {
+	[ -f "$SUP_PIDFILE" ] || return 0
+	p=$(cat "$SUP_PIDFILE" 2>/dev/null)
+	case "$p" in ''|*[!0-9]*) return 0 ;; esac
+	tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'S99fpv video-supervise' && echo "$p"
+}
+
+# 0 while <pid> runs (a zombie counts as gone); no fork, it runs every second
+alive() {
+	st=
+	{ read -r _ _ st _ < "/proc/$1/stat"; } 2>/dev/null
+	[ -n "$st" ] && [ "$st" != Z ]
+}
+
+# rkfpv.log over RKFPV_LOG_MAX: its first and last 32 KB go to rkfpv.log.1
+# and it starts again empty. rkfpv appends (>>), so emptying it under the
+# running process is safe.
+cap_rkfpv_log() {
+	f=$LOGDIR/rkfpv.log
+	[ -f "$f" ] && [ "$(wc -c < "$f")" -gt "$RKFPV_LOG_MAX" ] || return 0
+	{ head -c 32768 "$f"; echo; echo "[... cut by S99fpv ...]"; tail -c 32768 "$f"; } > "$f.1"
+	: > "$f"
+	log "video: rkfpv.log over $RKFPV_LOG_MAX bytes: emptied (start and end kept in rkfpv.log.1)"
+}
+
+# Video watchdog (S99fpv video-supervise [rkfpv options]). rkfpv exit codes:
+# 0 = stopped by SIGTERM / SIGINT: the loop ends; 1 = startup failure,
+# 3 = encoder stall (no frames), or killed by a signal (setup hang, crash):
+# started again after 1 s, growing to 5 s while it keeps failing within
+# 10 s of its start; more than 5 restarts within a minute: wait 30 s.
+# stop_video kills this loop before rkfpv, so an intended stop is never
+# undone.
+video_supervise() {
+	n=0; since=0; delay=1
+	while :; do
+		cap_rkfpv_log
+		"$RKFPV" -c /etc/rkfpv.conf -p "$PIDFILE" "$@" >> "$LOGDIR/rkfpv.log" 2>&1 &
+		pid=$!
+		polls=0
+		while alive "$pid"; do
+			sleep 1
+			polls=$((polls + 1))
+			[ $((polls % 60)) -ne 0 ] || cap_rkfpv_log
+		done
+		wait "$pid"
+		rc=$?
+		if [ "$rc" = 0 ]; then
+			log "video: rkfpv stopped (exit code 0), not restarted"
+			return 0
+		fi
+		now=$(cut -d. -f1 /proc/uptime)
+		[ $((now - since)) -lt 60 ] || { since=$now; n=0; }
+		n=$((n + 1))
+		if [ $n -gt 5 ]; then
+			log "video: rkfpv exited (code $rc), more than 5 restarts within a minute: next try in 30 s"
+			sleep 30
+			since=$(cut -d. -f1 /proc/uptime); n=0
+		else
+			# ran for a while: 1 s again; failing fast: one more second, up to 5
+			if [ $polls -ge 10 ]; then delay=1
+			elif [ $n -gt 1 ] && [ $delay -lt 5 ]; then delay=$((delay + 1)); fi
+			log "video: rkfpv exited (code $rc), restarting in $delay s ($n)"
+			sleep $delay
+		fi
+	done
 }
 
 # Add-on programs in /etc/fpv/plugins.d (see fpv-plugins): started after the
@@ -101,6 +182,10 @@ stop_blackbox() {
 stop_video() {
 	stop_plugins
 	stop_blackbox                   # closes the current .bbl cleanly
+	# the watchdog first, so it does not start rkfpv again
+	p=$(sup_pid)
+	[ -n "$p" ] && kill "$p" 2>/dev/null
+	rm -f "$SUP_PIDFILE"
 	start-stop-daemon -K -q -p "$PIDFILE" -s TERM
 	killall -q rkfpv
 	# let the encoder / ISP tear down before a new instance grabs them
@@ -162,6 +247,9 @@ back_to_device() {
 # Mounted in debug mode too, so recordings can be pulled over ADB.
 DVR_DIR=/mnt/dvr
 
+# ext2/3/4 superblock magic 0xef53 (a failed read is "no")
+is_ext4() { [ "$(od -An -tx1 -j1080 -N2 "$1" 2>/dev/null | tr -d ' \n')" = "53ef" ]; }
+
 dvr_mount() {
 	mountpoint -q "$DVR_DIR" && return 0
 	set -- $(/usr/bin/fpv dvr device 2>/dev/null)
@@ -170,14 +258,25 @@ dvr_mount() {
 		log "dvr: no recording card (Mini: no 'dvr' partition; Pro: no TF card at power-on), recording disabled"
 		return 1
 	fi
-	if [ "$(od -An -tx1 -j1080 -N2 "$dev" | tr -d ' ')" != "53ef" ]; then
+	if ! is_ext4 "$dev"; then
 		if [ "$kind" != part ]; then
 			log "dvr: $dev is not ext4 (new card?): run 'fpv dvr format --yes' to use it (erases it)"
 			return 1
 		fi
-		# first boot: only ever format the partition the kernel calls "dvr"
-		log "dvr: formatting $dev (first boot)"
-		mkfs.ext4 -F -q -L dvr -m 0 "$dev" || { log "dvr: mkfs failed"; return 1; }
+		# first boot: only ever format the partition the kernel calls "dvr",
+		# and only while it holds what the image wrote there (64 KB of
+		# zeros). A failed read or anything else is never formatted.
+		if cmp -s -n 65536 "$dev" /dev/zero; then
+			log "dvr: formatting $dev (first boot)"
+			mkfs.ext4 -F -q -L dvr -m 0 "$dev" || { log "dvr: mkfs failed"; return 1; }
+		else
+			log "dvr: $dev: no ext4 found and not blank (or unreadable): not formatted, trying e2fsck"
+			e2fsck -p "$dev" > /dev/null 2>&1
+			if ! is_ext4 "$dev"; then
+				log "dvr: $dev still not ext4, recording disabled ('fpv dvr format --yes' erases and formats it)"
+				return 1
+			fi
+		fi
 	fi
 	mkdir -p "$DVR_DIR"
 	if ! mount -t ext4 -o noatime,errors=remount-ro "$dev" "$DVR_DIR"; then
@@ -233,7 +332,8 @@ hotspot_defaults() {
 	[ -n "$(fpv_val hotspot_ssid)" ] && [ -n "$(fpv_val hotspot_pass)" ] && return 0
 	id=$(sed -n 's/^Serial[^:]*: *//p' /proc/cpuinfo | tr -d '\n' | tail -c 4)
 	case "$id" in ''|0000) id=$(tr -dc 'a-f0-9' < /dev/urandom | head -c 4) ;; esac
-	pass="rkfpv-$(tr -dc 'a-z0-9' < /dev/urandom | head -c 6)"
+	# 16 characters, no 0/o/1/l to misread: about 80 bits
+	pass=$(tr -dc 'a-km-np-z2-9' < /dev/urandom | head -c 16)
 	/usr/bin/fpv set hotspot_ssid "rkfpv-$id" hotspot_pass "$pass" > /dev/null
 	log "hotspot: created network rkfpv-$id"
 }
@@ -276,21 +376,68 @@ EOF
 	return 1
 }
 
-hotspot_on() {
-	if [ "$(cat "$MODE_STATUS" 2>/dev/null)" = debug ]; then
-		log "hotspot: button ignored, USB is on a PC (debug mode)"
+# The link could not come up (no usable WiFi card, channel refused): USB
+# back to device mode so ADB and the web configurator work. The board must
+# never end up with neither video nor ADB.
+debug_fallback() {
+	log "$1: debug mode instead (ADB + http://$HS_ADDR/ on USB)"
+	stop_video
+	/usr/bin/wfb.sh stop
+	set_mode debug
+	if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ]; then back_to_device; fi
+	usb_net_start
+}
+
+# wfb.sh start, else debug_fallback; 0 = the link runs
+link_up() {
+	/usr/bin/wfb.sh start && return 0
+	debug_fallback "wfb: link did not start"
+	return 1
+}
+
+# hotspot_restore <mode before>: the hotspot did not come up, go back
+hotspot_restore() {
+	hotspot_stop_services
+	ip addr flush dev "$WLAN" 2>/dev/null
+	ip link set "$WLAN" down 2>/dev/null
+	if [ "$1" = off ]; then
+		# boot override fpv.off: no FPV, the port goes back to the PC side
+		log "hotspot: back to debug mode (fpv.off)"
+		set_mode off
+		if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ]; then back_to_device; fi
+		usb_net_start
 		return 0
 	fi
+	log "hotspot: back to FPV"
+	# the link's regulatory domain again, not the hotspot's country
+	iw reg set 00 2>/dev/null
+	iw dev "$WLAN" set type monitor 2>/dev/null
+	if link_up; then
+		start_video
+		set_mode fpv
+	fi
+}
+
+hotspot_on() {
+	prev=$(cat "$MODE_STATUS" 2>/dev/null)
+	case "$prev" in
+	debug)
+		log "hotspot: button ignored, USB is on a PC (debug mode)"
+		return 0 ;;
+	hotspot)
+		return 0 ;;
+	esac
 	set_mode switching
 	log "hotspot: on"
 	stop_video                      # closes the DVR file cleanly
 	/usr/bin/wfb.sh stop
+	[ "$prev" = off ] && usb_net_stop
 	if [ -n "$USB_ROLE" ] && [ -w "$USB_ROLE" ] && [ "$(cat "$USB_ROLE")" != host ]; then
 		echo host > "$USB_ROLE"
 	fi
 	if ! /usr/bin/wfb.sh adapter; then
-		log "hotspot: no WiFi adapter, staying in FPV"
-		set_mode fpv
+		log "hotspot: no WiFi adapter"
+		hotspot_restore "$prev"
 		return 1
 	fi
 	hotspot_defaults
@@ -311,8 +458,8 @@ hotspot_on() {
 	# on the wrong band can damage the card's amplifier.
 	if ! hostapd_start "$ch" "$ssid" "$pass" "$cc"; then
 		log "hotspot: no access point on channel $ch: $(tail -n 2 /tmp/hostapd-fpv.log 2>/dev/null | tr '\n' ' ')"
-		log "hotspot: the driver refused channel $ch, back to FPV (see iw list: 'no IR' channels cannot host an access point)"
-		hotspot_off
+		log "hotspot: the driver refused channel $ch (see iw list: 'no IR' channels cannot host an access point)"
+		hotspot_restore "$prev"
 		return 1
 	fi
 	# captive portal: every DNS name resolves to the board, so the phone's
@@ -324,8 +471,9 @@ hotspot_on() {
 		--dhcp-option=114,"http://$HS_ADDR/" \
 		--dhcp-range=10.0.0.10,10.0.0.50,255.255.255.0,12h \
 		--dhcp-leasefile=/tmp/dnsmasq-fpv.leases --pid-file=/var/run/dnsmasq-fpv.pid
+	# -H: hotspot rules (no dvr format, no mode fpv), also before mode.status says so
 	start-stop-daemon -S -q -b -m -p /var/run/dvrhttpd.pid -x /usr/bin/dvrhttpd -- \
-		-b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
+		-H -b "$HS_ADDR" -p 80 -d "$DVR_DIR" -o "$WEB_ORIGIN" $(web_arg)
 	set_mode hotspot
 	log "hotspot: '$ssid' channel $ch, http://$HS_ADDR/ for recordings"
 }
@@ -351,10 +499,14 @@ hotspot_off() {
 	sleep 1
 	ip addr flush dev "$WLAN" 2>/dev/null
 	ip link set "$WLAN" down 2>/dev/null
+	# the link's regulatory domain again, not the hotspot's country
+	iw reg set 00 2>/dev/null
 	iw dev "$WLAN" set type monitor 2>/dev/null
-	/usr/bin/wfb.sh start               # monitor mode, channel, TX power
-	start_video
-	set_mode fpv
+	# monitor mode, channel, TX power; no link -> debug mode
+	if link_up; then
+		start_video
+		set_mode fpv
+	fi
 }
 
 # ---- USB cable (debug mode) ----------------------------------------------
@@ -407,7 +559,24 @@ root_grow() {
 	resize2fs "$dev" > /dev/null 2>&1 &
 }
 
+# The SDK copies the overlay with rsync --chmod=u=rwX,go=rX (drone.key
+# 0600 -> 0644) and packs the root file system with a statically linked
+# mkfs.ubifs / mkfs.ext4, which fakeroot cannot reach: every file arrives
+# owned by the build machine's user (uid 1000). Once, on the first boot:
+# everything on / to root; the secrets readable by root only.
+secure_files() {
+	if [ "$(ls -ldn / /etc | awk '$3 != 0' | wc -l)" != 0 ]; then
+		log "first boot: system files not owned by root (SDK build), giving them to root"
+		find / -xdev ! -user 0 -exec chown -h 0:0 {} +
+	fi
+	for f in /etc/drone.key /etc/shadow; do
+		[ -f "$f" ] || continue
+		case "$(ls -ln "$f")" in -rw-------*) ;; *) chmod 600 "$f" ;; esac
+	done
+}
+
 start() {
+	secure_files
 	rotate_logs
 	root_grow
 	limit_dirty_memory
@@ -445,7 +614,9 @@ start() {
 		log "no USB role switch found, USB stays as is"
 	fi
 
-	/usr/bin/wfb.sh start
+	# fpv.force, or a card that does not work: debug mode instead of a board
+	# with no link and no ADB
+	link_up || return 0
 	start_video
 	set_mode fpv
 }
@@ -497,6 +668,7 @@ case "$1" in
 	preview-off) preview_off ;;
 	restart-video) log "restart: video"; stop_video; start_video ;;
 	blackbox-start) start_blackbox ;;
+	video-supervise) shift; video_supervise "$@" ;;
 	restart-link|restart-all)
 		# preview on a PC or over the hotspot: no link (in hotspot mode the
 		# card is the access point), only the video restarts

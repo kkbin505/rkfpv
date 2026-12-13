@@ -19,7 +19,15 @@ struct osd {
 	const osd_font_t *font;
 	RGN_CANVAS_INFO_S canvas;       /* valid between osd_begin and osd_commit */
 	int drawing;
+	unsigned long errors;           /* RGN calls failed: logged 1st, 2nd, 4th, 8th ... */
 };
+
+/* an RGN error repeats at every redraw (4/s): log it with doubling gaps */
+static int osd_log_err(osd_t *o)
+{
+	o->errors++;
+	return (o->errors & (o->errors - 1)) == 0;
+}
 
 osd_t *osd_create(int handle, int venc_chn, int width, int height)
 {
@@ -92,7 +100,8 @@ int osd_begin(osd_t *o)
 {
 	RK_S32 r = RK_MPI_RGN_GetCanvasInfo(o->handle, &o->canvas);
 	if (r != RK_SUCCESS || !o->canvas.u64VirAddr) {
-		fprintf(stderr, "osd: GetCanvasInfo: %#x\n", r);
+		if (osd_log_err(o))
+			fprintf(stderr, "osd: GetCanvasInfo: %#x (%lu errors)\n", r, o->errors);
 		return -1;
 	}
 	/* the other canvas still holds an older picture: start empty */
@@ -109,7 +118,8 @@ int osd_commit(osd_t *o)
 	o->drawing = 0;
 	RK_S32 r = RK_MPI_RGN_UpdateCanvas(o->handle);
 	if (r != RK_SUCCESS) {
-		fprintf(stderr, "osd: UpdateCanvas: %#x\n", r);
+		if (osd_log_err(o))
+			fprintf(stderr, "osd: UpdateCanvas: %#x (%lu errors)\n", r, o->errors);
 		return -1;
 	}
 	return 0;

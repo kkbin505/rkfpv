@@ -2,6 +2,12 @@
 
 **English:** start with the [quick start](docs/quickstart.md) (flash, wire, first picture).
 
+> **射频安全：WiFi 网卡没接天线时绝对不要上电。** 板子一进 FPV 模式网卡就开始发射，空载发射几秒钟就可能烧坏网卡的功放。每次上电前先把每个天线口都接好天线。
+>
+> **合法性：** 默认信道 161、发射功率 `auto`（很高，接近网卡上限），并没有按任何国家的规定设置。用合法的信道、带宽和功率是你自己的责任；在桌上调试时先把功率调低。
+>
+> **默认密钥是公开的**（OpenIPC 的默认密钥）：任何人都能看你的图传、伪造或干扰链路。所以通过无线下发命令（`remote_enabled`）默认关闭。自己生成密钥见 [docs/keys.md](docs/keys.md)。
+
 RV1103 / RV1106（Luckfox Pico Mini、Pico Pro）上替代 majestic 的推流程序：
 
 ```
@@ -19,7 +25,15 @@ make test       # 在电脑上跑 RTP 封包单元测试
 
 依赖 Luckfox SDK 里预编译好的 rockit / rkaiq / mpp / rga 和 uclibc 工具链，不需要先完整编一遍 SDK。
 
-支持的板子：Pico Mini（RV1103，TF 卡启动，录像在卡上的 dvr 分区）和 Pico Pro（RV1106G2，SPI NAND 启动，录像用插在卡槽里的 TF 卡）。两块板用同一套程序，Pro 的编译和刷机见 `docs/build-steps.md` 第 16 节。
+支持的板子（三块板用同一套程序，每块板一个镜像）：
+
+| 板子 | 系统在哪 | 录像 | 镜像 |
+|---|---|---|---|
+| Pico Mini A（RV1103） | TF 卡 | 同一张卡上的 dvr 分区 | `rkfpv-<版本>-mini-a-sd_update.img`（写卡；也能让 Mini B 从卡启动） |
+| Pico Mini B（RV1103） | 板载 128 MB SPI NAND（rootfs 106 MB、userdata 16 MB） | 卡槽里的 TF 卡 | `rkfpv-<版本>-mini-b-update.img` |
+| Pico Pro / Max（RV1106） | 板载 SPI NAND | 卡槽里的 TF 卡 | `rkfpv-<版本>-pro-update.img` |
+
+刷 NAND：按住 BOOT 插 USB 进 maskrom，用 SocToolKit（Mini B 选 RV1103，Pro 选 RV1106）下载镜像，或者 Linux 上 `upgrade_tool uf <镜像>`。**Mini B 注意：插着可启动的 TF 卡时，Mini B 会优先从卡启动，不用 NAND 里的系统**，所以录像要用一张没有系统的卡（`fpv dvr format --yes` 或网页 DVR 页的 Format 按钮会把它格式化好）。步骤见 [docs/quickstart.md](docs/quickstart.md)，编译见 `docs/build-steps.md` 第 16 节。
 
 ## 阶段 A：不接网卡，直接推到电脑
 
@@ -30,7 +44,7 @@ make test       # 在电脑上跑 RTP 封包单元测试
 scp build/rkfpv root@172.32.0.93:/usr/bin/       # 或 adb push build/rkfpv /usr/bin/
 cd ..; ./play_video.sh h265                       # 先开播放端，监听 UDP 5600
 
-# 板子上（adb shell / ssh）
+# 板子上（adb shell）
 killall rkipc                                      # rkipc 占着摄像头
 rkfpv -s dst=172.32.0.100 -s port=5600             # dst 改成电脑在 RNDIS 网段的地址
 ```
@@ -78,7 +92,7 @@ UART3 ← mavbridge ← udp:14550 ← wfb_rx -p 144 ◀──无线── 地面
 
 ## 改设置：`fpv` 命令和电脑上的配置工具
 
-板子上的 `fpv` 命令统一管理 `/etc/rkfpv.conf` 和 `/etc/wfb.yaml`。通过 `adb shell` 和 `ssh` 用法完全一样：
+板子上的 `fpv` 命令统一管理 `/etc/rkfpv.conf` 和 `/etc/wfb.yaml`，在 `adb shell` 里用（镜像里关掉了 SSH 和走网络的 ADB，ADB 只能走 USB 线）：
 
 ```sh
 fpv get                         # 所有设置
@@ -87,13 +101,13 @@ fpv schema                      # 每个参数的范围、默认值、生效方�
 fpv status                      # 模式、帧率/码率、无线参数、内存、温度
 fpv log [rkfpv|rkfpv-prev|fpv|kernel]   # 日志存在 /userdata/log，断电重启后还在
 fpv restart [video|link|all]    # 让需要重启的设置生效
-fpv mode [auto|debug|fpv]       # 开机模式（fpv = 总是 FPV，ADB 不再出现，慎用）
+fpv mode [auto|debug|fpv]       # 开机模式（fpv = 总是 FPV，ADB 不再出现，慎用；改回见下面“USB 角色与恢复”）
 fpv reset                       # 恢复出厂设置
 ```
 
 加 `--json` 输出机器可读格式。新增参数只要在 `files/fpv` 的参数表里加一行。
 
-**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。现在可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），以后走 wfb 隧道（见 issue #1），不用 UART 也不占 USB 口。
+**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），也可以从地面站经 wfb-ng 无线下发（`remote_enabled`，`gs/fpv_air.py`）。无线下发**默认关闭**；用公开的默认密钥打开时会给出警告；打开后无线上也只接受 get/status/log/set/restart/version/schema、`dvr status|start|stop|list`、`blackbox status`、`iq status|list`，格式化、删除、装 IQ 文件、自测这些只能走 USB 或热点。
 
 协议很简单，按无线丢包设计：请求 `FPV1 <id> <命令> [参数…]`；回复按 1200 字节分片，每片格式 `FPV1 <id> <序号>/<总数>\n<JSON 片段>`。丢包时客户端用**同一个 id** 重发，fpvd 直接返回缓存的结果，不会重复执行（比如 restart 不会跑两次）。
 
@@ -105,9 +119,9 @@ python3 configurator/rkfpvconf.py
 
 浏览器里会打开界面，详见 `configurator/README.md`。
 
-**插上线就能用**：板子不接 WiFi 网卡、USB 线插电脑，浏览器打开 **http://10.0.0.1/**。板子自己提供配置网页（设置、实时画面、录像），电脑自动拿到地址，不用装驱动、不用上网，也不用关 adb。详见 `configurator/README.md` 的“板子自带的网页”。
+**插上线就能用**：板子不接 WiFi 网卡、USB 线插电脑，浏览器打开 **http://10.0.0.1/**。板子自己提供完整的配置网页（设置、实时画面、录像；只看录像的简单页面在 `http://10.0.0.1/recordings`），电脑自动拿到地址，不用上网，也不用关 adb。Linux 不用装驱动；Windows 10/11 应该也不用（系统自带 RNDIS 驱动），但还没实测。详见 `configurator/README.md` 的“板子自带的网页”。
 
-**网页版（手机不用装 App）**：同一套界面发布在 https://kkbin505.github.io/rkfpv/ 。手机连上板子的 WiFi 热点（见下面），用 Chrome 打开就能改设置、看实时画面、下载录像，竖屏布局。详见 `configurator/README.md` 的“网页版”。
+**网页版（手机不用装 App）**：同一套界面发布在 https://kkbin505.github.io/rkfpv/app/ 。手机连上板子的 WiFi 热点（见下面），用 Chrome 打开就能改设置、看实时画面、下载录像，竖屏布局。详见 `configurator/README.md` 的“网页版”。
 
 直接改文件也可以：
 
@@ -121,6 +135,8 @@ bitrate、max_bitrate、gop、rc、stat_time 不用重启就能生效（同时�
 命令行用 `-s key=value` 覆盖配置文件，可以重复多次。
 
 ## 阶段 B：接 RTL8812AU + wfb-ng
+
+> 接网卡之前先接好天线，没有天线不要给网卡上电。
 
 需要：
 1. 内核打开 cfg80211；`rv1103g-luckfox-pico-mini.dts` 里把 `dr_mode` 改成 `"otg"`（开机后由 S99fpv 切 host），`&uart3` 改成 `status = "okay"`
@@ -143,16 +159,24 @@ drone.key        -> /etc/drone.key      （不进仓库，mkoverlay.sh 用 DRONE
 
 S99fpv 开机时判断一次：USB 插着电脑（gadget 被枚举）就保持 device 模式（ADB/RNDIS），
 否则写 `host` 到 `/sys/class/usb_role/*/role`（dwc3 软件角色切换）启动 FPV。
-**切成 host 后是强制的，之后再插电脑不会自动回到 ADB。** 恢复办法：
+**切成 host 后是强制的，之后再插电脑不会自动回到 ADB。** 恢复办法（`fpv mode fpv` 设成“总是 FPV”以后也一样）：
 
-- 串口终端（UART2 调试口）：`echo device > /sys/class/usb_role/*/role`
-- 或者 `touch /userdata/fpv.off` 后重启，插电脑开机
-- 或者拔 TF 卡在电脑上删掉 `/etc/init.d/S99fpv`
+- 热点（所有板子）：接着网卡和天线上电，按住 BOOT 2 秒开热点，手机打开 http://10.0.0.1/ ，Status 页开机模式选 **Auto**（等于 `fpv mode auto`）
+- 串口终端（UART2 调试口）：`fpv mode auto`，或者 `echo device > /sys/class/usb_role/*/role`
+- 只限 Pico Mini A（系统在 TF 卡上）：把卡插到 Linux 电脑上，删掉 userdata 分区里的 `fpv.force`（或者删掉 rootfs 里的 `/etc/init.d/S99fpv`），或者重新烧卡
+- Mini B / Pro（系统在 SPI NAND 上）：没有卡可拔，上面两种都不行时只能重新刷机（按住 BOOT 进 maskrom）
 
 ### 供电
 
 host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关/限流。
 8812AU 大功率发射电流较大，建议网卡由 BEC 单独供 5V（与板子共地），不要靠板子转供。
+**先接天线再上电**，没有天线时网卡不能通电。
+
+### 视频看门狗和配置检查
+
+rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出码 0 = 正常停止，1 = 启动失败，3 = 不出帧）。`/etc/rkfpv.conf` 里的错误行不会再让视频起不来：记进日志（`fpv log rkfpv`），该项用默认值。`sensor`、`size`、`fps` 会互相检查：60 fps 需要 `sensor = 1152x648` 加 `size = 1152x648`（见 [docs/sc3336-60fps.md](docs/sc3336-60fps.md)），组合不对时退回 1280x720、30 fps、sensor auto。`dvr_size` 比传感器模式大时退回录图传那一路。`sensor = auto` 会把传感器切回 2304x1296 全幅模式，从 60 fps 改回来不用重启板子。
+
+默认 `mirror = 0`、`flip = 0`（摄像头正装）；摄像头倒装时两个都设成 1。OSD 默认打开（`osd = 1`）。
 
 ## 文件
 
@@ -175,14 +199,15 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 
 用板子上的 **BOOT 按键**，不用另外接开关。开机完成后：
 
-- **按住 BOOT 约 2 秒**：视频和 wfb 停止，WiFi 网卡变成 WPA2 热点（`rkfpv-XXXX`，开机时自动生成名称和随机密码，调试模式下用 `fpv hotspot` 就能看到），板子地址是 10.0.0.1。
-  - 手机或电脑连上热点后，用 Chrome 打开网页版配置工具（https://kkbin505.github.io/rkfpv/ ，先在有网时安装到主屏幕）：所有设置都能改，Live 页有实时画面（预览这次不录像），DVR 页可以下载、删除录像。
+- **按住 BOOT 约 2 秒**：视频和 wfb 停止，WiFi 网卡变成 WPA2 热点（`rkfpv-XXXX`，第一次开机时生成名称和 12 位以上的随机密码；USB 线连着时在网页 Status 页或者 `fpv hotspot status` 里能看到），板子地址是 10.0.0.1。网卡要接着天线。
+  - 手机或电脑连上热点后，浏览器打开 `http://10.0.0.1/`，就是板子自带的完整配置网页：所有设置都能改，Live 页有实时画面（预览这次不录像），DVR 页可以下载、删除录像。只看录像的简单页面在 `http://10.0.0.1/recordings`。
+  - 也可以用网页版（https://kkbin505.github.io/rkfpv/app/ ，先在有网时安装到主屏幕）。
+  - 热点上不能格式化录像卡，也不能把开机模式设成“总是 FPV”（板子会拒绝，网页上这两个按钮是灰的）：这两项只能用 USB 线。
   - 电脑上的 `rkfpvconf.py` 选 **WiFi hotspot** 也一样能改设置、下载录像。
-  - 浏览器直接打开 `http://10.0.0.1/`，是简单的录像下载页。
 - **再按住 BOOT 约 2 秒**：回到 FPV（wfb 图传 + 录像）。
 - 每次按住只切换一次，松开后才算下一次。开机过程中按键不起作用；上电时按住 BOOT 会进入烧录（maskrom）模式，不要这样做。板子接在电脑上（调试模式）时按键也不起作用。
 
-`fpv hotspot status` 查看按键状态、热点名称、密码和已连接的设备。`hotspot_ssid` / `hotspot_pass` / `hotspot_channel` / `hotspot_country` 改的是下次开热点时的设置。5 GHz 热点能不能起来取决于网卡驱动（8812CU 目前不行，见 issue #16）。**只选天线支持的频段**：天线只适合 5.8 GHz 时不要用 1/6/11 信道（2.4 GHz），频段不对可能损坏网卡。热点起不来时会回到 FPV，不会自动换信道。
+`fpv hotspot status` 查看按键状态、热点名称、密码和已连接的设备。`hotspot_ssid` / `hotspot_pass` / `hotspot_channel` / `hotspot_country` 改的是下次开热点时的设置。5 GHz 热点能不能起来取决于网卡驱动：**8812CU 目前起不来 5 GHz 热点（默认 36 信道），见 issue #16，要开热点请用 8812AU / 8812EU**；8812CU 上的 2.4 GHz 信道还没测过。**只选天线支持的频段**：天线只适合 5.8 GHz 时不要用 1/6/11 信道（2.4 GHz），频段不对可能损坏网卡。热点起不来时会回到 FPV，不会自动换信道。
 
 热点上的 HTTP 服务（`dvrhttpd`）只提供 `rec_*.mp4|ts|bbl` 文件（支持断点续传和拖动播放）、给网页版用的 `/api/fpv`（只执行白名单里的 `fpv` 子命令，不经过 shell）和 `/live`（实时画面）。改东西的请求必须带确认请求头，而且只对网页版的来源回应 CORS，所以别的网页没法借你的浏览器改设置或删卡上的文件。
 
@@ -232,10 +257,11 @@ sensor → ISP ─ 主通路 VI 0 (1920x1080) → VENC 1 (H.265 VBR 8 Mbit/s, GO
 - 编码器和摄像头的缓冲区在 24 MB 的 CMA 预留区里，和普通内存分开（单路 720p 实测用掉约 11 MB CMA）。但普通内存才是瓶颈，见上面。
 - `fpv dvr status` 和配置工具的 DVR 页会显示剩余内存。
 
-- **分区**：`luckfox/mkoverlay.sh` 把分区表改成 `…,256M(userdata),512M(rootfs),-(dvr)`，卡上剩余空间全部给 DVR。首次开机 `S99fpv` 会把它格式化成 ext4，并挂载到 `/mnt/dvr`。只会格式化内核报告名字为 `dvr` 的分区。**改了分区表，需要重新烧卡。**
+- **分区（只限 Pico Mini A）**：`luckfox/mkoverlay.sh` 把分区表改成 `…,256M(userdata),512M(rootfs),-(dvr)`，卡上剩余空间全部给 DVR。首次开机 `S99fpv` 会把它格式化成 ext4，并挂载到 `/mnt/dvr`。只会格式化内核报告名字为 `dvr` 的分区。**改了分区表，需要重新烧卡。**
+- **Mini B / Pro**：录像用卡槽里的 TF 卡，**不会自动格式化**。新卡先格式化一次：网页 DVR 页的 **Format card**，或者 `fpv dvr format --yes`（会清空整张卡）。卡要在上电前插好（Pro 上电后再插的卡认不到；Mini B 用的是同类设备树，应该一样，还没验证）。Mini B 不要用装过系统的卡：可启动的卡会抢在 NAND 前面启动。
 - **格式**：默认 fMP4（分段 MP4），断电后文件仍能播放，最多丢最后 1～2 秒；也可以选 TS。复用 SDK 的 `librkmuxer`，rkipc 录像用的也是它。
 - **切文件**：默认每 10 分钟一个文件，到时间后在下一个关键帧切换。文件名是 `rec_会话_序号.mp4`，例如 `rec_0003_01.mp4`。板子没有实时时钟，所以每次开始录像算一个新会话，会话号递增。
-- **空间**：卡上剩余空间少于 `dvr_min_free` 时，自动删除最旧的录像（`dvr_overwrite = 1`），或者停止录像（`= 0`）。
+- **空间**（`dvr_min_free` 最多取卡容量的一半）：卡上剩余空间少于 `dvr_min_free` 时，自动删除最旧的录像（`dvr_overwrite = 1`），或者停止录像（`= 0`）。
 - **控制**：`dvr = 1` 时开机自动录像；`fpv dvr start|stop`，或者配置工具 DVR 页的按钮，随时开始或停止。
 - **取文件不用拔卡**：板子接电脑开机进入调试模式，DVR 分区同样会挂载。在配置工具的 DVR 页点 **Download**，或者手动执行 `adb pull /mnt/dvr/rec_0003_01.mp4`。
 

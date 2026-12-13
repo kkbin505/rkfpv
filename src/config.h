@@ -118,11 +118,27 @@ typedef struct {
 	int stats_interval;     /* seconds, 0 = off */
 } rkfpv_config_t;
 
+/* SC3336 modes (sc3336.c supported_modes): the full one is the driver's
+ * default and what sensor = auto sets */
+#define SENSOR_FULL_W 2304
+#define SENSOR_FULL_H 1296
+#define SENSOR_FULL_FPS 30
+#define SENSOR_BIN_W 1152
+#define SENSOR_BIN_H 648
+#define SENSOR_BIN_FPS 60
+
 void config_defaults(rkfpv_config_t *c);
 
-/* Loads key=value pairs from path. Missing file is not an error (returns 0).
- * Returns -1 on a bad value, with a message on stderr. */
+/* Loads key=value pairs from path. Never fatal: a line with an unknown key
+ * or a bad value is logged and ignored (that key keeps its default), so a
+ * junk line cannot stop the video. Returns the number of ignored lines;
+ * 0 for a missing file (logged), -1 if it exists but cannot be read. */
 int config_load_file(rkfpv_config_t *c, const char *path);
+
+/* Cross-checks size / fps / sensor (and dvr_size) after loading. A
+ * combination the sensor cannot deliver is logged and replaced by size
+ * 1280x720, fps 30, sensor auto. Returns the number of fixes made. */
+int config_check(rkfpv_config_t *c);
 
 /* Applies one key=value. Returns 0 if ok, -1 if unknown key or bad value. */
 int config_set(rkfpv_config_t *c, const char *key, const char *val);

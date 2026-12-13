@@ -39,6 +39,18 @@
  * Data is flushed and fsync'ed every 2 s and at the end of every log, so a
  * power cut loses at most ~2 s.
  *
+ * Arm state without a header (-P): Betaflight sends blackbox data only while
+ * it logs (blackbox_mode NORMAL: while armed), but the header only once, at
+ * the log's start. When bblog (or the UART) comes up mid-flight, or the FC
+ * resumes a paused log after more than -t ms of silence, data arrives with
+ * no header. After HEADLESS_MS of steady data (HEADLESS_BYTES at least)
+ * bblog counts the FC as armed: state=headless, SIGRTMIN to rkfpv (so
+ * dvr_trigger = arm records), SIGRTMIN+1 after -t ms of silence or at an
+ * "End of log". Those bytes are not saved (no header: no tool can decode
+ * them; counted as dropped) and give no OSD telemetry or .sync.
+ * bblog exiting is not a disarm: no SIGRTMIN+1 then, and the status says
+ * state=stopped; rkfpv falls back to the MAVLink armed flag.
+ *
  * With -T port, the log is also decoded (bbdec.c) and its battery voltage,
  * current, mAh, RSSI and flight mode go out five times a second as MAVLink
  * (HEARTBEAT, SYS_STATUS, BATTERY_STATUS, RC_CHANNELS) to 127.0.0.1:port,
@@ -91,6 +103,10 @@ static uint64_t now_ms(void)
 	return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
+#define HEADLESS_MS 1000         /* steady data this long without a header = armed */
+#define HEADLESS_BYTES 4096
+#define HEADLESS_GAP_MS 500      /* a pause this long restarts the count */
+
 #define PEND_MAX (384 * 1024)         /* ~2 s at 2 Mbaud while the new file starts */
 #define PEND_MS  2000
 
@@ -119,6 +135,9 @@ typedef struct {
 	uint64_t rx_us;
 	size_t rx_n;
 	int logging;            /* inside a log (saved or not) */
+	int headless;           /* logging: data without a header (not saved) */
+	uint64_t nh_since, nh_last, nh_bytes;   /* data seen outside a log */
+	int exiting;            /* bblog stops: not a disarm */
 	FILE *f;                /* NULL while logging: not saved (no DVR / error) */
 	char name[64];          /* file of the current / last log */
 	const char *why;        /* not saved: why */
@@ -211,7 +230,8 @@ static void write_status(bb_t *b)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
-	const char *st = !b->logging ? "idle" : b->pending ? "starting" : b->f ? "logging" : "not-saved";
+	const char *st = b->exiting ? "stopped" : !b->logging ? "idle" : b->headless ? "headless" :
+			 b->pending ? "starting" : b->f ? "logging" : "not-saved";
 	char off[160] = "";
 	int o = 0;
 	if (b->have_offset)
@@ -231,8 +251,8 @@ static void write_status(bb_t *b)
 		st, b->name[0] ? b->name : "-", (unsigned long long)b->log_bytes,
 		(unsigned long long)b->total_bytes, (unsigned long long)b->logs,
 		(unsigned long long)b->dropped, (unsigned long long)b->errors, off,
-		b->logging && !b->pending && !b->f ? " why=" : "",
-		b->logging && !b->pending && !b->f ? b->why : "");
+		b->logging && !b->headless && !b->pending && !b->f ? " why=" : "",
+		b->logging && !b->headless && !b->pending && !b->f ? b->why : "");
 	fclose(f);
 	rename(tmp, b->status);
 }
@@ -470,7 +490,10 @@ static void log_end(bb_t *b, const char *how)
 			usleep(20000);
 	}
 	write_sync(b);
-	if (b->f) {
+	if (b->headless) {
+		fprintf(stderr, "bblog: data without a header ended (%s), %llu bytes not saved\n",
+			how, (unsigned long long)b->log_bytes);
+	} else if (b->f) {
 		sync_file(b);
 		if (b->f) {
 			fclose(b->f);
@@ -481,16 +504,49 @@ static void log_end(bb_t *b, const char *how)
 	} else
 		fprintf(stderr, "bblog: log %llu ended (%s), not saved (%s), %llu bytes\n",
 			(unsigned long long)b->logs, how, b->why, (unsigned long long)b->log_bytes);
+	int headless = b->headless;
 	b->logging = 0;
+	b->headless = 0;
+	b->nh_since = 0;
 	b->want_nul = 0;
-	if (b->tfd >= 0) {
+	if (b->tfd >= 0 && !headless) {
 		if (g_dec.frames)
 			send_telem(b, 0);       /* disarmed: the OSD's flight timer stops */
 		fprintf(stderr, "bblog: log %llu decoded: %lu frames, %lu corrupt%s%s\n",
 			(unsigned long long)b->logs, g_dec.frames, g_dec.corrupt,
 			g_dec.unsupported ? ", stopped: " : "", g_dec.unsupported ? g_dec.why : "");
 	}
-	signal_rkfpv(b, SIGRTMIN + 1, "disarm");
+	if (!b->exiting)                /* bblog going away is not a disarm */
+		signal_rkfpv(b, SIGRTMIN + 1, "disarm");
+	write_status(b);
+}
+
+/* Data outside a log: steady data is a log whose header we missed, so the
+ * FC is armed (see the top of this file). n new bytes, none a header. */
+static void headless_check(bb_t *b, size_t n)
+{
+	uint64_t now = now_ms();
+	if (!b->nh_since || now - b->nh_last >= HEADLESS_GAP_MS) {
+		b->nh_since = now;
+		b->nh_bytes = 0;
+	}
+	b->nh_last = now;
+	b->nh_bytes += n;
+	if (!b->pidfile || now - b->nh_since < HEADLESS_MS || b->nh_bytes < HEADLESS_BYTES)
+		return;
+	b->logging = 1;
+	b->headless = 1;
+	b->log_bytes = 0;
+	b->f = NULL;
+	b->pending = 0;
+	b->name[0] = '\0';
+	b->sp = SP_FAIL;                /* no first frame to sync on */
+	b->sync_done = 1;
+	b->want_nul = 0;
+	fprintf(stderr, "bblog: %llu bytes in %llu ms without a header (bblog or the UART started "
+		"mid-flight, or a resumed log): FC armed, not saved\n",
+		(unsigned long long)b->nh_bytes, (unsigned long long)(now - b->nh_since));
+	signal_rkfpv(b, SIGRTMIN, "arm");
 	write_status(b);
 }
 
@@ -592,6 +648,11 @@ static void put(bb_t *b, const uint8_t *p, size_t n)
 {
 	if (!n)
 		return;
+	if (b->headless) {              /* not decodable without its header */
+		b->log_bytes += n;
+		b->dropped += n;
+		return;
+	}
 	if (b->tfd >= 0) {
 		bbd_feed(&g_dec, p, n);
 		if (g_dec.unsupported && !b->dec_warned) {
@@ -651,6 +712,7 @@ static void process(bb_t *b, uint8_t *w, size_t n, size_t t)
 			long h = find(w, n, from, HDR, HDR_LEN, after);
 			if (h < 0) {
 				b->dropped += n - pos;
+				headless_check(b, n - pos);
 				pos = n;
 				break;
 			}
@@ -802,7 +864,7 @@ int main(int argc, char **argv)
 		if (b.pending)
 			resolve(&b, 0);
 		/* a log that is running and being decoded = armed */
-		if (b.logging && b.tfd >= 0 && g_dec.frames && now - b.last_telem >= 200)
+		if (b.logging && !b.headless && b.tfd >= 0 && g_dec.frames && now - b.last_telem >= 200)
 			send_telem(&b, 1);
 		if (b.logging && now - b.last_rx >= (uint64_t)idle_ms)
 			log_end(&b, "timeout");
@@ -815,6 +877,7 @@ int main(int argc, char **argv)
 		if (max_logs && !b.logging && b.logs >= (uint64_t)max_logs)
 			break;
 	}
+	b.exiting = 1;
 	log_end(&b, "exit");
 	write_status(&b);
 	close(fd);

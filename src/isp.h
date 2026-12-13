@@ -7,7 +7,11 @@
  * iq_dir. Must run before the VI channel is enabled. Reads the IQ file's
  * baseline values so isp_apply() can restore them for settings set to "iq".
  * sensor_w/h pick the sensor mode (e.g. 1152x648 = the binned high frame rate
- * mode); 0 keeps the driver's current one. */
+ * mode); 0 = the driver's first (full, default) mode. A mode that cannot be
+ * set is logged and the sensor's current mode is used.
+ * Returns 0, -1 when rkaiq fails (may be the IQ file), ISP_ERR_SENSOR when
+ * there is no sensor (not the IQ file's fault: no fallback, not counted). */
+#define ISP_ERR_SENSOR (-2)
 int isp_start(const char *iq_dir, int fps, int mirror, int flip,
 	      int sensor_w, int sensor_h);
 void isp_stop(void);

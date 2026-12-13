@@ -6,12 +6,22 @@ wfb-ng encrypts and authenticates every packet with a key pair: `drone.key` on t
 
 rkfpv images ship **OpenIPC's default key pair**, the same files OpenIPC puts on its cameras and ground stations (`drone.key` md5 `24767056dc165963fe6db7794aee12cd`). That is why PixelPilot, the OpenIPC ground station images and `gs/gs_start.sh` work without any setup.
 
-The default key is public: it is in OpenIPC's source code. With it, your link is **not private**:
+The default key is public: it is in OpenIPC's source code. With it, your link is **not private and not protected**:
 
-- anyone with an OpenIPC-compatible ground station on your channel can watch your video;
-- anyone who can transmit on your channel with the default key can send packets to the air unit, including telemetry to your flight controller and, where enabled, `fpv` commands over the link.
+- anyone with an OpenIPC-compatible ground station on your channel can **watch** your video;
+- anyone who can transmit on your channel with the default key can **spoof** packets to the air unit (telemetry to your flight controller) and to your ground station (fake video or OSD), and anyone can **jam** the channel (no key protects against plain jamming).
 
-That is fine for bench tests and most hobby flying. Use your own key pair if it matters to you, for example at a busy field or when you control the aircraft through the link.
+### Commands over the radio link are off by default
+
+The air unit can take `fpv` commands from the ground station over wfb-ng (`remote_enabled`, Telemetry tab; `gs/fpv_air.py`). With a public key, anyone in range could send them too, so:
+
+- `remote_enabled` is **off** (`false`) by default;
+- turning it on while the default key is installed shows a warning (in the web configurator and in the `fpv set` output);
+- even when on, the air unit accepts only these commands over the radio: `get`, `status`, `log`, `set`, `restart`, `version`, `schema`, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Formatting the card, deleting recordings, installing IQ files, the self-tests, boot mode, hotspot and reset are refused over the radio; use USB or the hotspot for those.
+
+Note that `set` is on the list: with the default key, someone else could still change your settings (channel, TX power, ...) if you turn radio commands on. Turn them on only with your own key pair.
+
+That is fine for bench tests and most hobby flying with radio commands off. Use your own key pair if it matters to you, for example at a busy field, when you turn radio commands on, or when you control the aircraft through the link.
 
 ## Using your own key pair
 

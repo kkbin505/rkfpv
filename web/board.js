@@ -265,6 +265,22 @@ async function boardFile(name) {
   return new TextEncoder().encode((await r.text()).replace(/\r\n/g, "\n"));
 }
 
+// The firmware version the scripts install() would copy were taken from:
+// {ok, version, commit}. Hosted site: board-files/version.json (build_site.py);
+// PC configurator: the git checkout it runs from.
+export async function filesVersion() {
+  try {
+    const r = kind === "usb"
+      ? await fetch("board-files/version.json", { cache: "no-cache" })
+      : await fetch("/api/files-version", { headers: { "X-Token": TOKEN } });
+    if (!r.ok) return { ok: false, error: `HTTP ${r.status}` };
+    const v = await r.json();
+    return { ok: true, version: String(v.version || "unknown"), commit: String(v.commit || "") };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
 export async function install() {
   if (kind !== "usb") return post("/api/install", {});
   try {

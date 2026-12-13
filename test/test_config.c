@@ -1,7 +1,41 @@
 /* rkfpv config parser: the shipped rkfpv.conf loads, and the ISP values */
 #include "config.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* a config file with these lines, loaded over the defaults */
+static int load_text(rkfpv_config_t *c, const char *text)
+{
+	char path[64];
+	snprintf(path, sizeof path, "/tmp/test_config_%d.conf", (int)getpid());
+	FILE *f = fopen(path, "w");
+	fputs(text, f);
+	fclose(f);
+	config_defaults(c);
+	int r = config_load_file(c, path);
+	unlink(path);
+	return r;
+}
+
+static int check_combo(const char *size, const char *sensor, const char *fps,
+		       int want_fixes, int w, int h, int f, int sw)
+{
+	rkfpv_config_t c;
+	config_defaults(&c);
+	if (config_set(&c, "size", size) || config_set(&c, "sensor", sensor) || config_set(&c, "fps", fps))
+		return 1;
+	int n = config_check(&c);
+	if (n != want_fixes || c.width != w || c.height != h || c.fps != f || c.sensor_w != sw) {
+		printf("FAIL combo size=%s sensor=%s fps=%s: fixes %d -> %dx%d@%d sensor_w %d\n",
+		       size, sensor, fps, n, c.width, c.height, c.fps, c.sensor_w);
+		return 1;
+	}
+	return 0;
+}
 int main(int argc, char **argv) {
+	(void)argc;
 	rkfpv_config_t c; config_defaults(&c);
 	int r = config_load_file(&c, argv[1]);
 	isp_settings_t *i = &c.isp;
@@ -33,6 +67,11 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "blackbox", "1") || d.blackbox != 1;
 	bad |= config_set(&d, "blackbox_baud", "2000000") || d.blackbox_baud != 2000000;
 	bad |= config_set(&d, "blackbox_baud", "3000000") == 0;
+	/* only the rates bblog's serial_baud() can set */
+	bad |= config_set(&d, "blackbox_baud", "921600") || d.blackbox_baud != 921600;
+	bad |= config_set(&d, "blackbox_baud", "1000000") || d.blackbox_baud != 1000000;
+	bad |= config_set(&d, "blackbox_baud", "250000") == 0 || d.blackbox_baud != 1000000;
+	bad |= config_set(&d, "blackbox_baud", "1200000") == 0 || d.blackbox_baud != 1000000;
 	bad |= config_set(&d, "blackbox_osd", "0") || d.blackbox_osd != 0;
 	bad |= config_set(&d, "blackbox_osd", "2") == 0;
 	bad |= d.dvr_usb != 0 || d.dvr_idle != 0;                   /* defaults */
@@ -60,5 +99,43 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "isp_gamma", "0") || d.isp.gamma != 0;
 	bad |= config_set(&d, "isp_gamma", "off") == 0;
 	printf("edge cases %s\n", bad ? "FAIL" : "ok");
+
+	/* junk lines are ignored (logged, default kept), the rest still loads */
+	rkfpv_config_t j;
+	int jr = load_text(&j, "bitrate = 5000\nnosuchkey = 1\nfps = fast\njust words\n"
+			   "blackbox_baud = 123456\ngop = 60\n");
+	int jbad = jr != 4 || j.bitrate_kbps != 5000 || j.gop != 60 || j.fps != 30 ||
+		   j.blackbox_baud != 1500000;
+	jr = load_text(&j, "# only comments\n\n   \nsize = 1280x720\n");
+	jbad |= jr != 0;
+	config_defaults(&j);
+	jbad |= config_load_file(&j, "/nonexistent/rkfpv.conf") != 0 || j.width != 1280;
+	printf("junk lines %s\n", jbad ? "FAIL" : "ok");
+
+	/* size / fps / sensor cross-check: bad combinations -> 1280x720@30 auto */
+	int cbad = 0;
+	cbad |= check_combo("1280x720", "auto", "30", 0, 1280, 720, 30, 0);
+	cbad |= check_combo("1920x1080", "auto", "30", 0, 1920, 1080, 30, 0);
+	cbad |= check_combo("2304x1296", "2304x1296", "25", 0, 2304, 1296, 25, 2304);
+	cbad |= check_combo("1152x648", "1152x648", "60", 0, 1152, 648, 60, 1152);
+	cbad |= check_combo("1152x648", "1152x648", "30", 0, 1152, 648, 30, 1152);
+	cbad |= check_combo("2560x1440", "auto", "30", 1, 1280, 720, 30, 0);      /* larger than the sensor */
+	cbad |= check_combo("1280x720", "1152x648", "60", 1, 1280, 720, 30, 0);   /* binned needs 1152x648 */
+	cbad |= check_combo("960x540", "1152x648", "60", 1, 1280, 720, 30, 0);
+	cbad |= check_combo("1280x720", "auto", "60", 1, 1280, 720, 30, 0);       /* > 30 fps needs binned */
+	cbad |= check_combo("1152x648", "auto", "45", 1, 1280, 720, 30, 0);
+	cbad |= check_combo("1152x648", "1152x648", "90", 1, 1280, 720, 30, 0);   /* no mode that fast */
+	{
+		rkfpv_config_t c;
+		config_defaults(&c);
+		config_set(&c, "size", "1152x648");
+		config_set(&c, "sensor", "1152x648");
+		config_set(&c, "dvr_size", "1920x1080");
+		cbad |= config_check(&c) != 1 || c.dvr_width != 0 || c.width != 1152;
+		config_set(&c, "dvr_size", "1152x648");
+		cbad |= config_check(&c) != 0 || c.dvr_width != 1152;
+	}
+	printf("size/fps/sensor check %s\n", cbad ? "FAIL" : "ok");
+	bad |= jbad | cbad;
 	return r || bad;
 }

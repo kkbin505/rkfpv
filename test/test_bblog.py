@@ -299,6 +299,26 @@ def part3(bblog, d):
               f"(got {len(read(f2) or b'')}, want {len(data2 + data3)})")
         check("second log of the file: log=2 in its .sync",
               wait_for(lambda: sync_line(os.path.join(out, "rec_0007_02.sync"), 2).get("log") == "2"))
+
+        # 4: data without a header (bblog started mid-flight / a resumed
+        # log): after ~1 s of steady data the FC counts as armed, not saved
+        wait_for(lambda: status(st).get("state") == "idle", 3)
+        del events[:]
+        files = sorted(os.listdir(out))
+        t_end = time.time() + 1.6
+        while time.time() < t_end:
+            os.write(master, bytes(rng.choice(b"P\x01\x02abc") for _ in range(600)))
+            time.sleep(0.05)
+        check("headless: arm signalled", wait_for(lambda: events == ["arm"], 2), str(events))
+        check("headless: state=headless", status(st).get("state") == "headless", str(status(st)))
+        check("headless: disarm after silence", wait_for(lambda: events == ["arm", "disarm"], 3), str(events))
+        check("headless: nothing saved", sorted(os.listdir(out)) == files)
+        # a short burst of noise is not an arm
+        del events[:]
+        os.write(master, b"noise" * 100)
+        time.sleep(1.5)
+        check("headless: noise is not an arm", events == [] and status(st).get("state") == "idle",
+              f"{events} {status(st)}")
     finally:
         p.terminate()
         _, err = p.communicate(timeout=3)

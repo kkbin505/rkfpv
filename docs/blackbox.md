@@ -53,7 +53,7 @@ fpv set dvr_trigger arm dvr_arm_tail 5
 
 - `always`（默认）：FPV 一启动就录，按 `dvr_segment` 分段；开了黑匣子时每次解锁照样开新文件。
 - `arm`：只从解锁录到上锁后 `dvr_arm_tail` 秒（默认 5 秒，留住降落和炸机画面）。解锁前没有画面（板子内存不够做预录）。
-- 解锁信号来自黑匣子日志头（`blackbox = 1`）；没开黑匣子时来自遥测的 armed 标志（MAVLink，或 `fc_protocol msp`），这时没有 `.sync`。从遥测触发需要 rkfpv 启动时就是 `dvr_trigger = arm`（改了以后 `fpv restart video`）。
+- 解锁信号来自黑匣子日志头（`blackbox = 1`）；没开黑匣子时来自 MAVLink 遥测的 armed 标志，这时没有 `.sync`。开了黑匣子但 bblog 没收到日志头时，也用 MAVLink 的 armed 标志兜底。（MSP 遥测这一版还不支持。）从遥测触发需要 rkfpv 启动时就是 `dvr_trigger = arm`（改了以后 `fpv restart video`）。
 - **Betaflight 的 `blackbox_mode` 要用 `NORMAL`**（只在解锁时记录）。`ALWAYS` 一上电就发日志头，那时板子还没启动完，头会丢，这一整段日志都存不下来，也触发不了录像。
 
 ## 接线
@@ -67,7 +67,7 @@ fpv set dvr_trigger arm dvr_arm_tail 5
 UART4 需要设备树里 `&uart4 { status = "okay"; }`（见 build-steps.md 2.1 节和 Pro 一节）。这一项改的是内核设备树，必须重新出镜像、刷机，用 `push-update.sh` 推不进去。
 
 ## 第一步：回环自测（不接飞控）
-在 UART4 的 TX 和 RX 之间接一根杜邦线：Mini 接排针 10–11，Pro 接排针 6–7。两个脚相邻，一根跳线帽就行。然后：
+在 UART4 的 TX 和 RX 之间接一根杜邦线：Mini 接排针 10–11，Pro 接排针 6–7。两个脚相邻，一根跳线帽就行。然后在 `adb shell` 里运行（自测只能在 USB 线上的 shell 里跑，网页、热点和无线链路上的 `blackbox` 只有 `status`）：
 
 ```sh
 fpv blackbox selftest              # 依次测 1000000 / 1500000 / 2000000
@@ -132,10 +132,13 @@ test/bb_hil.sh
 - **飞行模式：** 和 Betaflight 自己的 MAVLink 一样显示：ANGLE / HORIZON 显示 `STABILIZE`，其他显示 `ACRO`，GPS 救援显示 `RTL`。
 - **mAh** 是 bblog 用电流积分算出来的，每次解锁从 0 开始，不是飞控里的值。
 - **检查：** 解锁后 `fpv blackbox status` 里的 `decoded:` 一行显示解码的帧数、损坏帧数和当前电压等。`corrupt` 应该是 0 或很小。
-- UART3 上同时接了 MAVLink / MSP 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
+- UART3 上同时接了 MAVLink 给 OSD 的话，两边会抢着更新：`fpv set blackbox_osd 0`。
 
 ## 命令
 ```sh
 fpv blackbox status        # 状态、当前文件、日志数、丢弃字节、错误
 cat /userdata/log/bblog.log # bblog 自己的日志：每个日志的开始、结束、文件名
 ```
+
+- `blackbox_baud` 只能是 115200、230400、460800、500000、921600、1000000、1500000、2000000 之一。
+- **没有日志头（headless）**：bblog 在飞行中途才启动，或者日志中断后没带头接着发时，持续约 1 秒的稳定数据就当作已解锁：录像照样开始，但这段黑匣子数据不保存，也不给 OSD 提供遥测。状态里显示 `headless`。停顿超过静默超时就结束这个 `.bbl`。状态 `stopped` 表示 bblog 没在跑。

@@ -9,7 +9,9 @@
  *   POST /api/delete-all    needs header "X-FPV-Confirm: 1"
  *   POST /api/fpv           body "status" / "set bitrate 4000" ...: runs one
  *                           `fpv ... --json` (fpvcmd.c: whitelist, safe
- *                           characters, no shell); needs "X-FPV-Confirm: 1"
+ *                           characters, no shell); needs "X-FPV-Confirm: 1".
+ *                           `dvr format` and `mode fpv` only on the USB
+ *                           cable, never from a hotspot client (see below)
  *   GET  /live              rkfpv's preview stream (127.0.0.1:<preview port>)
  *                           relayed as is: u32 big-endian length + Annex-B
  *                           access unit, starting at an IDR. The newest
@@ -36,6 +38,19 @@
  * none without -o). The browser itself blocks every other site. Only phones
  * that know the WPA2 hotspot password reach this server at all.
  *
+ * Hotspot clients (anyone with the WiFi password) cannot erase the card
+ * (`fpv dvr format`) or lock the board into FPV at every boot (`fpv mode
+ * fpv`, which also turns ADB off): those need the USB cable. A request is
+ * from the cable when the address it arrived on (10.0.0.1 on usb0 or on
+ * wlan0, never both at once) belongs only to usb* / rndis* / lo interfaces;
+ * anything else, or an unknown interface, counts as hotspot. -H treats
+ * every client as a hotspot client.
+ *
+ * Limits: the request head and body must arrive within REQ_DEADLINE_MS in
+ * total; a send that makes no progress for SEND_TIMEOUT_S ends the
+ * connection; at most MAX_CHILDREN connections at once, the next ones get
+ * an immediate 503. Children die with the parent (PR_SET_PDEATHSIG).
+ *
  * Captive portal: in hotspot mode dnsmasq answers every DNS name with this
  * board, so a phone's connectivity check (connectivitycheck.gstatic.com/
  * generate_204, captive.apple.com/hotspot-detect.html, msftconnecttest.com/
@@ -46,7 +61,7 @@
  *
  *   dvrhttpd [-b 10.0.0.1] [-p 80] [-d /mnt/dvr] [-s /tmp/dvr.status]
  *            [-B /tmp/bblog.status] [-o https://origin] [-f /usr/bin/fpv] [-P 5602]
- *            [-w /usr/share/fpv/web]
+ *            [-w /usr/share/fpv/web] [-H]
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -55,28 +70,41 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <ifaddrs.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "fpvcmd.h"
 
+/* recordings are often > 2 GiB: Range offsets, sendfile and stat need it */
+_Static_assert(sizeof(off_t) == 8, "build with -D_FILE_OFFSET_BITS=64");
+
 #define MAX_REQ 8192
-#define MAX_BODY 4096
+/* a settings backup restored in one `fpv set` (FPVCMD_MAX_ARGS words) */
+#define MAX_BODY 16384
 /* one process per request. A browser opens up to 6 connections at once
- * (the UI's ~20 files on first load), the next one often before the last
- * child has been reaped: wait a moment for a slot instead of refusing. */
-#define MAX_CHILDREN 12
-#define SLOT_WAIT_MS 2000
+ * (the UI's ~20 files on first load); finished children are reaped right
+ * after each accept. When all slots are taken (downloads, /live, slow
+ * clients) the next connection gets a 503 at once: the accept loop never
+ * waits, so one stuck client cannot hold up the others. */
+#define MAX_CHILDREN 16
 #define FPV_TIMEOUT_MS 30000
+#define REQ_DEADLINE_MS 10000     /* whole request head + body */
+#define SEND_TIMEOUT_S 30         /* no progress sending: give up */
 
 static const char *g_dir = "/mnt/dvr";
 static const char *g_status = "/tmp/dvr.status";
@@ -87,6 +115,7 @@ static const char *g_origin;              /* the one origin CORS is answered for
 static const char *g_fpv = "/usr/bin/fpv";
 static int g_preview_port = 5602;
 static const char *g_web;                 /* -w: the web UI's files, NULL = none */
+static int g_all_hotspot;                 /* -H: every client is a hotspot client */
 /* CORS response headers for this request ("" unless the Origin is g_origin);
  * one process per request, so a global is per request */
 static char g_cors[512];
@@ -156,8 +185,10 @@ static void send_all(int fd, const char *b, size_t n)
 {
 	while (n) {
 		ssize_t w = send(fd, b, n, MSG_NOSIGNAL);
+		if (w < 0 && errno == EINTR && !g_quit)
+			continue;
 		if (w <= 0)
-			return;
+			return;         /* gone, or SO_SNDTIMEO without progress */
 		b += w;
 		n -= (size_t)w;
 	}
@@ -411,6 +442,41 @@ static void preflight(int fd, const char *origin, int private_net)
 	send_all(fd, h, (size_t)hl);
 }
 
+/* 1 if the connection may be a hotspot client: the local address it came in
+ * on is on some interface other than the USB network (usb*, rndis*) or
+ * loopback, or on none we can find */
+static int from_hotspot(int fd)
+{
+	if (g_all_hotspot)
+		return 1;
+	struct sockaddr_in me;
+	socklen_t ml = sizeof me;
+	struct ifaddrs *ifs;
+	if (getsockname(fd, (struct sockaddr *)&me, &ml) || me.sin_family != AF_INET || getifaddrs(&ifs))
+		return 1;
+	int usb = 0, other = 0;
+	for (struct ifaddrs *i = ifs; i; i = i->ifa_next) {
+		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET ||
+		    ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != me.sin_addr.s_addr)
+			continue;
+		if (!strncmp(i->ifa_name, "usb", 3) || !strncmp(i->ifa_name, "rndis", 5) ||
+		    !strcmp(i->ifa_name, "lo"))
+			usb = 1;
+		else
+			other = 1;
+	}
+	freeifaddrs(ifs);
+	return other || !usb;
+}
+
+/* commands a hotspot client may not run: erasing the card, and the boot
+ * override that keeps ADB off for good */
+static int cable_only(char **args, int n)
+{
+	return n >= 2 && ((!strcmp(args[0], "dvr") && !strcmp(args[1], "format")) ||
+			  (!strcmp(args[0], "mode") && !strcmp(args[1], "fpv")));
+}
+
 /* POST /api/fpv: body = fpv arguments separated by blanks */
 static void api_fpv(int fd, char *body)
 {
@@ -421,6 +487,9 @@ static void api_fpv(int fd, char *body)
 			return json_error(fd, 400, "Bad Request", "too many arguments");
 		args[n++] = s;
 	}
+	/* fpvcmd refuses a client's own --json, so args[1] is the real subcommand */
+	if (cable_only(args, n) && from_hotspot(fd))
+		return json_error(fd, 403, "Forbidden", "only over the USB cable, not from the WiFi hotspot");
 	size_t len = 0;
 	char *out = fpvcmd_run(g_fpv, args, n, FPV_TIMEOUT_MS, &len);
 	if (!out)
@@ -432,7 +501,7 @@ static void api_fpv(int fd, char *body)
 /* GET /live: relay rkfpv's preview stream until either side goes away */
 static void live(int fd)
 {
-	int up = socket(AF_INET, SOCK_STREAM, 0);
+	int up = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	struct sockaddr_in a;
 	memset(&a, 0, sizeof a);
 	a.sin_family = AF_INET;
@@ -454,7 +523,7 @@ static void live(int fd)
 	char buf[64 * 1024];
 	for (;;) {
 		ssize_t r = recv(up, buf, sizeof buf, 0);
-		if (r < 0 && errno == EINTR)
+		if (r < 0 && errno == EINTR && !g_quit)
 			continue;
 		if (r <= 0)
 			break;
@@ -464,7 +533,7 @@ static void live(int fd)
 		size_t left = (size_t)r;
 		while (left) {
 			ssize_t w = send(fd, p, left, MSG_NOSIGNAL);
-			if (w < 0 && errno == EINTR)
+			if (w < 0 && errno == EINTR && !g_quit)
 				continue;
 			if (w <= 0)
 				goto out;
@@ -603,14 +672,40 @@ static const char *header_value(const char *h, char *out, size_t n, int stop_spa
 	return out;
 }
 
+static uint64_t now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+/* recv that gives up at `deadline` (now_ms), however slowly data trickles in */
+static ssize_t recv_dl(int fd, void *b, size_t n, uint64_t deadline)
+{
+	for (;;) {
+		uint64_t now = now_ms();
+		if (now >= deadline || g_quit)
+			return -1;
+		struct pollfd pf = { .fd = fd, .events = POLLIN };
+		int pr = poll(&pf, 1, (int)(deadline - now));
+		if (pr < 0 && errno == EINTR)
+			continue;
+		if (pr <= 0)
+			return -1;
+		ssize_t r = recv(fd, b, n, 0);
+		if (r < 0 && errno == EINTR)
+			continue;
+		return r;
+	}
+}
+
 static void handle(int fd)
 {
-	struct timeval tv = { 10, 0 };
-	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	uint64_t deadline = now_ms() + REQ_DEADLINE_MS;
 	char req[MAX_REQ + 1];
 	size_t n = 0;
 	while (n < MAX_REQ) {
-		ssize_t r = recv(fd, req + n, MAX_REQ - n, 0);
+		ssize_t r = recv_dl(fd, req + n, MAX_REQ - n, deadline);
 		if (r <= 0)
 			return;
 		n += (size_t)r;
@@ -689,7 +784,8 @@ static void handle(int fd)
 			char junk[4096];
 			long left = (clen > 65536 ? 65536 : clen) - (long)have;
 			while (left > 0) {
-				ssize_t r = recv(fd, junk, left > (long)sizeof junk ? sizeof junk : (size_t)left, 0);
+				ssize_t r = recv_dl(fd, junk, left > (long)sizeof junk ? sizeof junk : (size_t)left,
+						    deadline);
 				if (r <= 0)
 					break;
 				left -= r;
@@ -701,7 +797,7 @@ static void handle(int fd)
 			have = (size_t)clen;
 		memcpy(body, hdr_end + 4, have);
 		while (have < (size_t)clen) {
-			ssize_t r = recv(fd, body + have, (size_t)clen - have, 0);
+			ssize_t r = recv_dl(fd, body + have, (size_t)clen - have, deadline);
 			if (r <= 0)
 				return json_error(fd, 400, "Bad Request", "body cut short");
 			have += (size_t)r;
@@ -738,7 +834,7 @@ int main(int argc, char **argv)
 {
 	const char *bind_ip = "10.0.0.1";
 	int port = 80, c;
-	while ((c = getopt(argc, argv, "b:p:d:s:B:o:f:P:w:h")) != -1) {
+	while ((c = getopt(argc, argv, "b:p:d:s:B:o:f:P:w:Hh")) != -1) {
 		switch (c) {
 		case 'b': bind_ip = optarg; break;
 		case 'p': port = atoi(optarg); break;
@@ -749,16 +845,17 @@ int main(int argc, char **argv)
 		case 'f': g_fpv = optarg; break;
 		case 'P': g_preview_port = atoi(optarg); break;
 		case 'w': g_web = *optarg ? optarg : NULL; break;
+		case 'H': g_all_hotspot = 1; break;
 		default:
 			fprintf(stderr, "usage: dvrhttpd [-b ip] [-p port] [-d dir] [-s dvr.status]\n"
 				"                [-B bblog.status] [-o https://origin] [-f fpv] [-P preview port]\n"
-				"                [-w web UI dir]\n");
+				"                [-w web UI dir] [-H: every client is a hotspot client]\n");
 			return c == 'h' ? 0 : 1;
 		}
 	}
 	g_host = bind_ip;
 	g_port = port;
-	int s = socket(AF_INET, SOCK_STREAM, 0);
+	int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	int one = 1;
 	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 	struct sockaddr_in a;
@@ -780,27 +877,46 @@ int main(int argc, char **argv)
 		bind_ip, port, g_dir, g_origin ? g_origin : "(none)", g_web ? g_web : "(none)");
 
 	int children = 0;
+	pid_t me = getpid();
 	while (!g_quit) {
 		while (waitpid(-1, NULL, WNOHANG) > 0)
 			children--;
-		int fd = accept(s, NULL, NULL);
+		/* close-on-exec: fpv, S99fpv and plugins never inherit a client */
+		int fd = accept4(s, NULL, NULL, SOCK_CLOEXEC);
 		if (fd < 0)
 			continue;
 		while (waitpid(-1, NULL, WNOHANG) > 0)     /* downloads that ended meanwhile */
 			children--;
-		for (int w = 0; children >= MAX_CHILDREN && w < SLOT_WAIT_MS / 20; w++) {
-			usleep(20000);
-			while (waitpid(-1, NULL, WNOHANG) > 0)
-				children--;
-		}
+		/* a download, /live or a reply to a phone that stopped reading
+		 * must not block a child forever */
+		struct timeval tv = { SEND_TIMEOUT_S, 0 };
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+		int on = 1, idle = 30, intvl = 10, cnt = 3;
+		setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof idle);
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof intvl);
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof cnt);
 		if (children >= MAX_CHILDREN) {
-			json_error(fd, 503, "Service Unavailable", "busy");
+			/* answer at once, never wait for a slot here */
+			char junk[2048];
+			while (recv(fd, junk, sizeof junk, MSG_DONTWAIT) > 0)
+				;       /* unread data would turn close into a reset */
+			reply(fd, 503, "Service Unavailable", "application/json",
+			      "{\"ok\":false,\"error\":\"busy\"}");
+			shutdown(fd, SHUT_WR);
 			close(fd);
 			continue;
 		}
 		pid_t pid = fork();
 		if (pid == 0) {                 /* one process per download: a long one blocks nothing */
 			close(s);
+			/* SIGTERM ends a child (the parent's handler only sets
+			 * g_quit), and the parent's end ends every child */
+			signal(SIGTERM, SIG_DFL);
+			signal(SIGINT, SIG_DFL);
+			prctl(PR_SET_PDEATHSIG, SIGTERM);
+			if (getppid() != me)
+				_exit(0);       /* parent already gone */
 			handle(fd);
 			shutdown(fd, SHUT_WR);
 			close(fd);

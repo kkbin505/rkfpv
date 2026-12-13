@@ -110,7 +110,7 @@ sync
 
 1. `/userdata/fpv.off` → do nothing. `/userdata/fpv.force` → always FPV.
 2. Wait up to 10 s for a PC: UDC state `default|addressed|configured` → stay **device** (ADB works, FPV off).
-3. Otherwise `echo host > /sys/class/usb_role/*/role` → `wfb.sh start` → start rkfpv (log `/var/log/rkfpv.log`).
+3. Otherwise `echo host > /sys/class/usb_role/*/role` → `wfb.sh start` → start rkfpv (log `/userdata/log/rkfpv.log`, the previous run in `rkfpv.prev.log`; `fpv log rkfpv`). A watchdog restarts rkfpv if it exits or stops delivering frames.
 
 `wfb.sh` detects the adapter by USB ID, loads the right driver
 (non-88XXau get `rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 MaxTxBufLen=32`),
@@ -148,7 +148,7 @@ Serial console: `/dev/ttyUSB0`, 115200, login `root` / `luckfox`.
 
 ## 9. Parameters in use
 
-**rkfpv.conf**: 1280x720@30, H.265 CBR 3500 kbps, GOP 30, stat_time 1, pkt_size 1400, PT 97, slices / intra refresh off, mirror+flip.
+**rkfpv.conf**: 1280x720@30, H.265 CBR 3500 kbps, GOP 30, stat_time 1, pkt_size 1400, PT 97, slices / intra refresh off, `mirror = 0`, `flip = 0` (camera upright; both 1 for an upside-down mount), `osd = 1`. Bad values are logged and ignored, not fatal.
 
 **wfb.yaml**: channel 161, 20 MHz, MCS 2, FEC 8/12, no STBC/LDPC, link_id 7669206, txpower = driver default (unset); telemetry ttyS3 @ 115200, FEC 1/2.
 
@@ -184,9 +184,9 @@ gs/txsweep.py                        # TX power sweep: RSSI per level, ceiling, 
 sudo gs/gs_remote.sh stop
 ```
 
-- Air side: `wfb.sh start_remote` (`remote_enabled`, default true), fpvd `-r 7003:127.0.0.1:7004`.
-- Encrypted with the link keys; the GS input is an abstract unix socket, so only programs on that PC can send.
-- Over the air fpvd refuses `mode`, `hotspot`, `reset`, `preview` and `plugins` (they take the link down with no way back).
+- Air side: `wfb.sh start_remote` (`remote_enabled`, **default false**: the release images use the public OpenIPC key, docs/keys.md; turning it on with that key prints a warning), fpvd `-r 7003:127.0.0.1:7004`.
+- Encrypted with the link keys; the GS input is an abstract unix socket, so only programs on that PC can send. With the default key anyone can send, hence off by default.
+- Over the air fpvd accepts only `get`, `status`, `log`, `set`, `restart`, `version`, `schema`, `dvr status|start|stop|list`, `blackbox status`, `iq status|list`. Everything else (`mode`, `hotspot`, `reset`, `preview`, `plugins`, `dvr format|delete`, `iq install`, self-tests) is refused over the radio.
 - Radio ports follow OpenIPC's convention (high bit = uplink) and stay clear of video 0, MAVLink 16/144 and the tunnel 32/160.
 - `txsweep.py` steps the level (0.5 dB per level on every card), restores the original level at the end or on Ctrl-C, and stops if the link collapses (brown-out).
 - The GS card must be able to inject: the 8812AU on the svpcom driver does; check the 8812CU on rtw88 before relying on it.
@@ -197,17 +197,17 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
 
 ## 11. Open items
 
-1. Check whether panning still tears (try `slice_bytes = 1300`, `intra_refresh`).
-2. OOM at boot kills the telemetry `wfb_rx` (~2 MB free) → trim services (dhcpcd, ntpd, telnet…).
-3. Reflash: card still has the old S99fpv.
-4. Push the repo.
-5. ~~Move SDK edits into the repo~~: `luckfox/sdk-patches/` + `apply-sdk-patches.sh` (section 2.1).
-6. Later: wfb_tun + SSH over the link, WiFi hot-plug re-detect, 8812CU TX power tuning.
+Tracked as GitHub issues; the alpha's known issues are in the release notes (docs/release-notes-v0.1.0-alpha.1.md). Still open from the bring-up:
+
+1. Keyframe request from the ground station after packet loss (PixelPilot freezes up to ~1 s).
+2. Adaptive link (MCS / bitrate following the link quality).
+3. 8812CU: 5 GHz hotspot (issue #16), TX power tuning.
+4. WiFi card hot-plug re-detect.
 
 ## 12. Settings tool: `fpv` CLI + PC configurator
 
 - Board: `fpv get | set k v … | schema | status | log | restart | mode | reset` (add `--json`). The parameter table in `files/fpv` is the single list of settings.
-- Logs now persist in `/userdata/log` (`rkfpv.log`, `rkfpv.prev.log`, `fpv.log`) so they survive the reboot into ADB mode.
+- Logs persist in `/userdata/log` (`rkfpv.log`, `rkfpv.prev.log`, `fpv.log`) so they survive the reboot into ADB mode.
 - PC: `python3 configurator/rkfpvconf.py` → Betaflight-style UI in the browser, talks to the board via `adb shell fpv … --json`.
 - Before reflashing: `adb push files/fpv /usr/bin/` (or the UI's *Install / update on board*).
 - Tests: `test/test_fpv.sh` (dash + busybox sh), part of `make test`.
@@ -224,7 +224,7 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
 - `isp_*` settings call rkaiq at runtime (exposure cap, gain cap, AE delay/damping, NR, BLC/HLC, colour, sharpness, WB, dehaze, anti-flicker). `iq` = the IQ file's value; spatial and temporal NR default to **off**.
 - IQ files: stock `/oem/usr/share/iqfiles` is read-only; edits live in `/userdata/iq` (`fpv iq copy-stock|install|history|rollback`, `iq_dir`). Uploads are validated, md5-checked and swapped atomically; the last 5 versions are kept. A custom IQ that fails, or two starts in a row without a frame, falls back to stock.
 
-## 15. Hotspot mode (wireless-settings branch)
+## 15. Hotspot mode
 
 - Button: the board's BOOT button. It pulls SARADC channel 0 to GND (`in_voltage0_raw` 1023 released, ~10 pressed); the stock DTS already enables the ADC, no DTS change. (BOOT held at power-up = maskrom, so it is only read after boot.)
 - SDK edit: buildroot defconfig `BR2_PACKAGE_HOSTAPD=y`, `BR2_PACKAGE_DNSMASQ=y`.
@@ -239,19 +239,21 @@ Result: 1280x720 @ 30 fps, 0 lost, a few FEC recoveries/s, SNR 23–26 dB.
 - hotspot-off restarts wfb and rkfpv.
 - Tests: `test_switch.py` (fake ADC file), `test_dvrhttpd.py`, fpv str-type cases.
 
-## 16. Luckfox Pico Pro (RV1106G2, 128 MB, SPI NAND boot, TF card for recordings)
+## 16. Luckfox Pico Mini B and Pico Pro (SPI NAND boot, TF card for recordings)
 
-Same programs and overlay as the Mini; rkfpv, wfb, fpvd, mavbridge and the WiFi drivers are not board specific (same media libs, kernel config and toolchain). What differs:
+Same programs and overlay as the Mini A; rkfpv, wfb, fpvd, mavbridge and the WiFi drivers are not board specific (same media libs, kernel config and toolchain). What differs:
 
-| | Mini | Pro |
-|---|---|---|
-| SDK board (`./build.sh lunch`) | `RV1103_Luckfox_Pico_Mini`, SD card | `RV1106_Luckfox_Pico_Pro_Max`, SPI_NAND |
-| Overlay | `luckfox/mkoverlay.sh` | `BOARD=pro luckfox/mkoverlay.sh` |
-| System | TF card | onboard 256 MB SPI NAND (ubifs) |
-| Recordings | TF card partition `dvr`, formatted on first boot | TF card in the slot, ext4, **never formatted automatically**: `fpv dvr format --yes` or the configurator's *Format card* button |
-| CMA | 24M of 64 MB | 48M of 128 MB |
-| Image | `output/image/sd_update.img` | `output/image/update.img` |
-| Update without reflashing | edit the card on a PC | `luckfox/push-update.sh` (adb) |
+| | Mini A | Mini B | Pro / Max |
+|---|---|---|---|
+| SDK board (`./build.sh lunch`) | `RV1103_Luckfox_Pico_Mini`, SD card | `RV1103_Luckfox_Pico_Mini`, SPI_NAND | `RV1106_Luckfox_Pico_Pro_Max`, SPI_NAND |
+| Overlay | `luckfox/mkoverlay.sh` (`BOARD=mini`) | `BOARD=mini-b luckfox/mkoverlay.sh` | `BOARD=pro luckfox/mkoverlay.sh` |
+| System | TF card | onboard 128 MB SPI NAND (ubifs): rootfs 106 MB, userdata 16 MB | onboard 256 MB SPI NAND (ubifs) |
+| Recordings | TF card partition `dvr`, formatted on first boot | TF card in the slot, ext4, **never formatted automatically**: `fpv dvr format --yes` or the configurator's *Format card* button | same as Mini B |
+| CMA | 24M of 64 MB | 24M of 64 MB | 48M of 128 MB |
+| Image | `output/image/sd_update.img` | `output/image/update.img` | `output/image/update.img` |
+| Update without reflashing | edit the card on a PC | `luckfox/push-update.sh` (adb) | `luckfox/push-update.sh` (adb) |
+
+**Mini B boot order:** a bootable TF card in the slot takes priority over the NAND. The Mini A card image therefore also runs on a Mini B; for recordings on a NAND-installed Mini B use a card with no system on it.
 
 SDK changes for the Pro (DTS: `luckfox/sdk-patches/0002`, section 2.1):
 
@@ -273,10 +275,10 @@ DRONE_KEY=... BOARD=pro luckfox/mkoverlay.sh
 cd ../luckfox-pico && ./build.sh                        # -> output/image/update.img
 ```
 
-Flash (first time): Windows, Luckfox **SocToolKit**: hold BOOT while plugging USB (maskrom), choose RV1106, load `update.img`, download. Linux alternative: `tools/linux/Linux_Upgrade_Tool` (`upgrade_tool uf update.img`, needs root and its udev rules).
+Flash (first time): Windows, Luckfox **SocToolKit**: hold BOOT while plugging USB (maskrom), choose RV1106 (Pro) or RV1103 (Mini B), load `update.img`, download. Linux alternative: `tools/linux/Linux_Upgrade_Tool` (`upgrade_tool uf update.img`, needs root and its udev rules).
 
 Later updates: `make && luckfox/push-update.sh`, then reboot. Settings and the key stay.
 
-TF card: put it in **before power-on** (the SDK's sdmmc node is non-removable, a card inserted later is not seen). A new card is FAT32: `fpv dvr status` says `unformatted` until `fpv dvr format --yes`. The card the system boots from is never picked (on the Mini only its `dvr` partition is).
+TF card: put it in **before power-on** (the SDK's sdmmc node is non-removable, a card inserted later is not seen; the Mini B's device tree has the same `non-removable`, not yet verified on the board). A new card is FAT32: `fpv dvr status` says `unformatted` until `fpv dvr format --yes`. The card the system boots from is never picked (on the Mini only its `dvr` partition is).
 
 To check on the first boot: BOOT button on SARADC channel 0 like the Mini (`cat /sys/bus/iio/devices/iio:device0/in_voltage0_raw`: ~1023 released, ~10 pressed); `fpv status` shows `board: Luckfox Pico Pro Max`.

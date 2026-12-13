@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for fpvd against the real files/fpv on a scratch FPV_ROOT.
 
+The reply cache's 30 s lifetime (CACHE_TTL_MS) is not waited for here.
+
     python3 -I test/test_fpvd.py build-host/fpvd files/fpv
 """
 import json
@@ -112,6 +114,32 @@ def main():
         r, _, _ = request(s, "d2", "dvr delete ../../etc/rkfpv.conf")
         check("dvr path delete rejected", r and r["ok"] is False, r)
 
+        # a reused id with another command is a new request, not a cache hit
+        n = runs()
+        r, _, _ = request(s, "w1", "get bitrate")
+        check("same id, other command: runs", r and r.get("values") == {"bitrate": "4200"} and runs() == n + 1,
+              (r, runs() - n))
+
+        # long values and paths: the web page's OSD tab and IQ switch
+        layout = ("mode:1:30:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,"
+                  "mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500")
+        check("layout is longer than the old 64-char limit", len(layout) > 150)
+        r, _, _ = request(s, "o1", f"set osd_layout {layout}")
+        check("set osd_layout (long value)", r and r["ok"], r)
+        r, _, _ = request(s, "o2", "get osd_layout")
+        check("osd_layout written", r and r["values"] == {"osd_layout": layout}, r)
+        r, _, _ = request(s, "q1", "set iq_dir /userdata/iq")
+        check("set iq_dir to a path", r and r["ok"], r)
+        r, _, _ = request(s, "q2", "get iq_dir")
+        check("iq_dir written", r and r["values"] == {"iq_dir": "/userdata/iq"}, r)
+        r, _, _ = request(s, "q3", "set iq_dir /oem/usr/share/iqfiles")
+        check("set iq_dir back to stock", r and r["ok"], r)
+        n = runs()
+        r, _, _ = request(s, "b1", "blackbox selftest")
+        check("blackbox selftest refused", r and r["ok"] is False and "not allowed" in r["error"] and runs() == n, r)
+        r, _, _ = request(s, "j1", "dvr --json format --yes")
+        check("client's own --json refused", r and r["ok"] is False and runs() == n, r)
+
         r, _, _ = request(s, "e1", "set bitrate 999999")
         check("fpv error passed through", r and r["ok"] is False and "range" in r["error"], r)
         r, _, _ = request(s, "h1", "hotspot status")
@@ -145,10 +173,17 @@ def main():
         check("radio: get", r and r["values"] == {"txpower_8812cu": "30"}, r)
         r, _, _ = radio("r4", "schema")
         check("radio: multi-chunk reply", r and r["ok"] and len(r["params"]) >= 20)
+        for i, cmd in enumerate(["dvr status", "dvr list", "dvr", "iq status", "iq list", "blackbox status",
+                                 "blackbox", "version", "log fpv 5"]):
+            r, _, _ = radio(f"ra{i}", cmd)
+            check(f"radio: allowed {cmd}", r and "radio" not in r.get("error", ""), r)
         n = runs()
-        for i, cmd in enumerate(["mode debug", "hotspot on", "reset", "preview on", "plugins list"]):
+        for i, cmd in enumerate(["mode debug", "hotspot on", "reset", "preview on", "plugins list",
+                                 "dvr format --yes", "dvr delete rec_0001_00.mp4", "dvr delete-all",
+                                 "dvr device", "iq install a.json 0123", "iq rollback a.json", "iq copy-stock",
+                                 "iq history", "blackbox selftest", "hotspot status", "dvr --json format"]):
             r, _, _ = radio(f"rb{i}", cmd)
-            check(f"radio: refused {cmd.split()[0]}", r and r["ok"] is False and "radio" in r["error"], r)
+            check(f"radio: refused {cmd}", r and r["ok"] is False and "radio" in r["error"], r)
         check("radio: refused commands never ran fpv", runs() == n)
         r, _, _ = request(s, "rb0", "hotspot status")
         check("same id on the USB socket is a separate request",

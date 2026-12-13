@@ -6,7 +6,8 @@
 
 What the site needs beyond a plain copy of web/:
   presets.json   configurator/presets/*.json as one file (what /api/presets serves locally)
-  board-files/   the board scripts "Install / update on board" pushes over USB
+  board-files/   the board scripts "Install / update on board" pushes over USB, and
+                 version.json: the firmware version they come from
   sw.js          a cache name per version and the full list of site files (offline use)
   index.html     ?v=<version> on style.css / app.js, so a new deploy is never mixed
                  with files the browser cached from the last one
@@ -33,6 +34,19 @@ def version():
         return subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short=12", "HEAD"], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         return "dev"
+
+
+def files_version():
+    """What luckfox/version.sh calls the firmware version, for the board scripts in board-files/."""
+    def git(*args):
+        try:
+            return subprocess.check_output(["git", "-C", REPO] + list(args), text=True,
+                                           stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+    commit = git("rev-parse", "--short=9", "HEAD")
+    ver = os.environ.get("RKFPV_VERSION") or git("describe", "--tags", "--always", "--dirty", "--abbrev=9")
+    return {"version": ver or "unknown", "commit": commit or "unknown"}
 
 
 def main():
@@ -70,6 +84,11 @@ def main():
             data = fh.read().replace(b"\r\n", b"\n")      # LF: the board's shell chokes on CR
         with open(os.path.join(out, "board-files", os.path.basename(rel)), "wb") as fh:
             fh.write(data)
+
+    if not a.board:
+        # "Install / update on board" compares this with the board's `fpv version`
+        with open(os.path.join(out, "board-files", "version.json"), "w") as fh:
+            json.dump(files_version(), fh)
 
     files = ["./"]
     for root, _, names in os.walk(out):
