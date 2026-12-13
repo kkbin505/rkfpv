@@ -240,6 +240,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log
 	test/test_plugins.sh > build-host/plugins.log || { cat build-host/plugins.log; exit 1; }; grep "all passed" build-host/plugins.log
 	python3 -I test/test_preview_relay.py > build-host/t8.log 2>&1 || { cat build-host/t8.log; exit 1; }; tail -1 build-host/t8.log
+	python3 -I test/test_rkfpvconf.py > build-host/t9.log 2>&1 || { cat build-host/t9.log; exit 1; }; tail -1 build-host/t9.log
 
 clean:
 	rm -rf build build-host

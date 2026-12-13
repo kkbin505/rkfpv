@@ -56,6 +56,18 @@ const char *fpvcmd_check(char **args, int nargs)
 	return NULL;
 }
 
+int fpvcmd_cable_only(char **args, int nargs)
+{
+	return nargs >= 2 && ((!strcmp(args[0], "dvr") && !strcmp(args[1], "format")) ||
+			      (!strcmp(args[0], "mode") && !strcmp(args[1], "fpv")));
+}
+
+int fpvcmd_cable_iface(const char *ifname)
+{
+	return ifname && (!strncmp(ifname, "usb", 3) || !strncmp(ifname, "rndis", 5) ||
+			  !strcmp(ifname, "lo"));
+}
+
 /* values are numbers, key names, 1280x720, true/false, auto, osd_layout
  * (name:on:x:y,...), iq_dir paths: nothing a shell or fpv's own parsing
  * could misread. No blanks, quotes, $, `, ;, |, &, <, >, \, control
