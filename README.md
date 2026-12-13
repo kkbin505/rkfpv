@@ -91,7 +91,7 @@ fpv reset                       # 恢复出厂设置
 
 加 `--json` 输出机器可读格式。新增参数只要在 `files/fpv` 的参数表里加一行。
 
-**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。现在可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），以后走 wfb 隧道（见 issue #1），不用 UART 也不占 USB 口。
+**fpvd（UDP 命令服务）**：板子开机就在 UDP 7000 端口运行 `fpvd`（`src/fpvd.c`），只执行 `fpv` 的子命令（get/set/schema/status/log/restart/mode/reset/dvr/preview/hotspot/iq/blackbox/plugins，列表在 `src/fpvcmd.c`，和 dvrhttpd 共用），不给 shell，参数只允许安全字符。可以走 USB 线上的网卡（板子 10.0.0.1，电脑用 DHCP 自动拿地址），也可以在 FPV 模式下直接走 wfb-ng 无线链路（见下面“地面站：通过无线链路改设置”），不用 UART 也不占 USB 口。
 
 协议很简单，按无线丢包设计：请求 `FPV1 <id> <命令> [参数…]`；回复按 1200 字节分片，每片格式 `FPV1 <id> <序号>/<总数>\n<JSON 片段>`。丢包时客户端用**同一个 id** 重发，fpvd 直接返回缓存的结果，不会重复执行（比如 restart 不会跑两次）。
 
@@ -106,6 +106,34 @@ python3 configurator/rkfpvconf.py
 **插上线就能用**：板子不接 WiFi 网卡、USB 线插电脑，浏览器打开 **http://10.0.0.1/**。板子自己提供配置网页（设置、实时画面、录像），电脑自动拿到地址，不用装驱动、不用上网，也不用关 adb。详见 `configurator/README.md` 的“板子自带的网页”。
 
 **网页版（手机不用装 App）**：同一套界面发布在 https://kkbin505.github.io/rkfpv/ 。手机连上板子的 WiFi 热点（见下面），用 Chrome 打开就能改设置、看实时画面、下载录像，竖屏布局。详见 `configurator/README.md` 的“网页版”。
+
+### 地面站：通过无线链路改设置
+
+FPV 模式下板子唯一的 USB 口接着 WiFi 网卡，不能插电脑。地面站可以直接通过 wfb-ng 链路发 `fpv` 命令，不需要 IP 隧道：
+
+```
+gs/fpv_air.py → wfb_tx -p 145 ══无线══▶ wfb_rx -p 145 → fpvd（127.0.0.1:7003）
+gs/fpv_air.py ← udp 7002 ← wfb_rx -p 17 ◀══无线══ wfb_tx -p 17 ← fpvd 回复（7004）
+```
+
+```sh
+sudo gs/gs_start.sh [信道]           # 地面站网卡进 monitor 模式，启动 wfb_rx（8812AU / 8812CU 都行）
+sudo gs/gs_remote.sh                # 再启动命令通道：wfb_tx -p 145 + wfb_rx -p 17
+gs/fpv_air.py status                # 任意 fpv 命令，返回 JSON
+gs/fpv_air.py set bitrate 4000
+gs/txsweep.py                       # 发射功率扫描：逐级测 RSSI，找上限和发热衰减，结束后恢复原值
+sudo gs/gs_remote.sh stop
+```
+
+- 板子端由 `remote_enabled` 控制（`wfb.yaml`，默认开），`wfb.sh` 启动 `wfb_rx -p 145` / `wfb_tx -p 17`，fpvd 用 `-r 7003:127.0.0.1:7004` 接收。
+- 用链路的密钥加密；地面站这边的入口是抽象 unix socket，只有本机程序能发命令。
+- 从无线过来的请求只接受 get、set、schema、status、log、restart、dvr、iq、blackbox；`mode`、`hotspot`、`reset`、`preview`、`plugins` 一律拒绝，因为它们会断开链路，改错就连不回来。
+- 改信道、link_id 这类 link 设置同样要小心：地面站也要跟着改，否则会断链。
+- 地面站网卡要能注入：svpcom 驱动的 8812AU 可以；kernel 自带 rtw88 驱动的 8812CU 用之前先确认。详见 `docs/build-steps.md` 第 10 节。
+
+### 发射功率
+
+`txpower_8812au` / `txpower_8812cu` / `txpower_8812eu` 分别对应插着的网卡，FPV 运行时立即生效。默认 `auto`：8812AU 为 55（功率索引，每级约 0.5 dB，63 不加散热会过热），8812CU 和 8812EU 为 40（= 20 dBm）。功率越高电流越大，参考下面“供电”；发射功率是否合规请按当地法规自行确认。
 
 直接改文件也可以：
 
