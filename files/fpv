@@ -737,6 +737,8 @@ cmd_status() {
 	running bblog && bbst=$(bb_field state)
 	plug=$(sed -n 's/^plugins=\([0-9]*\) started=\([0-9]*\).*/\2\/\1/p' "$PLUGIN_STATUS" 2>/dev/null)
 	ver=$(version_field version)
+	# radio restarts by S99fpv's link supervisor (card dropped off USB, ...)
+	lrs=$(cat "$R/tmp/link_restarts" 2>/dev/null); lrs=${lrs:-0}
 
 	if [ "$JSON" = 1 ]; then
 		printf '{"ok":true,"version":"%s","mode":"%s","override":"%s","usb_role":"%s",' "$(jesc "${ver:-unknown}")" "$mode" "$override" "$role"
@@ -746,14 +748,15 @@ cmd_status() {
 		printf '"txpower_key":"%s","txpower":"%s","txpower_iw_dbm":"%s",' "$txk" "$txl" "$txiw"
 		printf '"mem_avail_kb":"%s","temp_c":"%s","uptime_s":"%s",' "$mem" "$temp" "$up"
 		printf '"pool_mb":"%s","pool_needed_mb":"%s","pool_note":"%s",' "$prun" "$pneed" "$(jesc "$pnote")"
-		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
-			"$(jesc "$board")" "$bbst" "$plug"
+		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s","link_restarts":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
+			"$(jesc "$board")" "$bbst" "$plug" "$lrs"
 	else
 		echo "version:   ${ver:-unknown}"
 		[ -n "$board" ] && echo "board:     $board"
 		echo "mode:      $mode (boot override: $override, usb role: ${role:-?})"
 		echo "rkfpv:     ${pid_rk:-not running}  ${stats:+| $stats}"
 		echo "wfb_tx:    ${pid_tx:-not running}  ${radio:+| $radio}${fec:+| $fec}"
+		[ "$lrs" != 0 ] && echo "link:      radio restarted $lrs times since boot (fpv log fpv)"
 		echo "adapter:   ${drv:-none loaded}${txk:+  | $txk = $txl (driver reports ${txiw:-?} dBm)}"
 		echo "memory:    ${mem:-?} kB available"
 		[ -n "$prun" ] && echo "pool:      ${prun} MB reserved for video, ${pneed} MB needed${pnote:+ | $pnote}"

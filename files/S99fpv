@@ -399,6 +399,83 @@ debug_fallback() {
 	usb_net_start
 }
 
+# ---- link supervisor ------------------------------------------------------
+# A WiFi card that drops off USB for a moment (a loose plug, a supply dip:
+# kernel "urb.status(-71)", "USB disconnect") comes back as a new wlan0 in
+# managed mode, and the video wfb_tx has died with the old one: without
+# this the video stays off until the next power cycle. In FPV mode only,
+# every 0.5 s: wlan0 is there, in monitor mode (type 803), the one wfb.sh
+# started on (ifindex) and the video wfb_tx runs. Two failed checks in a
+# row -> wfb.sh start again (monitor mode, channel, TX power, all wfb_tx/rx,
+# mavbridge); while the card is away that waits up to 10 s for it and the
+# next try follows 1 s later (5 s after 5 failed tries). rkfpv keeps
+# running and recording throughout.
+LINK_SUP_PIDFILE=/var/run/link-sup.pid
+
+link_sup_pid() {
+	[ -f "$LINK_SUP_PIDFILE" ] || return 0
+	p=$(cat "$LINK_SUP_PIDFILE" 2>/dev/null)
+	case "$p" in ''|*[!0-9]*) return 0 ;; esac
+	tr '\000' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'S99fpv link-supervise' && echo "$p"
+}
+
+link_watch_start() {
+	[ -n "$(link_sup_pid)" ] && return 0
+	rm -f "$LINK_SUP_PIDFILE"
+	start-stop-daemon -S -b -m -p "$LINK_SUP_PIDFILE" -x /bin/sh -- /etc/init.d/S99fpv link-supervise
+}
+
+link_watch_stop() {
+	p=$(link_sup_pid)
+	[ -n "$p" ] && kill "$p" 2>/dev/null
+	rm -f "$LINK_SUP_PIDFILE"
+}
+
+# 0 = the link looks right (or wfb.sh is busy with it); else $why says what
+link_ok() {
+	# wfb.sh start/stop at work (also `fpv restart link`): not now, unless
+	# the lock is left over from a wfb.sh that is gone
+	if [ -d /var/run/wfb.lock ]; then
+		{ read -r lp < /var/run/wfb.lock/pid; } 2>/dev/null || return 0
+		[ -n "$lp" ] && kill -0 "$lp" 2>/dev/null && return 0
+	fi
+	d=/sys/class/net/wlan0
+	t=; ix=; want=; vp=
+	{ read -r t < "$d/type"; } 2>/dev/null
+	if [ -z "$t" ]; then why="WiFi card gone from USB"; return 1; fi
+	{ read -r ix < "$d/ifindex"; read -r want < /var/run/wfb_ifindex; } 2>/dev/null
+	if [ -n "$want" ] && [ "$ix" != "$want" ]; then why="WiFi card came back on USB as a new wlan0"; return 1; fi
+	if [ "$t" != 803 ]; then why="wlan0 not in monitor mode"; return 1; fi
+	{ read -r vp < /var/run/wfb_video.pid; } 2>/dev/null
+	if [ -z "$vp" ] || ! alive "$vp"; then why="video wfb_tx not running"; return 1; fi
+	return 0
+}
+
+link_supervise() {
+	bad=0; tries=0; restarts=0
+	while :; do
+		usleep 500000
+		m=
+		{ read -r m < "$MODE_STATUS"; } 2>/dev/null
+		if [ "$m" != fpv ]; then bad=0; tries=0; continue; fi
+		if link_ok; then bad=0; tries=0; continue; fi
+		bad=$((bad + 1))
+		[ $bad -ge 2 ] || continue
+		[ $tries -eq 0 ] && log "link: $why: restarting the radio"
+		tries=$((tries + 1))
+		if /usr/bin/wfb.sh start > /dev/null 2>&1; then
+			restarts=$((restarts + 1))
+			echo "$restarts" > /tmp/link_restarts
+			log "link: radio running again (try $tries, restart $restarts since boot)"
+			bad=0; tries=0
+		else
+			[ $tries -eq 1 ] || [ $((tries % 10)) -eq 0 ] &&
+				log "link: radio restart failed (try $tries), trying again"
+			[ $tries -lt 5 ] && sleep 1 || sleep 5
+		fi
+	done
+}
+
 # wfb.sh start, else debug_fallback; 0 = the link runs
 link_up() {
 	/usr/bin/wfb.sh start && return 0
@@ -426,6 +503,7 @@ hotspot_restore() {
 	if link_up; then
 		start_video
 		set_mode fpv
+		link_watch_start
 	fi
 }
 
@@ -517,6 +595,7 @@ hotspot_off() {
 	if link_up; then
 		start_video
 		set_mode fpv
+		link_watch_start
 	fi
 }
 
@@ -630,6 +709,7 @@ start() {
 	link_up || return 0
 	start_video
 	set_mode fpv
+	link_watch_start
 }
 
 # ---- wired preview ------------------------------------------------------
@@ -659,6 +739,7 @@ preview_off() {
 }
 
 stop() {
+	link_watch_stop
 	usb_net_stop
 	hotspot_stop_services
 	stop_video                      # rkfpv closes the current recording
@@ -680,6 +761,7 @@ case "$1" in
 	restart-video) log "restart: video"; stop_video; start_video ;;
 	blackbox-start) start_blackbox ;;
 	video-supervise) shift; video_supervise "$@" ;;
+	link-supervise) link_supervise ;;
 	restart-link|restart-all)
 		# preview on a PC or over the hotspot: no link (in hotspot mode the
 		# card is the access point), only the video restarts
