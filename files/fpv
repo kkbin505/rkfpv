@@ -96,7 +96,7 @@ pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC gro
 video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,custom||720p30|video|Camera|Resolution and frame rate. 720p30, 1080p30, 1296p30: full sensor, up to 30 fps; 648p60: 1152x648 at 60 fps from the 2x2-binned sensor mode (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC); custom: size, fps and sensor set one by one
 mirror|rkfpv||bool|0|1|0|video|Camera|Mirror left-right
 flip|rkfpv||bool|0|1|0|video|Camera|Flip upside down (mirror + flip = rotate 180, for a camera mounted upside down)
-mem_pool|rkfpv||enum|auto,24||auto|boot|Advanced|Video memory pool (Pico Mini on an SD card). auto = sized to the video mode at the next boot, the rest goes to Linux (648p60: 8 MB, 720p30: 14, 1080p30: 20, 1296p30: 24); 24 = fixed 24 MB as before. A bigger mode than the running pool needs a power cycle; until then the video runs the largest mode that fits
+mem_pool|rkfpv||enum|auto,24||auto|boot|Advanced|Video memory pool (Pico Mini on an SD card). auto = sized to the video mode at the next boot, the rest goes to Linux (648p60: 9 MB, 720p30: 15, 1080p30: 20, 1296p30: 24); 24 = fixed 24 MB as before. A bigger mode than the running pool needs a power cycle; until then the video runs the largest mode that fits
 frame_tap|rkfpv||bool|0|1|0|video|Camera|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
 frame_tap_fps|rkfpv||int|1|30|10|video|Camera|Frame tap: pictures per second
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Camera|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)
@@ -233,7 +233,8 @@ video_mode_of() {	# <sensor> <size> <fps> -> mode, or custom
 # bootenv); memory in it is lost to Linux even when unused. Measured use
 # (alpha-rc2, Pico Mini): 648p60 6.0 MB (+1.1 with frame_tap), 720p30 10.8
 # (12.1), 1080p30 17.3, 1296p30 22.5, a second DVR encoder at 1080p 22.8;
-# recording the link stream takes none. Sizes below keep about 2 MB spare.
+# recording the link stream takes none. Sizes below keep about 2 MB spare
+# (648p60 and 720p30 about 3 MB: one extra MB to be safe).
 POOL_MAX=24
 BOOTENV=${FPV_BOOTENV:-bootenv}
 POOL_BACKUP=$R/userdata/bootenv.bak
@@ -242,14 +243,14 @@ pool_needed() {	# MB for the saved settings
 	sen=$(get_value sensor); sz=$(get_value size); tap=$(get_value frame_tap)
 	if [ "$sen" = 1152x648 ]; then
 		# binned mode: the second DVR encoder is not used here
-		[ "$tap" = 1 ] && echo 10 || echo 8
+		[ "$tap" = 1 ] && echo 11 || echo 9
 		return
 	fi
 	if [ "$(get_value dvr)" = 1 ] && [ "$(get_value dvr_size)" != link ]; then
 		echo $POOL_MAX; return
 	fi
 	case "$sz" in
-		1280x720) echo 14 ;;
+		1280x720) echo 15 ;;
 		1920x1080) [ "$tap" = 1 ] && echo 22 || echo 20 ;;
 		*) echo $POOL_MAX ;;
 	esac
@@ -282,7 +283,7 @@ pool_sync() {
 pool_fallback() {
 	run=$(pool_running); need=$(pool_needed)
 	[ -n "$run" ] && [ "$need" -gt "$run" ] || return 0
-	for m in 1080p30:20 720p30:14 648p60:8; do
+	for m in 1080p30:20 720p30:15 648p60:9; do
 		[ "${m#*:}" -le "$run" ] || continue
 		set -- $(video_mode_keys "${m%:*}")
 		echo "-s sensor=$2 -s size=$4 -s fps=$6 -s frame_tap=0 -s dvr_size=link"

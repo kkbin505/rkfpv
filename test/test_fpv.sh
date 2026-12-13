@@ -514,32 +514,32 @@ if [ -x "$BE" ]; then
 	envv() { "$BE" -f "$T/env.img" get-arg rk_dma_heap_cma; }
 	pj() { pf pool status --json | python3 -c "import json,sys; print(json.load(sys.stdin)['$1'])"; }
 	check "mem_pool default auto" "mem_pool = auto" "$(pf get mem_pool)"
-	check "720p30 needs 14 MB" "14" "$(pj needed_mb)"
+	check "720p30 needs 15 MB" "15" "$(pj needed_mb)"
 	r=$(pf set video_mode 648p60 --json)
-	check "648p60: boot env 8M" "8M" "$(envv)"
-	check "648p60 on a 24M boot: reboot frees 16 MB" "True" "$(echo "$r" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["reboot_needed"] and "give 16 MB more RAM" in d["warning"])')"
+	check "648p60: boot env 9M" "9M" "$(envv)"
+	check "648p60 on a 24M boot: reboot frees 15 MB" "True" "$(echo "$r" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["reboot_needed"] and "give 15 MB more RAM" in d["warning"])')"
 	[ -s "$T/root/userdata/bootenv.bak" ] && ok "old env saved before writing" || bad "no bootenv.bak"
 	check "648p60 fits a 24M boot: no fallback" "" "$(pf pool fallback)"
-	cmdline 8M
+	cmdline 9M
 	r=$(pf set video_mode 1296p30 2>&1)
 	check "1296p30: boot env 24M" "24M" "$(envv)"
-	case "$r" in *"needs 24 MB"*"power-cycle to use it"*"648p60"*) ok "1296p30 on an 8M boot: power-cycle note" ;; *) bad "1296p30 note: $r" ;; esac
-	check "1296p30 on an 8M boot: runs 648p60" "-s sensor=1152x648 -s size=1152x648 -s fps=60 -s frame_tap=0 -s dvr_size=link|648p60" "$(pf pool fallback | tr '\n' '|' | sed 's/|$//')"
-	cmdline 14M
+	case "$r" in *"needs 24 MB"*"power-cycle to use it"*"648p60"*) ok "1296p30 on a 9M boot: power-cycle note" ;; *) bad "1296p30 note: $r" ;; esac
+	check "1296p30 on a 9M boot: runs 648p60" "-s sensor=1152x648 -s size=1152x648 -s fps=60 -s frame_tap=0 -s dvr_size=link|648p60" "$(pf pool fallback | tr '\n' '|' | sed 's/|$//')"
+	cmdline 15M
 	pf set video_mode 1080p30 > /dev/null
-	check "1080p30 on a 14M boot: runs 720p30" "720p30" "$(pf pool fallback | sed -n 2p)"
+	check "1080p30 on a 15M boot: runs 720p30" "720p30" "$(pf pool fallback | sed -n 2p)"
 	check "1080p30: boot env 20M" "20M" "$(envv)"
 	pf set video_mode 648p60 frame_tap 1 > /dev/null
-	check "648p60 + frame tap: 10M" "10M" "$(envv)"
+	check "648p60 + frame tap: 11M" "11M" "$(envv)"
 	pf set video_mode 720p30 frame_tap 0 dvr 1 dvr_size 1920x1080 > /dev/null
 	check "720p30 + second DVR encoder: 24M" "24M" "$(envv)"
 	pf set dvr_size link > /dev/null
-	check "back to link DVR: 14M" "14M" "$(envv)"
+	check "back to link DVR: 15M" "15M" "$(envv)"
 	pf set mem_pool 24 > /dev/null
 	check "mem_pool 24: fixed 24M" "24M" "$(envv)"
-	check "mem_pool 24: needed still 14" "14" "$(pj needed_mb)"
+	check "mem_pool 24: needed still 15" "15" "$(pj needed_mb)"
 	pf set mem_pool auto > /dev/null
-	check "mem_pool auto again: 14M" "14M" "$(envv)"
+	check "mem_pool auto again: 15M" "15M" "$(envv)"
 	pf set mem_pool 12 > /dev/null 2>&1 && bad "mem_pool 12 refused" || ok "mem_pool 12 refused"
 	# no changeable env (Pico Pro, or tests without FPV_ENV_FILE): set still works
 	r=$(fpv set video_mode 648p60 2>&1) && ok "set without a boot env works" || bad "set without a boot env: $r"

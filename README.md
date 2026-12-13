@@ -184,8 +184,8 @@ rkfpv 退出、或者 3 秒没有出帧时，S99fpv 会自动重启它（退出�
 
 | video_mode | 预留 | 实测用量 |
 |---|---|---|
-| 648p60 | 8 MB（开 frame_tap 10 MB） | 6.0 MB |
-| 720p30 | 14 MB | 10.8 MB |
+| 648p60 | 9 MB（开 frame_tap 11 MB） | 6.0 MB |
+| 720p30 | 15 MB | 10.8 MB |
 | 1080p30 | 20 MB（开 frame_tap 22 MB） | 17.3 MB |
 | 1296p30，或 DVR 第二路编码 | 24 MB | 22.5 MB |
 
