@@ -5,6 +5,7 @@
     python3 website/build.py                 # -> website/dist/
     python3 website/build.py --out DIR       # somewhere else
     python3 website/build.py --drafts        # also build posts marked draft: true
+    python3 website/build.py --base /rkfpv/preview   # site served from a sub-path
     python3 -m http.server -d website/dist   # look at it on http://localhost:8000
 
 Layout:
@@ -147,10 +148,21 @@ def rss(site, posts):
             + "".join(items) + "</channel></rss>\n")
 
 
+def prefix_links(out, base):
+    """Site-root links (href="/...", src="/...") -> base + link, for hosting under a sub-path."""
+    for root, _, files in os.walk(out):
+        for f in files:
+            if f.endswith(".html"):
+                path = os.path.join(root, f)
+                text = re.sub(r'((?:href|src)=")/(?!/)', lambda m: m.group(1) + base + "/", read(path))
+                write(path, text)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "dist"))
     ap.add_argument("--drafts", action="store_true")
+    ap.add_argument("--base", default="", help="serve from a sub-path, e.g. /rkfpv/preview (default: domain root)")
     args = ap.parse_args()
     out = os.path.abspath(args.out)
 
@@ -217,6 +229,8 @@ def main():
           + "".join(f'<url><loc>{site["url"].rstrip("/")}{u}</loc></url>' for u in urls) + "</urlset>\n")
     write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {site["url"].rstrip("/")}/sitemap.xml\n')
 
+    if args.base:
+        prefix_links(out, "/" + args.base.strip("/"))
     print(f"built {len(posts)} post(s) -> {out}")
 
 
