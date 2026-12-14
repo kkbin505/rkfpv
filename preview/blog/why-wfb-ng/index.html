@@ -1,18 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>去掉 majestic 之后，为什么还留着 wfb-ng · rkfpv</title>
-<meta name="description" content="画面怎么来和数据怎么飞过去是两回事。普通 WiFi 做不到、wfb-ng 能做到的六件事。">
+<title>Why rkfpv kept wfb-ng after dropping majestic · rkfpv</title>
+<meta name="description" content="Where the picture comes from and how the data gets across are two different jobs. Six things wfb-ng does that ordinary Wi-Fi can&#x27;t.">
 <meta name="theme-color" content="#f54700">
 <link rel="canonical" href="https://example.com/blog/why-wfb-ng/">
+<link rel="alternate" hreflang="en" href="https://example.com/blog/why-wfb-ng/">
+<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/blog/why-wfb-ng/">
 <meta property="og:type" content="article">
-<meta property="og:title" content="去掉 majestic 之后，为什么还留着 wfb-ng · rkfpv">
-<meta property="og:description" content="画面怎么来和数据怎么飞过去是两回事。普通 WiFi 做不到、wfb-ng 能做到的六件事。">
+<meta property="og:title" content="Why rkfpv kept wfb-ng after dropping majestic · rkfpv">
+<meta property="og:description" content="Where the picture comes from and how the data gets across are two different jobs. Six things wfb-ng does that ordinary Wi-Fi can&#x27;t.">
 <meta property="og:url" content="https://example.com/blog/why-wfb-ng/">
 <link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
-<link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/rkfpv/preview/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv Blog" href="/rkfpv/preview/feed.xml">
 <link rel="stylesheet" href="/rkfpv/preview/style.css">
 </head>
 <body>
@@ -20,48 +22,49 @@
   <div class="wrap bar">
     <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
     <input type="checkbox" id="menu" hidden>
-    <label for="menu" class="menu-btn" aria-label="菜单"><span></span></label>
+    <label for="menu" class="menu-btn" aria-label="Menu"><span></span></label>
     <nav class="main-nav">
-      <a href="/rkfpv/preview/">产品</a>
-      <a href="/rkfpv/preview/blog/" aria-current="page">技术博客</a>
-      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
-      <a href="/rkfpv/preview/contact/">联系</a>
-      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+      <a href="/rkfpv/preview/">Product</a>
+      <a href="/rkfpv/preview/blog/" aria-current="page">Blog</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a class="lang" href="/rkfpv/preview/zh/blog/why-wfb-ng/" hreflang="zh-CN">中文</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
     </nav>
   </div>
 </header>
 <main>
 <article class="post">
   <header class="wrap narrow post-head">
-    <a class="back" href="/rkfpv/preview/blog/">← 技术博客</a>
-    <h1>去掉 majestic 之后，为什么还留着 wfb-ng</h1>
-    <div class="post-meta"><time datetime="2026-12-12">2026-12-12</time><span class="tag">无线链路</span></div>
+    <a class="back" href="/rkfpv/preview/blog/">← Blog</a>
+    <h1>Why rkfpv kept wfb-ng after dropping majestic</h1>
+    <div class="post-meta"><time datetime="2026-12-12">2026-12-12</time><span class="tag">Radio link</span></div>
   </header>
   <div class="wrap narrow prose">
-<p>wfb-ng 负责“数据怎么飞过去”，和推流程序负责的“画面怎么来”是两回事，两者只靠 UDP 5600 交接。所以换掉 majestic 时，wfb-ng 原样保留。</p>
-<h2 id="wifi-wfb-ng">普通 WiFi 做不到、wfb-ng 能做到的</h2>
+<p>wfb-ng handles "how the data gets across"; the streamer handles "where the picture comes from". The two meet only at UDP 5600. So when majestic went, wfb-ng stayed exactly as it was.</p>
+<h2 id="what-wfb-ng-does-that-ordinary-wi-fi-cant">What wfb-ng does that ordinary Wi-Fi can't</h2>
 <ol>
-<li><strong>不用连接，直接广播</strong>：monitor 模式注入原始 802.11 包，没有关联过程。飞远了只会花屏，不会断开重连。</li>
-<li><strong>没有 ACK、没有重传</strong>：靠 FEC 补丢包。<code>fec 8/12</code> 就是每 8 个数据包加 4 个冗余包，12 个里丢任意 4 个都能恢复。</li>
-<li><strong>速率固定</strong>：MCS 由自己定，不会被驱动的速率自适应乱调。</li>
-<li><strong>加密和认证</strong>：<code>drone.key</code> / <code>gs.key</code>。</li>
-<li><strong>多路复用</strong>：视频、MAVLink 下行和上行、隧道共用一块网卡。</li>
-<li><strong>地面分集</strong>：地面站可以插多块网卡同时收。</li>
+<li><strong>Broadcast, no connection</strong>: raw 802.11 frames injected in monitor mode, with no association. At long range the picture breaks up; it never disconnects and reconnects.</li>
+<li><strong>No ACKs, no retransmits</strong>: FEC covers lost packets. <code>fec 8/12</code> adds 4 redundant packets to every 8 data packets; any 4 of the 12 can be lost and recovered.</li>
+<li><strong>Fixed rate</strong>: you pick the MCS; the driver's rate adaptation can't change it.</li>
+<li><strong>Encryption and authentication</strong>: <code>drone.key</code> / <code>gs.key</code>.</li>
+<li><strong>Multiplexing</strong>: video, MAVLink down and up, and a tunnel share one card.</li>
+<li><strong>Ground diversity</strong>: the ground station can receive on several cards at once.</li>
 </ol>
-<h2 id="_1">顺便解决的：空中改设置</h2>
-<p>MAVLink 通路不是 IP 网络，SSH 走不了。rkfpv 的做法是不用隧道，直接在 wfb-ng 上开一对端口传 <code>fpv</code> 命令：地面站发命令，板子上的 fpvd 收到后执行并回复。</p>
-<p>从无线过来的请求只接受 get、set、status、log 这类安全的命令；会断开链路的操作（切模式、开热点、恢复出厂）一律拒绝。</p>
-<p>改参数的生效方式：</p>
+<h2 id="a-bonus-changing-settings-in-the-air">A bonus: changing settings in the air</h2>
+<p>The MAVLink path isn't an IP network, so SSH can't use it. rkfpv skips the tunnel and opens a pair of ports on wfb-ng for <code>fpv</code> commands: the ground station sends a command, and fpvd on the board runs it and replies.</p>
+<p>Over the air only safe commands like get, set, status and log are accepted. Anything that would drop the link (switching mode, starting the hotspot, factory reset) is refused.</p>
+<p>How changes take effect:</p>
 <ul>
-<li>码率 / GOP：<code>fpv set</code>，立刻生效</li>
-<li>分辨率 / 帧率：<code>fpv restart video</code></li>
-<li>无线参数：<code>fpv restart link</code>，链路会断 1–2 秒</li>
+<li>Bitrate / GOP: <code>fpv set</code>, immediately</li>
+<li>Resolution / frame rate: <code>fpv restart video</code></li>
+<li>Radio settings: <code>fpv restart link</code>; the link drops for 1–2 seconds</li>
 </ul>
 <blockquote>
-<p>改信道、link_id、密钥要小心：地面站要同时改，改错就连不回来了，只能落地后插 USB 恢复。</p>
+<p>Be careful changing the channel, link_id or keys: the ground station has to change too, or you can't reconnect, and the only fix is to land and plug in USB.</p>
 </blockquote>
   </div>
-  <nav class="wrap narrow post-nav"><a class="prev" href="/rkfpv/preview/blog/why-replace-majestic/"><small>上一篇</small>为什么换掉 majestic：rkfpv 的技术路线</a></nav>
+  <nav class="wrap narrow post-nav"><a class="prev" href="/rkfpv/preview/blog/why-replace-majestic/"><small>Older</small>Why replace majestic: rkfpv&#x27;s technical approach</a></nav>
 </article>
 
 </main>
@@ -69,31 +72,31 @@
   <div class="wrap cols">
     <div class="about">
       <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
-      <p>开源数字 FPV 图传。MIT 许可证。</p>
+      <p>Open-source digital FPV video. MIT licensed.</p>
     </div>
     <div>
-      <h4>产品</h4>
-      <a href="/rkfpv/preview/#story">故事</a>
-      <a href="/rkfpv/preview/#how">功能</a>
-      <a href="/rkfpv/preview/#start">上手</a>
-      <a href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+      <h4>Product</h4>
+      <a href="/rkfpv/preview/#story">Story</a>
+      <a href="/rkfpv/preview/#how">Features</a>
+      <a href="/rkfpv/preview/#start">Get started</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
     </div>
     <div>
-      <h4>开发</h4>
+      <h4>Develop</h4>
       <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
-      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
-      <a href="/rkfpv/preview/blog/">技术博客</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/blog/">Blog</a>
       <a href="/rkfpv/preview/feed.xml">RSS</a>
     </div>
     <div>
-      <h4>联系</h4>
-      <a href="/rkfpv/preview/contact/">联系方式</a>
-      <a href="https://github.com/kkbin505/rkfpv/issues">问题反馈</a>
+      <h4>Contact</h4>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">Report an issue</a>
     </div>
   </div>
   <div class="wrap legal">
-    <span>© 2026 rkfpv 贡献者</span>
-    <span>rkfpv 是独立的开源项目，与 Rockchip（瑞芯微）、Luckfox 没有关联，也未获得其认可。</span>
+    <span>© 2026 rkfpv contributors</span>
+    <span>rkfpv is an independent open-source project, not affiliated with or endorsed by Rockchip or Luckfox.</span>
   </div>
 </footer>
 </body>

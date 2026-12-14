@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>为什么换掉 majestic：rkfpv 的技术路线 · rkfpv</title>
+<meta name="description" content="横移时画面错位，三个地面站表现一样，问题出在天空端。于是直接调用瑞芯微 SDK，自己写推流程序。">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="https://example.com/zh/blog/why-replace-majestic/">
+<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/blog/why-replace-majestic/">
+<link rel="alternate" hreflang="en" href="https://example.com/blog/why-replace-majestic/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="为什么换掉 majestic：rkfpv 的技术路线 · rkfpv">
+<meta property="og:description" content="横移时画面错位，三个地面站表现一样，问题出在天空端。于是直接调用瑞芯微 SDK，自己写推流程序。">
+<meta property="og:url" content="https://example.com/zh/blog/why-replace-majestic/">
+<link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/rkfpv/preview/zh/feed.xml">
+<link rel="stylesheet" href="/rkfpv/preview/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="菜单"><span></span></label>
+    <nav class="main-nav">
+      <a href="/rkfpv/preview/zh/">产品</a>
+      <a href="/rkfpv/preview/zh/blog/" aria-current="page">技术博客</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/contact/">联系</a>
+      <a class="lang" href="/rkfpv/preview/blog/why-replace-majestic/" hreflang="en">EN</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </nav>
+  </div>
+</header>
+<main>
+<article class="post">
+  <header class="wrap narrow post-head">
+    <a class="back" href="/rkfpv/preview/zh/blog/">← 技术博客</a>
+    <h1>为什么换掉 majestic：rkfpv 的技术路线</h1>
+    <div class="post-meta"><time datetime="2026-12-10">2026-12-10</time><span class="tag">架构</span><span class="tag">编码</span></div>
+  </header>
+  <div class="wrap narrow prose">
+<p>rkfpv 的起点是一个很具体的问题：<strong>横向平移时画面错位、撕裂</strong>。PixelPilot、Linux、CoreELEC 三个地面站表现一样，说明问题出在天空端。</p>
+<h2 id="majestic">majestic 是什么</h2>
+<p>majestic 是 OpenIPC 的推流程序，<strong>闭源</strong>，只发布各芯片平台的二进制。它把各家厂商 SDK 包了一层，用统一的 <code>majestic.yaml</code> 配置采集、ISP、编码和输出。FPV 模式下，它把码流写给 <code>wfb_tx</code>。</p>
+<p>问题在于：编码器内部参数（wrap、slice、码率峰值等）只能改它开放的那些；出了问题也读不到源码排查。</p>
+<p>既然只用一家芯片（瑞芯微），直接调用厂商 SDK 就行，majestic 这层可以去掉。代价是程序跟芯片绑定，RTSP、网页预览这些 FPV 用不上的功能也没了。</p>
+<h2 id="_1">现在的架构</h2>
+<pre><code>SC3336 ─► rkaiq(ISP) ─► RKMPI VI ─► VENC H.265 ─► rkfpv(RTP 封包) ─► UDP 127.0.0.1:5600
+                                                                          │
+飞控 ◄─UART3─► mavbridge ◄─UDP 14550/14551─►                             ▼
+                                              wfb_tx / wfb_rx ─► RTL8812AU（monitor 模式注入）
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>原来（OpenIPC）</th>
+<th>现在</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集 + ISP + 编码</td>
+<td>majestic（闭源）</td>
+<td><strong>rkfpv</strong>（自写，调 RKMPI）</td>
+</tr>
+<tr>
+<td>编码参数</td>
+<td><code>majestic.yaml</code> + <code>cli</code></td>
+<td><code>/etc/rkfpv.conf</code></td>
+</tr>
+<tr>
+<td>无线链路</td>
+<td>wfb-ng</td>
+<td>wfb-ng（不变）</td>
+</tr>
+</tbody>
+</table>
+<p>地面端完全不用改：它照常接收 UDP 5600 上的 H.265 RTP。</p>
+<h2 id="_2">默认参数</h2>
+<ul>
+<li>1280×720 @ 30fps，H.265 CBR 3500 kbps，GOP 30</li>
+<li>MCS 2（约 6 Mbps）下留足余量</li>
+<li>默认关闭 wrap，先把相机端编码排除在撕裂原因之外；slice 拆分、intra refresh 可选</li>
+</ul>
+<p>顺带一提，OpenIPC 原配置首次启动写入的是 8000 kbps、60fps，而 <code>wfb.yaml</code> 里 MCS 2、20 MHz、FEC 8/12 的实际可用带宽只有约 6 Mbps，<strong>码率超出了链路能力</strong>。</p>
+<p>完整的路线图在仓库的 <a href="https://github.com/kkbin505/rkfpv/blob/main/docs/技术路线.md">docs/技术路线.md</a>。</p>
+  </div>
+  <nav class="wrap narrow post-nav"><a class="next" href="/rkfpv/preview/zh/blog/why-wfb-ng/"><small>下一篇</small>去掉 majestic 之后，为什么还留着 wfb-ng</a></nav>
+</article>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>开源数字 FPV 图传。MIT 许可证。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <a href="/rkfpv/preview/zh/#story">故事</a>
+      <a href="/rkfpv/preview/zh/#how">功能</a>
+      <a href="/rkfpv/preview/zh/#start">上手</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </div>
+    <div>
+      <h4>开发</h4>
+      <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/blog/">技术博客</a>
+      <a href="/rkfpv/preview/zh/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>联系</h4>
+      <a href="/rkfpv/preview/zh/contact/">联系方式</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">问题反馈</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© 2026 rkfpv 贡献者</span>
+    <span>rkfpv 是独立的开源项目，与 Rockchip（瑞芯微）、Luckfox 没有关联，也未获得其认可。</span>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rkfpv · 开源数字 FPV 图传</title>
+<meta name="description" content="rkfpv：给 65 / 75 小涵道做的开源数字 FPV 图传，跑在 Luckfox Pico Mini 上，H.265 + wfb-ng，和 OpenIPC 地面站兼容。">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="https://example.com/zh/">
+<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/">
+<link rel="alternate" hreflang="en" href="https://example.com/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="rkfpv · 开源数字 FPV 图传">
+<meta property="og:description" content="rkfpv：给 65 / 75 小涵道做的开源数字 FPV 图传，跑在 Luckfox Pico Mini 上，H.265 + wfb-ng，和 OpenIPC 地面站兼容。">
+<meta property="og:url" content="https://example.com/zh/">
+<link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/rkfpv/preview/zh/feed.xml">
+<link rel="stylesheet" href="/rkfpv/preview/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="菜单"><span></span></label>
+    <nav class="main-nav">
+      <a href="/rkfpv/preview/zh/" aria-current="page">产品</a>
+      <a href="/rkfpv/preview/zh/blog/">技术博客</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/contact/">联系</a>
+      <a class="lang" href="/rkfpv/preview/" hreflang="en">EN</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </nav>
+  </div>
+</header>
+<main>
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow"><span class="dot"></span>开源 · Alpha</p>
+      <h1>给 65 / 75 小涵道的<br><em>开源数字图传</em></h1>
+      <p class="lead">rkfpv 跑在 Luckfox Pico Mini 上：H.265 编码，经 wfb-ng 发出，插上 USB 就能像 Betaflight 一样改设置。下面是它的由来。</p>
+      <div class="cta">
+        <a class="btn" href="#story">它是怎么来的</a>
+        <a class="btn ghost" href="#start">直接上手</a>
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <img src="/rkfpv/preview/img/hero.svg" alt="">
+    </div>
+  </div>
+</section>
+
+<section class="story" id="story">
+  <div class="wrap narrow">
+    <p class="eyebrow">rkfpv 的故事</p>
+
+    <div class="story-step">
+      <div class="chapter-num">01<span>起点</span></div>
+      <div>
+        <h2>OpenIPC 很好，但装不进我的小飞机</h2>
+        <p>OpenIPC 已经出来有一阵了，我也买过一个模块。可它是基于大尺寸的 IPC 摄像头做的，而我的 FPV 大多是 65 和 75 尺寸的 whoop，根本放不下。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">02<span>寻找</span></div>
+      <div>
+        <h2>现成的贵，开源的难做</h2>
+        <p>于是我开始找小一点的模块。现成的产品很少，像 EMAX 那样的有，但价格不便宜。也有几个开源的模块，可看起来都很难自己做出来。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">03<span>偶然</span></div>
+      <div>
+        <h2>一块用来学 Linux 的板子</h2>
+        <p>那时我正好买了一块 Luckfox Pico Mini 来学 Linux，又碰巧发现 OpenIPC 有一个分支支持它，只是一直没有发布。</p>
+        <p>我开始在这个分支上折腾，修了几个问题。但 OpenIPC 太复杂了，剩下的问题我没办法修到能用的程度。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">04<span>重来</span></div>
+      <div>
+        <h2>从 SDK 开始，自己写</h2>
+        <p>我放弃了那个分支，直接从 Luckfox 的 SDK 开始，同时复用 OpenIPC 生态里现成的东西：wfb-ng，还有 RTL 网卡的驱动。</p>
+        <p>它跑起来了。这就是 rkfpv。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">05<span>配置器</span></div>
+      <div>
+        <h2>像 Betaflight 一样，插上 USB 就能改</h2>
+        <p>作为 Betaflight 用户，我习惯了 BF 配置器：插上 USB，改设置。Pico Mini 正好有一个 Type-C 口，让这件事变得可行，所以我给它也做了一个配置器。</p>
+        <a class="text-link" href="https://kkbin505.github.io/rkfpv/app/">打开网页设置器 →</a>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">06<span>开源</span></div>
+      <div>
+        <h2>一个还很年轻的项目</h2>
+        <p>我把 rkfpv 开源了，并发布了 alpha 版本。它还是个新项目，很不成熟，希望你喜欢。</p>
+        <p class="thanks">感谢 <a href="https://github.com/OpenIPC">OpenIPC</a>、<a href="https://github.com/svpcom/wfb-ng">wfb-ng</a>、<a href="https://mavlink.io/">MAVLink</a> 等所有项目，完整名单见<a href="https://github.com/kkbin505/rkfpv/blob/main/THIRD_PARTY_NOTICES.md">第三方声明</a>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <p class="eyebrow light">rkfpv 现在能做什么</p>
+    <h2>从镜头到眼镜，整条链路都看得见</h2>
+    <div class="pipeline">
+      <div class="lane">
+        <span class="side">天空端</span>
+        <span class="step">SC3336</span><i>→</i><span class="step">ISP</span><i>→</i><span class="step hot">H.265 编码</span><i>→</i><span class="step">RTP</span><i>→</i><span class="step hot">wfb_tx</span>
+      </div>
+      <div class="air">5 GHz 无线 · FEC 纠错 · 无连接广播</div>
+      <div class="lane">
+        <span class="side">地面端</span>
+        <span class="step hot">wfb_rx</span><i>→</i><span class="step">UDP 5600</span><i>→</i><span class="step">解码</span><i>→</i><span class="step">显示</span>
+      </div>
+    </div>
+    <p class="band-note">地面端照常接收 UDP 5600 上的 H.265 RTP，现有的 OpenIPC 地面站不用改。</p>
+    <div class="grow">
+      <div><b>在浏览器里改设置</b><span>Chrome 打开网页设置器，USB 直连或连板子热点，不用装软件。</span></div>
+      <div><b>飞着也能改</b><span>地面站通过 wfb-ng 发命令改码率、读状态，不用落地插线。</span></div>
+      <div><b>遥测走同一条链路</b><span>飞控的 MAVLink 搭上 wfb-ng，QGroundControl 直接连。</span></div>
+      <div><b>录像和黑盒</b><span>TF 卡分段录像，断电也能播；飞控黑盒同步保存，交给 Gyroflow 增稳。<em>实验</em></span></div>
+      <div><b>画质自己调</b><span>曝光、降噪、色彩实时可调，IQ 文件出错自动退回出厂版本。<em>实验</em></span></div>
+      <div><b>OSD 烧进画面</b><span>飞行模式、电池、链路质量直接叠在码流里。<em>实验</em></span></div>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="start">
+  <div class="wrap chapter-grid">
+    <div class="chapter-num"><span>上手</span></div>
+    <div class="chapter-body">
+      <h2>需要的硬件和四个步骤</h2>
+      <p>都是常见的现成模块，不用自己画板。默认 720p 30 帧、H.265 3.5 Mbps，给无线链路留足余量。</p>
+      <ol class="steps compact">
+        <li><b>烧录</b><p>按<a href="https://github.com/kkbin505/rkfpv/blob/main/docs/build-steps.md">编译步骤</a>编出固件，烧到 TF 卡或 SPI NAND。</p></li>
+        <li><b>设置</b><p>板子插电脑，用 Chrome 打开<a href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>。</p></li>
+        <li><b>起飞端</b><p>接上网卡和独立电源，板子自动开始发图。</p></li>
+        <li><b>地面端</b><p>地面站用相同的密钥和信道启动 wfb-ng。</p></li>
+      </ol>
+    </div>
+    <table class="spec-table">
+      <tr><th>主板</th><td>Luckfox Pico Mini（RV1103）<br>或 Pico Pro（RV1106G2）</td></tr>
+      <tr><th>摄像头</th><td>SC3336（3MP MIPI）</td></tr>
+      <tr><th>网卡</th><td>RTL8812AU / 8812CU / 8812EU</td></tr>
+      <tr><th>存储</th><td>TF 卡，4 GB 以上</td></tr>
+      <tr><th>供电</th><td>独立 5 V，至少 1 A</td></tr>
+      <tr><th>地面端</th><td>任意 wfb-ng 地面站</td></tr>
+    </table>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head row">
+      <h2>技术博客</h2>
+      <a class="text-link" href="/rkfpv/preview/zh/blog/">全部文章 →</a>
+    </div>
+    <div class="post-grid">
+<a class="post-card" href="/rkfpv/preview/zh/blog/why-wfb-ng/"><div class="post-cover"><span class="cover-tag">无线链路</span></div><div class="post-meta"><time datetime="2026-12-12">2026-12-12</time></div><h3>去掉 majestic 之后，为什么还留着 wfb-ng</h3><p>画面怎么来和数据怎么飞过去是两回事。普通 WiFi 做不到、wfb-ng 能做到的六件事。</p></a>
+<a class="post-card" href="/rkfpv/preview/zh/blog/why-replace-majestic/"><div class="post-cover"><span class="cover-tag">架构</span></div><div class="post-meta"><time datetime="2026-12-10">2026-12-10</time></div><h3>为什么换掉 majestic：rkfpv 的技术路线</h3><p>横移时画面错位，三个地面站表现一样，问题出在天空端。于是直接调用瑞芯微 SDK，自己写推流程序。</p></a>
+    </div>
+  </div>
+</section>
+
+<section class="cta-band">
+  <div class="wrap">
+    <h2>欢迎一起来</h2>
+    <p>遇到问题、想贡献代码，或者只是想聊聊图传，都欢迎。</p>
+    <div class="cta">
+      <a class="btn" href="/rkfpv/preview/zh/contact/">联系我们</a>
+      <a class="btn ghost light" href="https://github.com/kkbin505/rkfpv">GitHub 源码</a>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>开源数字 FPV 图传。MIT 许可证。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <a href="/rkfpv/preview/zh/#story">故事</a>
+      <a href="/rkfpv/preview/zh/#how">功能</a>
+      <a href="/rkfpv/preview/zh/#start">上手</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </div>
+    <div>
+      <h4>开发</h4>
+      <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/blog/">技术博客</a>
+      <a href="/rkfpv/preview/zh/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>联系</h4>
+      <a href="/rkfpv/preview/zh/contact/">联系方式</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">问题反馈</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© 2026 rkfpv 贡献者</span>
+    <span>rkfpv 是独立的开源项目，与 Rockchip（瑞芯微）、Luckfox 没有关联，也未获得其认可。</span>
+  </div>
+</footer>
+</body>
+</html>
