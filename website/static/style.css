@@ -262,3 +262,15 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
   .chapter-num { font-size: 44px; }
   .grow, .steps.compact { grid-template-columns: 1fr; }
 }
+
+/* the story, told in steps */
+.story { padding: 96px 0 40px; }
+.story-step { display: grid; grid-template-columns: 120px 1fr; gap: 32px; padding: 40px 0; border-top: 1px solid var(--line); }
+.story-step:first-of-type { border-top: 0; }
+.story-step h2 { font-size: clamp(22px, 2.8vw, 30px); margin-bottom: 14px; }
+.story-step p { color: var(--muted); font-size: 17px; margin: 0 0 12px; }
+.story-step .thanks { font-size: 15px; }
+@media (max-width: 720px) {
+  .story { padding: 64px 0 24px; }
+  .story-step { grid-template-columns: 1fr; gap: 12px; padding: 28px 0; }
+}
