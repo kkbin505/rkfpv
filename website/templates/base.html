@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page_title }}</title>
+<meta name="description" content="{{ description }}">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="{{ canonical }}">
+<meta property="og:type" content="{{ og_type }}">
+<meta property="og:title" content="{{ page_title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ canonical }}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/"><img src="/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="菜单"><span></span></label>
+    <nav class="main-nav">
+      <a href="/"{{ nav_home }}>产品</a>
+      <a href="/blog/"{{ nav_blog }}>技术博客</a>
+      <a href="{{ site.github }}/tree/main/docs">文档</a>
+      <a href="/contact/"{{ nav_contact }}>联系</a>
+      <a class="btn btn-sm" href="{{ site.configurator }}">网页设置器</a>
+    </nav>
+  </div>
+</header>
+<main>
+{{ body }}
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/"><img src="/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>开源数字 FPV 图传。MIT 许可证。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <a href="/#features">功能</a>
+      <a href="/#hardware">硬件</a>
+      <a href="/#start">上手</a>
+      <a href="{{ site.configurator }}">网页设置器</a>
+    </div>
+    <div>
+      <h4>开发</h4>
+      <a href="{{ site.github }}">GitHub</a>
+      <a href="{{ site.github }}/tree/main/docs">文档</a>
+      <a href="/blog/">技术博客</a>
+      <a href="/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>联系</h4>
+      <a href="/contact/">联系方式</a>
+      <a href="{{ site.github }}/issues">问题反馈</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© {{ year }} rkfpv 贡献者</span>
+    <span>rkfpv 是独立的开源项目，与 Rockchip（瑞芯微）、Luckfox 没有关联，也未获得其认可。</span>
+  </div>
+</footer>
+</body>
+</html>

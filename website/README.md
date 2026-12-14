@@ -1,0 +1,61 @@
+# rkfpv 官网
+
+纯静态网站：Markdown 写博客，一个 Python 脚本生成 HTML，没有 Node、没有框架。
+网页设置器（`web/`）不在这里，它照旧发布在 GitHub Pages（`/app/`），官网只链接过去。
+
+```
+website/
+  site.json        站名、域名、GitHub 地址、联系方式  ← 改联系方式改这里
+  posts/           博客文章，一篇一个 .md
+  posts/img/       文章里用的图片，网址是 /blog/img/...
+  templates/       页面模板：base.html 是公共的页头页脚，index.html 是产品首页
+  static/          原样复制到网站根目录：style.css、favicon、图片
+  build.py         生成脚本，输出到 dist/
+```
+
+## 写一篇博客
+
+在 `posts/` 里新建 `YYYY-MM-DD-英文短名.md`，例如 `2026-12-20-isp-tuning.md`。文件名里的日期就是发布日期，短名就是网址（`/blog/isp-tuning/`）。
+
+```markdown
+---
+title: SC3336 的 ISP 调参记录
+summary: 一两句话，显示在文章列表和搜索结果里。
+tags: ISP, 画质
+cover: /blog/img/isp-tuning.jpg
+---
+
+正文用普通 Markdown：标题、列表、表格、代码块都支持。
+
+![曝光对比](/blog/img/isp-before-after.jpg)
+```
+
+- `title` 必填，其余可选。`cover` 不写时，卡片用深灰底加第一个标签当封面。
+- 加 `draft: true` 就不会发布；本地 `python3 build.py --drafts` 可以预览草稿。
+- 推送到 main 后 Cloudflare Pages 会自动重新生成网站。
+
+## 本地预览
+
+```sh
+pip install -r website/requirements.txt
+python3 website/build.py
+python3 -m http.server -d website/dist 8000     # 打开 http://localhost:8000
+```
+
+## 部署到 Cloudflare Pages
+
+Cloudflare 控制台 → Workers & Pages → 创建 → Pages → 连接到 Git，选 `kkbin505/rkfpv`，然后填：
+
+| 设置 | 值 |
+|---|---|
+| 生产分支 | `main` |
+| 框架预设 | 无 |
+| 构建命令 | `pip install -r requirements.txt && python3 build.py` |
+| 构建输出目录 | `dist` |
+| 根目录（高级） | `website` |
+| 环境变量（可选） | `PYTHON_VERSION` = `3.12` |
+
+- 建好后在项目的“自定义域”里绑定你的域名；域名已经在 Cloudflare 上的话，DNS 会自动配好。
+- 把 `site.json` 里的 `url` 改成正式域名（用于 RSS、sitemap 和分享链接）。
+- 只想在改了网站时才触发构建：项目设置 → 构建 → “构建监视路径”里只包含 `website/*`。
+- 其它分支和 PR 会自动生成预览网址，合并前可以先看效果。

@@ -1,0 +1,24 @@
+<section class="page-head">
+  <div class="wrap">
+    <p class="eyebrow">Contact</p>
+    <h1>联系我们</h1>
+    <p class="lead">问题反馈、合作、想一起开发，都欢迎联系。技术问题最好发在 GitHub Issues，别人也能搜到答案。</p>
+  </div>
+</section>
+<section class="section">
+  <div class="wrap contact-grid">
+    <ul class="contact-list">
+{{ contact_list }}
+    </ul>
+    <div class="card note">
+      <h3>反馈问题时请附上</h3>
+      <ul>
+        <li>板子型号（Pico Mini / Pico Pro）和网卡型号</li>
+        <li>rkfpv 版本（设置器“状态”页能看到）</li>
+        <li><code>fpv log</code> 的输出，或设置器里导出的日志</li>
+        <li>地面站类型和 wfb-ng 设置</li>
+      </ul>
+      <a class="btn" href="{{ site.github }}/issues/new">在 GitHub 提交问题</a>
+    </div>
+  </div>
+</section>
