@@ -8,8 +8,8 @@
 /* Default layout (osd_default_layout in config.c); every element can be
  * moved or hidden with osd_layout (the configurator's OSD tab):
  *
- *  MODE            REC          T 03:12
- *  ARMED                         CPU 52C
+ *  MODE       MCS1 8/16 20dBm     T 03:12
+ *  ARMED           REC           CPU 52C
  *                   +
  *                           1152x648 60fps
  *  1234 mAh                 UL -48dBm 98%
@@ -49,6 +49,17 @@ static void put(const lay_t *l, int i, const char *s)
 	else if (mid >= l->w / 3)
 		x += (bw - tw) / 2;             /* middle third: centred */
 	osd_text(l->o, x, y, s);
+}
+
+void osd_link_text(const osd_view_t *v, char *s, int size)
+{
+	s[0] = 0;
+	if (!v->link_ok)
+		return;
+	int n = snprintf(s, size, "MCS%d %d/%d", v->mcs, v->fec_k, v->fec_n);
+	if (v->tx_dbm_x2 >= 0 && n < size)
+		snprintf(s + n, size - n, " %s%d%sdBm", v->tx_approx ? "~" : "",
+			 v->tx_dbm_x2 / 2, v->tx_dbm_x2 % 2 ? ".5" : "");
 }
 
 void osd_draw_view(osd_t *o, const osd_view_t *v)
@@ -113,6 +124,9 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 	else
 		snprintf(s, sizeof s, "LQ --");
 	put(&l, OSD_LQ, s);
+
+	osd_link_text(v, s, sizeof s);
+	put(&l, OSD_LINK, s);
 
 	if (l.pos[OSD_CROSS].on)
 		osd_cross(o, l.pos[OSD_CROSS].x * l.w / 1000, l.pos[OSD_CROSS].y * l.h / 1000, l.h / 40);

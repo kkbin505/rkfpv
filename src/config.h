@@ -35,7 +35,7 @@ typedef struct {
 
 /* OSD elements, in the order of their names in osd_layout (config.c) */
 enum { OSD_MODE, OSD_ARMED, OSD_REC, OSD_TIMER, OSD_TEMP, OSD_BATTERY, OSD_MAH,
-       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_CROSS, OSD_N };
+       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_LINK, OSD_CROSS, OSD_N };
 
 /* Where one element goes. x, y: top-left corner of the element's box in
  * 1/1000 of the picture (the crosshair: its centre). The box is as wide as

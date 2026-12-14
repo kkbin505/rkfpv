@@ -11,7 +11,7 @@
 
 const char *const osd_elem_name[OSD_N] = {
 	"mode", "armed", "rec", "timer", "temp", "battery", "mah",
-	"video", "uplink", "lq", "cross",
+	"video", "uplink", "lq", "link", "cross",
 };
 
 /* longest text of each element, in characters (keep in sync with the
@@ -27,6 +27,7 @@ const int osd_elem_chars[OSD_N] = {
 	16,     /* 2304x1296 120fps */
 	15,     /* UL -100dBm 100% */
 	7,      /* LQ 100% */
+	19,     /* MCS7 32/32 ~31.5dBm */
 	1,      /* crosshair */
 };
 
@@ -34,7 +35,7 @@ const int osd_elem_chars[OSD_N] = {
 const osd_pos_t osd_default_layout[OSD_N] = {
 	{ 1, 25, 44 },   /* mode       top left */
 	{ 1, 25, 81 },   /* armed      below it */
-	{ 1, 457, 44 },  /* rec        top centre */
+	{ 1, 457, 81 },  /* rec        top centre, 2nd line */
 	{ 1, 908, 44 },  /* timer      top right */
 	{ 1, 898, 81 },  /* temp       below it */
 	{ 1, 25, 919 },  /* battery    bottom left */
@@ -42,6 +43,7 @@ const osd_pos_t osd_default_layout[OSD_N] = {
 	{ 1, 833, 847 }, /* video      bottom right, 3rd line */
 	{ 1, 833, 883 }, /* uplink     2nd line */
 	{ 1, 908, 919 }, /* lq         bottom line */
+	{ 1, 410, 44 },  /* link       top centre */
 	{ 1, 500, 500 }, /* cross      centre */
 };
 

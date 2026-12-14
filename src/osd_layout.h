@@ -20,7 +20,13 @@ typedef struct {
 	int vid_w, vid_h;                /* stream size shown; 0 = not shown */
 	int fps_x10;                     /* measured link frame rate x10, <0 = not yet */
 	const osd_pos_t *pos;            /* element positions (osd_layout); NULL = defaults */
+	int link_ok, mcs, fec_k, fec_n;  /* radio settings in use (wfb.sh: /tmp/wfb_link.status) */
+	int tx_dbm_x2;                   /* TX power, half dBm; <0 = unknown */
+	int tx_approx;                   /* 1: estimated (8812AU power index), shown with ~ */
 } osd_view_t;
+
+/* the link element's text, e.g. "MCS1 8/16 20dBm" ("" without a link) */
+void osd_link_text(const osd_view_t *v, char *s, int size);
 
 /* one full redraw: begin, draw, commit */
 void osd_draw_view(osd_t *o, const osd_view_t *v);

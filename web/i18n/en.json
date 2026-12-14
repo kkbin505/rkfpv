@@ -41,6 +41,7 @@
  "osd.el.video": "Resolution / fps",
  "osd.el.uplink": "Uplink RSSI / LQ",
  "osd.el.lq": "RC link quality",
+ "osd.el.link": "Radio: MCS / FEC / TX power",
  "osd.el.cross": "Crosshair",
  "tab.dvr": "DVR",
  "tab.presets": "Presets",

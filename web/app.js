@@ -771,6 +771,7 @@ const OSD_ELEMS = [
   ["video", "2304x1296 120fps", "1280x720 30fps"],
   ["uplink", "UL -100dBm 100%", "UL -48dBm 98%"],
   ["lq", "LQ 100%", "LQ 99%"],
+  ["link", "MCS7 32/32 ~31.5dBm", "MCS1 8/16 20dBm"],
   ["cross", "+", "+"],
 ];
 const osdLabel = (n) => t(`osd.el.${n}`);

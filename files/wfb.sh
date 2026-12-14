@@ -119,6 +119,20 @@ set_txpower() {
 	[ "$driver" = 88XXau ] && mbm=$((level * -100)) || mbm=$((level * 50))
 	log "txpower: $key=$level -> iw $mbm"
 	iw dev "$wfb_dev" set txpower fixed "$mbm"
+	tx_level=$level
+}
+
+# radio settings in use -> /tmp/wfb_link.status, for rkfpv's OSD (link
+# element). Written when the link starts and after every live change (fpv
+# set: `wfb.sh txpower` / `wfb.sh link-status`), only while the link runs;
+# removed by stop. tx_level: the level set_txpower applied in this run, else
+# the one already in the file (an MCS / FEC change keeps it).
+link_status() {
+	f=/tmp/wfb_link.status
+	[ -n "${tx_level:-}" ] || tx_level=$(sed -n 's/.* tx=\([0-9]*\).*/\1/p' "$f" 2>/dev/null)
+	printf 'mcs=%s fec_k=%s fec_n=%s tx=%s drv=%s\n' "$mcs_index" "$fec_k" "$fec_n" "${tx_level:--}" \
+		"${driver:--}" > "$f.tmp" &&
+		mv -f "$f.tmp" "$f"
 }
 
 # A channel the driver refuses leaves the card on its previous channel (the
@@ -224,11 +238,12 @@ start() {
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
 	start_telemetry
 	start_remote
+	link_status
 }
 
 stop() {
 	killall -q mavbridge wfb_tx wfb_rx
-	rm -f /tmp/wfb_uplink.status
+	rm -f /tmp/wfb_uplink.status /tmp/wfb_link.status
 }
 
 # detect [seconds]: is a supported adapter on the bus? (S99fpv's boot test)
@@ -261,9 +276,16 @@ case "$1" in
 		# re-apply TX power from wfb.yaml while the link runs (fpv set)
 		wfb_config
 		loaded_driver || { log "txpower: no adapter driver loaded"; exit 1; }
-		set_txpower ;;
+		set_txpower || exit 1
+		[ ! -f /tmp/wfb_link.status ] || link_status ;;
+	link-status)
+		# after a live MCS / FEC change (fpv set): only while the link runs
+		[ -f /tmp/wfb_link.status ] || exit 0
+		wfb_config
+		loaded_driver
+		link_status ;;
 	osd-telemetry)
 		wfb_config
 		start_osd_telemetry ;;
-	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|osd-telemetry}"; exit 1 ;;
+	*) echo "Usage: $0 {start|stop|detect [seconds]|adapter|txpower|link-status|osd-telemetry}"; exit 1 ;;
 esac
