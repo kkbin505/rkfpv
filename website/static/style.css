@@ -274,3 +274,8 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
   .story { padding: 64px 0 24px; }
   .story-step { grid-template-columns: 1fr; gap: 12px; padding: 28px 0; }
 }
+
+/* language switch in the header */
+.main-nav a.lang { font-size: 13px; font-weight: 600; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--muted); }
+.main-nav a.lang:hover { color: var(--accent); border-color: var(--accent); }
+@media (max-width: 720px) { .main-nav a.lang { width: auto; padding: 3px 12px; margin: 6px 0; } }

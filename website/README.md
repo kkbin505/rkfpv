@@ -5,17 +5,21 @@
 
 ```
 website/
-  site.json        站名、域名、GitHub 地址、联系方式  ← 改联系方式改这里
-  posts/           博客文章，一篇一个 .md
-  posts/img/       文章里用的图片，网址是 /blog/img/...
-  templates/       页面模板：base.html 是公共的页头页脚，index.html 是产品首页
+  site.json        域名、GitHub 地址、联系方式  ← 改联系方式改这里
+  i18n.json        页头页脚等界面文字，英文和中文各一份
+  posts/en/        英文博客，一篇一个 .md（网址 /blog/...）
+  posts/zh/        中文博客（网址 /zh/blog/...）。文件名相同的两篇互为译文，语言切换会直接跳过去
+  posts/img/       文章里用的图片，两种语言共用，网址是 /blog/img/...
+  templates/       base.html 是公共的页头页脚
+  templates/en/    英文页面（默认语言，在网站根目录 /）：index.html 是产品首页
+  templates/zh/    中文页面（在 /zh/）
   static/          原样复制到网站根目录：style.css、favicon、图片
   build.py         生成脚本，输出到 dist/
 ```
 
 ## 写一篇博客
 
-在 `posts/` 里新建 `YYYY-MM-DD-英文短名.md`，例如 `2026-12-20-isp-tuning.md`。文件名里的日期就是发布日期，短名就是网址（`/blog/isp-tuning/`）。
+在 `posts/en/`（英文）或 `posts/zh/`（中文）里新建 `YYYY-MM-DD-英文短名.md`，例如 `2026-12-20-isp-tuning.md`。文件名里的日期就是发布日期，短名就是网址（`/blog/isp-tuning/`、`/zh/blog/isp-tuning/`）。只写一种语言也可以，那篇就只出现在那种语言的博客里。
 
 ```markdown
 ---

@@ -1,14 +1,12 @@
 {
   "title": "rkfpv",
-  "tagline": "开源数字 FPV 图传",
-  "description": "rkfpv：跑在 Luckfox Pico（RV1103 / RV1106）上的开源数字 FPV 图传，H.265 + wfb-ng，和 OpenIPC 地面站兼容。",
   "url": "https://example.com",
   "github": "https://github.com/kkbin505/rkfpv",
   "configurator": "https://kkbin505.github.io/rkfpv/app/",
   "contact": {
     "email": "hello@example.com",
-    "wechat": "（待填写）",
-    "qq_group": "（待填写）",
+    "wechat": "",
+    "qq_group": "",
     "bilibili": "",
     "discord": ""
   }

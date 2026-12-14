@@ -10,10 +10,13 @@
 
 Layout:
   site.json        site name, links and contact details
-  templates/       base.html (shared header/footer) + one file per page
+  i18n.json        interface text per language (header, footer, labels)
+  templates/       base.html (shared header/footer)
+  templates/en/    page bodies in English (served at /)
+  templates/zh/    page bodies in Chinese (served at /zh/)
   static/          copied as-is to the site root (css, favicon, images)
-  posts/*.md       blog posts; front matter between --- lines, see website/README.md
-  posts/img/       images used by posts, served at /blog/img/
+  posts/en/*.md    blog posts, English; posts/zh/*.md Chinese. Same file name = translations of each other
+  posts/img/       images used by posts (both languages), served at /blog/img/
 
 Only dependency: the `markdown` package (pinned in requirements.txt).
 """
@@ -97,7 +100,10 @@ def parse_post(path):
     }
 
 
-def post_card(p):
+LANGS = ["en", "zh"]          # first one is the default, served at the site root
+
+
+def post_card(p, t):
     esc = html.escape
     if p["cover"]:
         cover = f'<img src="{esc(p["cover"])}" alt="" loading="lazy">'
@@ -105,7 +111,7 @@ def post_card(p):
         tag = esc(p["tags"][0]) if p["tags"] else "rkfpv"
         cover = f'<span class="cover-tag">{tag}</span>'
     return (
-        f'<a class="post-card" href="/blog/{esc(p["slug"])}/">'
+        f'<a class="post-card" href="{t["root"]}/blog/{esc(p["slug"])}/">'
         f'<div class="post-cover">{cover}</div>'
         f'<div class="post-meta"><time datetime="{p["date"]}">{p["date"]}</time></div>'
         f'<h3>{esc(p["title"])}</h3>'
@@ -114,38 +120,52 @@ def post_card(p):
     )
 
 
-def contact_list(site):
+def contact_list(site, t):
     c = site["contact"]
+    esc = html.escape
     rows = []
     def row(icon, label, value_html):
         rows.append(f'<li><span class="ci">{icon}</span><div><b>{label}</b><span>{value_html}</span></div></li>')
     if c.get("email"):
-        e = html.escape(c["email"])
-        row("✉", "邮箱", f'<a href="mailto:{e}">{e}</a>')
-    row("⌥", "GitHub", f'<a href="{site["github"]}/issues">提交 Issue</a>')
+        row("✉", t["c_email"], f'<a href="mailto:{esc(c["email"])}">{esc(c["email"])}</a>')
+    row("⌥", t["c_github"], f'<a href="{site["github"]}/issues">{t["c_issue"]}</a>')
     if c.get("wechat"):
-        row("💬", "微信", html.escape(c["wechat"]))
+        row("💬", t["c_wechat"], esc(c["wechat"]))
     if c.get("qq_group"):
-        row("👥", "QQ 群", html.escape(c["qq_group"]))
+        row("👥", t["c_qq"], esc(c["qq_group"]))
     if c.get("bilibili"):
-        row("▶", "B 站", f'<a href="{html.escape(c["bilibili"])}">{html.escape(c["bilibili"])}</a>')
+        row("▶", t["c_bilibili"], f'<a href="{esc(c["bilibili"])}">{esc(c["bilibili"])}</a>')
     if c.get("discord"):
-        row("#", "Discord", f'<a href="{html.escape(c["discord"])}">{html.escape(c["discord"])}</a>')
+        row("#", t["c_discord"], f'<a href="{esc(c["discord"])}">{esc(c["discord"])}</a>')
     return "\n".join(rows)
 
 
-def rss(site, posts):
+def rss(site, t, posts):
+    base_url = site["url"].rstrip("/") + t["root"]
     items = []
     for p in posts[:20]:
-        link = f'{site["url"].rstrip("/")}/blog/{p["slug"]}/'
+        link = f'{base_url}/blog/{p["slug"]}/'
         pub = dt.datetime.fromisoformat(p["date"]).strftime("%a, %d %b %Y 00:00:00 +0000")
         items.append(
             f"<item><title>{html.escape(p['title'])}</title><link>{link}</link><guid>{link}</guid>"
             f"<pubDate>{pub}</pubDate><description>{html.escape(p['summary'])}</description></item>")
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel>'
-            f'<title>{html.escape(site["title"])} 技术博客</title><link>{site["url"]}</link>'
-            f'<description>{html.escape(site["description"])}</description>'
+            f'<title>rkfpv {html.escape(t["blog_title"])}</title><link>{base_url}/</link>'
+            f'<description>{html.escape(t["description"])}</description><language>{t["html_lang"]}</language>'
             + "".join(items) + "</channel></rss>\n")
+
+
+def load_posts(lang, drafts):
+    d = os.path.join(HERE, "posts", lang)
+    if not os.path.isdir(d):
+        return []
+    posts = [parse_post(os.path.join(d, f)) for f in sorted(os.listdir(d)) if f.endswith(".md")]
+    posts = [p for p in posts if drafts or not p["draft"]]
+    posts.sort(key=lambda p: p["date"], reverse=True)
+    slugs = [p["slug"] for p in posts]
+    if len(slugs) != len(set(slugs)):
+        sys.exit(f"posts/{lang}: two posts have the same slug")
+    return posts
 
 
 def prefix_links(out, base):
@@ -167,71 +187,86 @@ def main():
     out = os.path.abspath(args.out)
 
     site = json.loads(read(os.path.join(HERE, "site.json")))
+    strings = json.loads(read(os.path.join(HERE, "i18n.json")))
     base = read(os.path.join(HERE, "templates", "base.html"))
-    tpl = lambda name: read(os.path.join(HERE, "templates", name))
+    url = site["url"].rstrip("/")
+    year = dt.date.today().year
 
-    posts_dir = os.path.join(HERE, "posts")
-    posts = [parse_post(os.path.join(posts_dir, f)) for f in sorted(os.listdir(posts_dir)) if f.endswith(".md")]
-    posts = [p for p in posts if args.drafts or not p["draft"]]
-    posts.sort(key=lambda p: p["date"], reverse=True)
-    slugs = [p["slug"] for p in posts]
-    if len(slugs) != len(set(slugs)):
-        sys.exit("two posts have the same slug")
+    posts = {lang: load_posts(lang, args.drafts) for lang in LANGS}
+    slugs = {lang: {p["slug"] for p in posts[lang]} for lang in LANGS}
 
     if os.path.isdir(out):
         shutil.rmtree(out)
     shutil.copytree(os.path.join(HERE, "static"), out)
-    if os.path.isdir(os.path.join(posts_dir, "img")):
-        shutil.copytree(os.path.join(posts_dir, "img"), os.path.join(out, "blog", "img"))
+    if os.path.isdir(os.path.join(HERE, "posts", "img")):
+        shutil.copytree(os.path.join(HERE, "posts", "img"), os.path.join(out, "blog", "img"))
 
-    year = dt.date.today().year
-    common = {"site": site, "year": year, "contact_list": contact_list(site)}
+    sitemap = []
+    for lang in LANGS:
+        t = strings[lang]
+        other = [l for l in LANGS if l != lang][0]
+        to = strings[other]
+        tpl = lambda name: read(os.path.join(HERE, "templates", lang, name))
+        common = {"site": site, "year": year, "t": t, "contact_list": contact_list(site, t)}
 
-    def page(path, title, body, nav, description=None, og_type="website"):
-        ctx = dict(common, body="\0BODY\0", page_title=html.escape(title),
-                   description=html.escape(description or site["description"]),
-                   og_type=og_type, canonical=site["url"].rstrip("/") + path,
-                   nav_home="", nav_blog="", nav_contact="")
-        ctx[nav] = ' aria-current="page"'
-        dest = os.path.join(out, path.strip("/"), "index.html") if path.endswith("/") else os.path.join(out, path.strip("/"))
-        # body goes in after rendering, so "{{ }}" inside a post's code blocks stays as written
-        write(dest, render(base, ctx).replace("\0BODY\0", body))
+        def page(path, title, body, nav, description=None, og_type="website", other_path=None):
+            """path is relative to the language root, e.g. "/blog/"."""
+            other_path = other_path if other_path is not None else path
+            full, other_full = t["root"] + path, to["root"] + other_path
+            alternates = (f'<link rel="alternate" hreflang="{t["html_lang"]}" href="{url}{full}">\n'
+                          f'<link rel="alternate" hreflang="{to["html_lang"]}" href="{url}{other_full}">')
+            ctx = dict(common, body="\0BODY\0", page_title=html.escape(title),
+                       description=html.escape(description or t["description"]),
+                       og_type=og_type, canonical=url + full, alternates=alternates,
+                       other_lang=to["html_lang"], other_lang_url=other_full,
+                       nav_home="", nav_blog="", nav_contact="")
+            if nav:
+                ctx[nav] = ' aria-current="page"'
+            rel = full.strip("/")
+            dest = os.path.join(out, rel, "index.html") if full.endswith("/") else os.path.join(out, rel)
+            # body goes in after rendering, so "{{ }}" inside a post's code blocks stays as written
+            write(dest, render(base, ctx).replace("\0BODY\0", body))
+            if full.endswith("/"):
+                sitemap.append(full)
 
-    latest = "\n".join(post_card(p) for p in posts[:3]) or '<p class="muted">还没有文章。</p>'
-    page("/", f'{site["title"]} · {site["tagline"]}', render(tpl("index.html"), dict(common, latest_posts=latest)), "nav_home")
+        lp = posts[lang]
+        none = f'<p class="muted">{t["no_posts"]}</p>'
+        latest = "\n".join(post_card(p, t) for p in lp[:3]) or none
+        page("/", f'rkfpv · {t["tagline"]}', render(tpl("index.html"), dict(common, latest_posts=latest)), "nav_home")
 
-    all_cards = "\n".join(post_card(p) for p in posts) or '<p class="muted">还没有文章。</p>'
-    page("/blog/", f'技术博客 · {site["title"]}', render(tpl("blog.html"), dict(common, post_cards=all_cards)),
-         "nav_blog", description="rkfpv 的开发记录：编码、无线链路、ISP 调试和硬件。")
+        cards = "\n".join(post_card(p, t) for p in lp) or none
+        page("/blog/", f'{t["blog_title"]} · rkfpv', render(tpl("blog.html"), dict(common, post_cards=cards)),
+             "nav_blog", description=t["blog_desc"])
 
-    for i, p in enumerate(posts):
-        newer = posts[i - 1] if i > 0 else None
-        older = posts[i + 1] if i + 1 < len(posts) else None
-        nav_links = []
-        if older:
-            nav_links.append(f'<a class="prev" href="/blog/{older["slug"]}/"><small>上一篇</small>{html.escape(older["title"])}</a>')
-        if newer:
-            nav_links.append(f'<a class="next" href="/blog/{newer["slug"]}/"><small>下一篇</small>{html.escape(newer["title"])}</a>')
-        tags = "".join(f'<span class="tag">{html.escape(t)}</span>' for t in p["tags"])
-        body = render(tpl("post.html"), dict(common, title=html.escape(p["title"]), date=p["date"], tags=tags,
-                                              content=p["body"], post_nav="".join(nav_links)))
-        page(f'/blog/{p["slug"]}/', f'{p["title"]} · {site["title"]}', body, "nav_blog",
-             description=p["summary"] or None, og_type="article")
+        for i, p in enumerate(lp):
+            newer = lp[i - 1] if i > 0 else None
+            older = lp[i + 1] if i + 1 < len(lp) else None
+            links = []
+            if older:
+                links.append(f'<a class="prev" href="{t["root"]}/blog/{older["slug"]}/"><small>{t["older"]}</small>{html.escape(older["title"])}</a>')
+            if newer:
+                links.append(f'<a class="next" href="{t["root"]}/blog/{newer["slug"]}/"><small>{t["newer"]}</small>{html.escape(newer["title"])}</a>')
+            tags = "".join(f'<span class="tag">{html.escape(x)}</span>' for x in p["tags"])
+            body = render(tpl("post.html"), dict(common, title=html.escape(p["title"]), date=p["date"], tags=tags,
+                                                  content=p["body"], post_nav="".join(links)))
+            # the language switch goes to the translation when there is one, else to the other blog index
+            other_path = f'/blog/{p["slug"]}/' if p["slug"] in slugs[other] else "/blog/"
+            page(f'/blog/{p["slug"]}/', f'{p["title"]} · rkfpv', body, "nav_blog",
+                 description=p["summary"] or None, og_type="article", other_path=other_path)
 
-    page("/contact/", f'联系 · {site["title"]}', render(tpl("contact.html"), common), "nav_contact",
-         description="联系 rkfpv：反馈问题、参与开发、交流。")
-    page("/404.html", f'页面不存在 · {site["title"]}', render(tpl("404.html"), common), "nav_home")
+        page("/contact/", f'{t["contact_title"]} · rkfpv', render(tpl("contact.html"), common), "nav_contact",
+             description=t["contact_desc"])
+        page("/404.html", f'{t["notfound_title"]} · rkfpv', render(tpl("404.html"), common), None)
+        write(os.path.join(out, t["root"].strip("/"), "feed.xml"), rss(site, t, lp))
 
-    write(os.path.join(out, "feed.xml"), rss(site, posts))
-    urls = ["/", "/blog/", "/contact/"] + [f'/blog/{p["slug"]}/' for p in posts]
     write(os.path.join(out, "sitemap.xml"),
           '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-          + "".join(f'<url><loc>{site["url"].rstrip("/")}{u}</loc></url>' for u in urls) + "</urlset>\n")
-    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {site["url"].rstrip("/")}/sitemap.xml\n')
+          + "".join(f'<url><loc>{url}{u}</loc></url>' for u in sitemap) + "</urlset>\n")
+    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {url}/sitemap.xml\n')
 
     if args.base:
         prefix_links(out, "/" + args.base.strip("/"))
-    print(f"built {len(posts)} post(s) -> {out}")
+    print("built " + ", ".join(f"{len(posts[l])} {l} post(s)" for l in LANGS) + f" -> {out}")
 
 
 if __name__ == "__main__":
