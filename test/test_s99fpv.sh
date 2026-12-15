@@ -138,5 +138,36 @@ check "hotspot off, link fails -> debug mode" \
 	"mode switching|stop_video|wfb.sh start|stop_video|wfb.sh stop|mode debug|back_to_device|usb_net_start" \
 	"$(WFB_start=1 run hotspot hotspot_off)"
 
+# ---- blackbox: bblog runs without a card too (OSD telemetry only) ----------
+mkdir -p "$T/bb"
+printf '#!/bin/sh\nexit 0\n' > "$T/bb/bblog"
+printf '#!/bin/sh\nexit ${CARD:-1}\n' > "$T/bb/mountpoint"
+printf '#!/bin/sh\nexit 1\n' > "$T/bb/pidof"
+printf '#!/bin/sh\necho "ssd $*" >> "$T/bbacts"\n' > "$T/bb/start-stop-daemon"
+chmod +x "$T/bb/"*
+fn start_blackbox | sed -e "s|/usr/bin/bblog|$T/bb/bblog|g" -e 's|\[ ! -c /dev/ttyS4 \]|[ -n "${NO_UART:-}" ]|' > "$T/bb.sh"
+# bb VARS...: what start_blackbox did: the bblog command, or the log line
+bb() {
+	rm -f "$T/bbacts"
+	env "$@" PATH=$T/bb:$PATH T=$T DVR_DIR=/mnt/dvr PIDFILE=/var/run/rkfpv.pid LOGDIR=/userdata/log $SH -c '
+		fpv_val() { eval "echo \${V_$1:-}"; }
+		log() { echo "log: $*" >> "$T/bbacts"; }
+		. "$T/bb.sh"; start_blackbox' > /dev/null 2>&1
+	sed -n 's/^ssd .*exec [^ ]*bblog \(.*\) >> .*/bblog \1/p; s/^log: //p' "$T/bbacts" 2>/dev/null | tr '\n' '|' | sed 's/|$//'
+}
+check "blackbox off: nothing" "" "$(bb V_blackbox=0)"
+check "blackbox with a card: saved to it, OSD from the log" \
+	"bblog -d /dev/ttyS4 -b 1500000 -o /mnt/dvr -P /var/run/rkfpv.pid -T 14560|blackbox: logging /dev/ttyS4 @ 1500000 to /mnt/dvr" \
+	"$(bb V_blackbox=1 V_blackbox_baud=1500000 V_blackbox_osd=1 CARD=0)"
+check "blackbox without a card: runs, saves nothing, OSD from the log" \
+	"bblog -d /dev/ttyS4 -b 921600 -o - -P /var/run/rkfpv.pid -T 14560|blackbox: /dev/ttyS4 @ 921600, no recording card: logs not saved, OSD telemetry only" \
+	"$(bb V_blackbox=1 V_blackbox_baud=921600 V_blackbox_osd=1 CARD=1)"
+check "blackbox without a card and blackbox_osd = 0: not started" \
+	"blackbox: no recording card and blackbox_osd = 0, not started" \
+	"$(bb V_blackbox=1 V_blackbox_osd=0 CARD=1)"
+check "blackbox without UART4: not started" \
+	"blackbox: no /dev/ttyS4 (UART4 off in the device tree), not started" \
+	"$(bb V_blackbox=1 V_blackbox_osd=1 CARD=1 NO_UART=1)"
+
 echo "$((n - fail))/$n passed"
 [ $fail -eq 0 ]
