@@ -13,8 +13,8 @@
  *  X-0.1 Y+0.0 Z+1.0
  *                   +
  *  CELL 4.10V               1152x648 60fps
- *  1234 mAh                 UL -48dBm 98%
- *  16.4V 12.3A 78%                LQ 99%      */
+ *  1234 mAh                WFB -48dBm 98%
+ *  16.4V 12.3A 78%           RC RSSI 99%      */
 
 typedef struct {
 	osd_t *o;
@@ -133,15 +133,15 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 	}
 
 	if (v->ul_ok)
-		snprintf(s, sizeof s, "UL %ddBm %d%%", v->ul_rssi, v->ul_lq);
+		snprintf(s, sizeof s, "WFB %ddBm %d%%", v->ul_rssi, v->ul_lq);
 	else
-		snprintf(s, sizeof s, "UL --");
+		snprintf(s, sizeof s, "WFB --");
 	put(&l, OSD_UPLINK, s);
 
 	if (fc && t->rc_rssi >= 0 && v->now_ms - t->rc_ms < STALE_MS)
-		snprintf(s, sizeof s, "LQ %d%%", (t->rc_rssi * 100 + 127) / 254);
+		snprintf(s, sizeof s, "RC RSSI %d%%", (t->rc_rssi * 100 + 127) / 254);
 	else
-		snprintf(s, sizeof s, "LQ --");
+		snprintf(s, sizeof s, "RC RSSI --");
 	put(&l, OSD_LQ, s);
 
 	osd_link_text(v, s, sizeof s);

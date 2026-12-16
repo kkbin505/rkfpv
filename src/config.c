@@ -25,8 +25,8 @@ const int osd_elem_chars[OSD_N] = {
 	17,     /* 25.2V 123.4A 100% */
 	9,      /* 12345 mAh */
 	16,     /* 2304x1296 120fps */
-	15,     /* UL -100dBm 100% */
-	7,      /* LQ 100% */
+	16,     /* WFB -100dBm 100% */
+	12,     /* RC RSSI 100% */
 	19,     /* MCS7 32/32 ~31.5dBm */
 	11,     /* CELL 12.60V (a wrong cell count) */
 	17,     /* X-9.9 Y-9.9 Z-9.9 */
