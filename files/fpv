@@ -40,7 +40,7 @@ ISP_STATUS=$R/tmp/isp.status
 IQ_HISTORY_KEEP=5
 DVR_DIR=$R/mnt/dvr
 # OSD element names, as in rkfpv (src/config.c osd_elem_name)
-OSD_ELEMS="mode|armed|rec|timer|temp|battery|mah|video|uplink|lq|cross"
+OSD_ELEMS="mode|armed|rec|timer|temp|battery|mah|video|uplink|lq|link|cell|gforce|cross"
 DVR_STATUS=$R/tmp/dvr.status
 BB_STATUS=$R/tmp/bblog.status
 PLUGIN_DIR=$R/etc/fpv/plugins.d
@@ -142,7 +142,8 @@ hotspot_country|wfb|hotspot|str|2|2|US|hotspot|Hotspot|Country code for the radi
 osd|rkfpv||bool|0|1|1|video|OSD|OSD burned into the video (flight mode, battery, link quality)
 osd_ext_port|rkfpv||int|0|65535|0|video|OSD|UDP port on 127.0.0.1 where programs on the board send boxes, text and crosses for the OSD (needs osd = 1). 0 = off. See docs/extending.md
 osd_ext_ttl_ms|rkfpv||int|100|10000|500|video|OSD|Shapes from other programs disappear this long after their last datagram, ms
-osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:44,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
+osd_cells|rkfpv||int|0|14|0|venc|OSD|Battery cells for the OSD's volts per cell (CELL element). 0 = guess from the first voltage after power-up (at most 4.45 V a cell): set it when you plug in a nearly empty battery of 4S or more
+osd_layout|rkfpv||layout|0|400|mode:1:25:44,armed:1:25:81,rec:1:457:81,timer:1:908:44,temp:1:898:81,battery:1:25:919,mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,link:1:410:44,cell:1:25:847,gforce:1:25:118,cross:1:500:500|venc|OSD|Position and on/off of every OSD element (name:on:x:y, x and y in 1/1000 of the picture). Set with the OSD tab
 dvr|rkfpv||bool|0|1|0|video|DVR|DVR on/off. Off (default) = nothing allocated, saves RAM. On = record from FPV start; Start/Stop works while on
 dvr_usb|rkfpv||bool|0|1|0|video|DVR|Record also when the board is on a PC (debug mode, preview). Off (default): no recording on the bench, Start in the DVR tab (fpv dvr start) still records by hand
 dvr_trigger|rkfpv||enum|always,arm||always|venc|DVR|When to record. always = from FPV start, in segments; arm = only from arm until dvr_arm_tail seconds after disarm (arm comes from the blackbox, or from MAVLink telemetry when blackbox = 0). With the blackbox on, every arm starts a new file either way, so a flight and its .bbl begin together
@@ -364,10 +365,12 @@ txpower_key() {
 apply_radio() {
 	wfb_tx_cmd "$WFB_CMD_PORT" set_radio -B "$(get_value width)" -M "$(get_value mcs_index)" \
 		-S "$(get_value stbc)" -L "$(get_value ldpc)" > /dev/null 2>&1
+	"$R/usr/bin/wfb.sh" link-status > /dev/null 2>&1
 }
 
 apply_fec() {
 	wfb_tx_cmd "$WFB_CMD_PORT" set_fec -k "$(get_value fec_k)" -n "$(get_value fec_n)" > /dev/null 2>&1
+	"$R/usr/bin/wfb.sh" link-status > /dev/null 2>&1
 }
 
 # replace_if_changed <new> <file>: move <new> over <file> if they differ

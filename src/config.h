@@ -35,7 +35,8 @@ typedef struct {
 
 /* OSD elements, in the order of their names in osd_layout (config.c) */
 enum { OSD_MODE, OSD_ARMED, OSD_REC, OSD_TIMER, OSD_TEMP, OSD_BATTERY, OSD_MAH,
-       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_CROSS, OSD_N };
+       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_LINK,
+       OSD_CELL, OSD_GFORCE, OSD_CROSS, OSD_N };
 
 /* Where one element goes. x, y: top-left corner of the element's box in
  * 1/1000 of the picture (the crosshair: its centre). The box is as wide as
@@ -109,6 +110,7 @@ typedef struct {
 	int osd;                /* experimental: burn a test OSD into the video */
 	int osd_ext_port;       /* UDP on 127.0.0.1 for shapes from other programs, 0 = off */
 	int osd_ext_ttl_ms;     /* their shapes vanish after this long without news */
+	int osd_cells;          /* battery cells for the OSD's volts per cell; 0 = guess */
 	int frame_tap;          /* 1: luma copy of the link picture in /dev/shm */
 	int frame_tap_fps;
 	int frame_tap_scale;    /* keep every n-th pixel and row */

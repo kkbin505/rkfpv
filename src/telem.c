@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -14,6 +15,7 @@
 #define MSG_RC_CHANNELS_RAW 35
 #define MSG_RC_CHANNELS     65
 #define MSG_BATTERY_STATUS  147
+#define MSG_SCALED_IMU      26
 
 static const struct { uint32_t id; uint8_t len, crc_extra; } MSGS[] = {
 	{ MSG_HEARTBEAT, 9, 50 },
@@ -21,6 +23,7 @@ static const struct { uint32_t id; uint8_t len, crc_extra; } MSGS[] = {
 	{ MSG_RC_CHANNELS_RAW, 22, 244 },
 	{ MSG_RC_CHANNELS, 42, 118 },
 	{ MSG_BATTERY_STATUS, 36, 154 },
+	{ MSG_SCALED_IMU, 22, 170 },
 };
 
 #define MAV_AUTOPILOT_INVALID 8
@@ -74,11 +77,27 @@ static void handle(telem_t *t, uint32_t id, const uint8_t *p, uint8_t compid, ui
 		t->amps = ca < 0 ? -1 : ca / 100.0f;
 		t->remaining = (int8_t)p[30];
 		t->have_sys = 1;
+		/* cell count: guessed once, from the first voltage (at arm the
+		 * battery is rested); only ever raised, never lowered by sag */
+		if (!t->cells_fixed && t->volts > 0.5f) {
+			int c = telem_guess_cells(t->volts);
+			if (c > t->cells)
+				t->cells = c;
+		}
 		break;
 	}
 	case MSG_BATTERY_STATUS: {
 		int32_t mah = (int32_t)u32(p);
 		t->mah = mah < 0 ? -1 : mah;
+		break;
+	}
+	case MSG_SCALED_IMU: {
+		float x = (int16_t)u16(p + 4), y = (int16_t)u16(p + 6), z = (int16_t)u16(p + 8);
+		t->acc[0] = x / 1000.0f;
+		t->acc[1] = y / 1000.0f;
+		t->acc[2] = z / 1000.0f;
+		t->acc_g = sqrtf(x * x + y * y + z * z) / 1000.0f;
+		t->acc_ms = now;
 		break;
 	}
 	case MSG_RC_CHANNELS:
@@ -230,4 +249,17 @@ void telem_mode_name(const telem_t *t, char *out, size_t n)
 		snprintf(out, n, "%s", s);
 	else
 		snprintf(out, n, "MODE %u", (unsigned)m);
+}
+
+int telem_guess_cells(float volts)
+{
+	int c = (int)(volts / 4.45f) + 1;
+	return c < 1 ? 1 : c > 14 ? 14 : c;
+}
+
+float telem_cell_volts(const telem_t *t)
+{
+	if (!t->have_sys || t->volts <= 0.5f || t->cells <= 0)
+		return 0;
+	return t->volts / (float)t->cells;
 }

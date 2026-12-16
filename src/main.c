@@ -556,6 +556,7 @@ static void venc_apply_rc(int chn, const enc_params_t *c)
 
 #define TELEM_PORT 14560                /* mavbridge -c copies the FC stream here */
 #define UPLINK_STATUS "/tmp/wfb_uplink.status"
+#define LINK_STATUS "/tmp/wfb_link.status"   /* radio settings in use (wfb.sh link-status) */
 #define OSD_PERIOD_US 250000            /* 4 redraws per second */
 #define OSD_EXT_MIN_US 40000            /* new external shapes: redraw at most 25/s */
 #define SOC_TEMP "/sys/class/thermal/thermal_zone0/temp"   /* RV1103 tsadc, m°C */
@@ -599,6 +600,27 @@ static int read_uplink(int *rssi, int *lq)
 	return 1;
 }
 
+/* radio settings in use, written by wfb.sh at start and by every live
+ * change (fpv set): "mcs=1 fec_k=8 fec_n=16 tx=40 drv=88x2cu" (tx=- when
+ * unknown). Missing = no link (debug mode, hotspot): nothing is drawn.
+ * TX level -> dBm: 88x2cu / 8812eu take level / 2 dBm. 88XXau takes a raw
+ * power index (~0.5 dB a step, no calibrated dBm): index / 2, shown as an
+ * estimate. */
+static int read_link(osd_view_t *v)
+{
+	FILE *f = fopen(LINK_STATUS, "r");
+	if (!f)
+		return 0;
+	char t[16] = "", d[16] = "";
+	int got = fscanf(f, "mcs=%d fec_k=%d fec_n=%d tx=%15s drv=%15s", &v->mcs, &v->fec_k, &v->fec_n, t, d);
+	fclose(f);
+	if (got < 3)
+		return 0;
+	v->tx_dbm_x2 = got >= 4 && t[0] >= '0' && t[0] <= '9' ? atoi(t) : -1;
+	v->tx_approx = got < 5 || !strcmp(d, "88XXau");
+	return 1;
+}
+
 /* one OSD redraw, timed */
 static uint64_t draw_osd(osd_t *o, const osd_view_t *base, uint64_t (*clock_us)(void))
 {
@@ -607,6 +629,7 @@ static uint64_t draw_osd(osd_t *o, const osd_view_t *base, uint64_t (*clock_us)(
 	uint64_t t0 = clock_us();
 	osd_view_t v = *base;
 	v.ul_ok = read_uplink(&v.ul_rssi, &v.ul_lq);
+	v.link_ok = read_link(&v);
 	osd_draw_view(o, &v);
 	return clock_us() - t0;
 }
@@ -1312,8 +1335,17 @@ int main(int argc, char **argv)
 				fps_n0 = n;
 				fps_t0 = now_ms;
 			}
+			/* osd_cells (may change on SIGHUP): fixed count, else guessed */
+			if (cfg.osd_cells) {
+				telem.cells = cfg.osd_cells;
+				telem.cells_fixed = 1;
+			} else if (telem.cells_fixed) {
+				telem.cells = 0;
+				telem.cells_fixed = 0;
+			}
 			osd_view_t v = { &telem, rec, 0, 0, 0, now_ms, temp_ok, temp_c,
-					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos };
+					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos,
+					 0, 0, 0, 0, -1, 0 };   /* link: read in draw_osd */
 			uint64_t d1 = draw_osd(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;

@@ -69,7 +69,7 @@ int main(int argc, char **argv)
 	t.armed_since_ms = now - 192000;
 	t.have_sys = 1; t.volts = 15.4f; t.amps = 12.3f; t.remaining = 78; t.mah = 1234;
 	t.rc_rssi = 251; t.rc_ms = now;
-	osd_view_t v = { &t, "REC", 1, -48, 98, now, 1, 52, NULL, 0, 1152, 648, 599, NULL };
+	osd_view_t v = { &t, "REC", 1, -48, 98, now, 1, 52, NULL, 0, 1152, 648, 599, NULL, 1, 1, 8, 16, 40, 0 };
 	osd_draw_view(o, &v);
 	/* clipping at the edges must not crash */
 	osd_begin(o);
@@ -126,6 +126,84 @@ int main(int argc, char **argv)
 			timer_px += ((g_buf[(y * g_w + x) / 4] >> ((3 - (x & 3)) * 2)) & 3) == 3;
 	if (top_left) { printf("FAIL: hidden mode still drawn (%d px)\n", top_left); fails++; }
 	if (!timer_px) { printf("FAIL: moved timer not at its new place\n"); fails++; }
+
+	/* link: text, and drawn only with a link */
+	{
+		static const struct { int ok, mcs, k, n, x2, approx; const char *want; } lt[] = {
+			{ 1, 1, 8, 16, 40, 0, "MCS1 8/16 20dBm" },        /* 8812CU level 40 */
+			{ 1, 2, 8, 12, 55, 1, "MCS2 8/12 ~27.5dBm" },     /* 8812AU index 55 */
+			{ 1, 0, 4, 8, -1, 0, "MCS0 4/8" },                /* level unknown */
+			{ 1, 7, 32, 32, 63, 1, "MCS7 32/32 ~31.5dBm" },   /* longest: osd_elem_chars */
+			{ 0, 1, 8, 16, 40, 0, "" },                       /* no link */
+		};
+		for (unsigned i = 0; i < sizeof lt / sizeof lt[0]; i++) {
+			osd_view_t lv = v;
+			char got[64];
+			lv.link_ok = lt[i].ok; lv.mcs = lt[i].mcs; lv.fec_k = lt[i].k; lv.fec_n = lt[i].n;
+			lv.tx_dbm_x2 = lt[i].x2; lv.tx_approx = lt[i].approx;
+			osd_link_text(&lv, got, sizeof got);
+			if (strcmp(got, lt[i].want)) { printf("FAIL: link text '%s', want '%s'\n", got, lt[i].want); fails++; }
+			if ((int)strlen(got) > osd_elem_chars[OSD_LINK]) { printf("FAIL: link text longer than its box\n"); fails++; }
+		}
+	}
+	osd_layout_parse("mode:0:0:0,armed:0:0:0,rec:0:0:0,timer:0:0:0,temp:0:0:0,battery:0:0:0,mah:0:0:0,"
+			 "video:0:0:0,uplink:0:0:0,lq:0:0:0,link:1:0:300,cross:0:0:0", pos);
+	v.pos = pos;
+	const osd_ext_t *ext_keep = v.ext;
+	v.ext = NULL;                       /* the external box is near that band */
+	int band[2];
+	for (int k = 0; k < 2; k++) {
+		v.link_ok = !k;
+		osd_draw_view(o, &v);
+		int y0 = 300 * g_h / 1000;
+		band[k] = 0;
+		for (int y = y0; y < y0 + lh && y < g_h; y++)
+			for (int x = 0; x < g_w / 3; x++)
+				band[k] += ((g_buf[(y * g_w + x) / 4] >> ((3 - (x & 3)) * 2)) & 3) == 3;
+	}
+	if (!band[0]) { printf("FAIL: link not drawn\n"); fails++; }
+	if (band[1]) { printf("FAIL: link drawn without a link (%d px)\n", band[1]); fails++; }
+	v.link_ok = 1;
+
+	/* cell and gforce: drawn only with a cell count / a recent SCALED_IMU */
+	osd_layout_parse("mode:0:0:0,armed:0:0:0,rec:0:0:0,timer:0:0:0,temp:0:0:0,battery:0:0:0,mah:0:0:0,"
+			 "video:0:0:0,uplink:0:0:0,lq:0:0:0,link:0:0:0,cell:1:0:300,gforce:1:0:600,cross:0:0:0", pos);
+	v.pos = pos;
+	for (int k = 0; k < 2; k++) {
+		t.cells = k ? 0 : 4;
+		t.acc[0] = -0.2f; t.acc[1] = 0.1f; t.acc[2] = 2.5f;
+		t.acc_ms = k ? now - 5000 : now;
+		osd_draw_view(o, &v);
+		for (int e = 0; e < 2; e++) {
+			int y0 = (e ? 600 : 300) * g_h / 1000, px = 0;
+			for (int y = y0; y < y0 + lh && y < g_h; y++)
+				for (int x = 0; x < g_w / 3; x++)
+					px += ((g_buf[(y * g_w + x) / 4] >> ((3 - (x & 3)) * 2)) & 3) == 3;
+			if (!k && !px) { printf("FAIL: %s not drawn\n", e ? "gforce" : "cell"); fails++; }
+			if (k && px) { printf("FAIL: %s drawn without data (%d px)\n", e ? "gforce" : "cell", px); fails++; }
+		}
+	}
+	t.cells = 4;
+	t.acc_ms = now;
+	{
+		static const struct { float x, y, z; const char *want; } gt[] = {
+			{ -0.2f, 0.1f, 1.3f, "X-0.2 Y+0.1 Z+1.3" },
+			{ 0, 0, 0, "X+0.0 Y+0.0 Z+0.0" },
+			{ -12.f, 15.f, -30.f, "X-9.9 Y+9.9 Z-9.9" },   /* clamped: longest */
+		};
+		for (unsigned i = 0; i < sizeof gt / sizeof gt[0]; i++) {
+			telem_t gtl = t;
+			char got[64];
+			gtl.acc[0] = gt[i].x; gtl.acc[1] = gt[i].y; gtl.acc[2] = gt[i].z;
+			osd_gforce_text(&gtl, got, sizeof got);
+			if (strcmp(got, gt[i].want)) { printf("FAIL: gforce text '%s', want '%s'\n", got, gt[i].want); fails++; }
+			if ((int)strlen(got) > osd_elem_chars[OSD_GFORCE]) { printf("FAIL: gforce text longer than its box\n"); fails++; }
+		}
+	}
+	if (telem_cell_volts(&t) < 3.84f || telem_cell_volts(&t) > 3.86f) {
+		printf("FAIL: 15.4 V 4S = %.3f V a cell\n", telem_cell_volts(&t)); fails++;
+	}
+	v.ext = ext_keep;
 	v.pos = NULL;
 	g_updates = 0;
 	osd_draw_view(o, &v);               /* back to the default picture for the image */

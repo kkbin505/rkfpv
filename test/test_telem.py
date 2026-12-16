@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 PROG = sys.argv[1]
-CRC_EXTRA = {0: 50, 1: 124, 35: 244, 65: 118, 147: 154, 30: 39}
+CRC_EXTRA = {0: 50, 1: 124, 35: 244, 65: 118, 147: 154, 30: 39, 26: 170}
 passed = failed = 0
 
 
@@ -55,6 +55,10 @@ def rc_channels(rssi):
 
 def rc_raw(rssi):
     return struct.pack("<I8HBB", 1000, *([1500] * 8), 0, rssi)
+
+
+def scaled_imu(x, y, z):
+    return struct.pack("<I9h", 1000, x, y, z, 0, 0, 0, 0, 0, 0)
 
 
 def attitude():
@@ -144,6 +148,22 @@ r = run([(0, v1(35, rc_raw(200)))])
 check("rc_raw rssi", r.get("rc_rssi") == "200", r)
 r = run([(0, v1(65, rc_channels(255)))])
 check("rssi 255 = unknown", r.get("rc_rssi") == "-1", r)
+
+# SCALED_IMU: |acceleration| in g
+r = run([(0, v1(26, scaled_imu(0, 0, -1000)))])
+check("scaled_imu 1 g at rest", r.get("acc_g") == "1.00", r)
+r = run([(0, v2(26, scaled_imu(3000, 0, -4000)))])
+check("scaled_imu 5 g (v2, trimmed)", r.get("acc_g") == "5.00", r)
+check("scaled_imu per axis", r.get("acc") == "3.00,0.00,-4.00", r)
+
+# cell count from the first voltage, never lowered by sag
+for mv, cells in ((4200, 1), (8400, 2), (8700, 2), (6400, 2), (12600, 3), (16800, 4), (25200, 6)):
+    r = run([(0, v1(1, sys_status(mv, 100, 50)))])
+    check(f"{mv / 1000:.1f} V -> {cells}S", r.get("cells") == str(cells), r)
+r = run([(0, v1(1, sys_status(8400, 100, 50))), (1000, v1(1, sys_status(6000, 100, 50)))])
+check("sag keeps 2S, 3.00 V a cell", r.get("cells") == "2" and r.get("cell_v") == "3.00", r)
+r = run([(0, v1(1, sys_status(0xFFFF, 100, 50)))])
+check("unknown volts: no cells", r.get("cells") == "0" and r.get("cell_v") == "0.00", r)
 
 print(f"{passed}/{passed + failed} passed")
 sys.exit(1 if failed else 0)

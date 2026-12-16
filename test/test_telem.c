@@ -29,9 +29,9 @@ int main(int argc, char **argv)
 	char mode[32];
 	telem_mode_name(&t, mode, sizeof mode);
 	printf("mode=%s armed=%d volts=%.2f amps=%.2f remaining=%d mah=%d rc_rssi=%d "
-	       "flight_ms=%llu ok=%lu bad=%lu autopilot=%u type=%u\n",
+	       "flight_ms=%llu ok=%lu bad=%lu autopilot=%u type=%u acc_g=%.2f acc=%.2f,%.2f,%.2f cells=%d cell_v=%.2f\n",
 	       mode, t.armed, t.volts, t.amps, t.remaining, t.mah, t.rc_rssi,
 	       (unsigned long long)telem_flight_ms(&t, now), t.frames_ok, t.frames_bad,
-	       t.autopilot, t.type);
+	       t.autopilot, t.type, t.acc_g, t.acc[0], t.acc[1], t.acc[2], t.cells, telem_cell_volts(&t));
 	return 0;
 }

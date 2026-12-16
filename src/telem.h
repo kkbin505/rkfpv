@@ -23,6 +23,13 @@ typedef struct {
 
 	int mah;                        /* BATTERY_STATUS current_consumed, -1 unknown */
 
+	float acc[3];                   /* SCALED_IMU: acceleration x, y, z in g (the FC's body axes) */
+	float acc_g;                    /* its magnitude */
+	uint64_t acc_ms;                /* when, 0 = never */
+
+	int cells;                      /* battery cells: osd_cells, else guessed from the first voltage */
+	int cells_fixed;                /* 1: set by osd_cells, never guessed */
+
 	int rc_rssi;                    /* RC_CHANNELS(_RAW).rssi 0..254, -1 unknown */
 	uint64_t rc_ms;
 
@@ -34,6 +41,13 @@ typedef struct {
 } telem_t;
 
 void telem_init(telem_t *t);
+
+/* volts per cell, 0 when the voltage or the cell count is unknown */
+float telem_cell_volts(const telem_t *t);
+/* battery cells from a voltage: the fewest cells at most 4.45 V each
+ * (LiHV full), so a 2S at 8.7 V is 2S; a 4S below 3.3 V a cell reads 3S:
+ * set osd_cells for that */
+int telem_guess_cells(float volts);
 
 /* parse whole MAVLink frames in a datagram (v1/v2, mixed) */
 void telem_feed(telem_t *t, const uint8_t *buf, size_t len, uint64_t now_ms);

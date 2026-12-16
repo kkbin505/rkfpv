@@ -8,12 +8,13 @@
 /* Default layout (osd_default_layout in config.c); every element can be
  * moved or hidden with osd_layout (the configurator's OSD tab):
  *
- *  MODE            REC          T 03:12
- *  ARMED                         CPU 52C
+ *  MODE       MCS1 8/16 20dBm     T 03:12
+ *  ARMED           REC           CPU 52C
+ *  X-0.1 Y+0.0 Z+1.0
  *                   +
- *                           1152x648 60fps
- *  1234 mAh                 UL -48dBm 98%
- *  16.4V 12.3A 78%                LQ 99%      */
+ *  CELL 4.10V               1152x648 60fps
+ *  1234 mAh                WFB -48dBm 98%
+ *  16.4V 12.3A 78%           RC RSSI 99%      */
 
 typedef struct {
 	osd_t *o;
@@ -49,6 +50,25 @@ static void put(const lay_t *l, int i, const char *s)
 	else if (mid >= l->w / 3)
 		x += (bw - tw) / 2;             /* middle third: centred */
 	osd_text(l->o, x, y, s);
+}
+
+void osd_link_text(const osd_view_t *v, char *s, int size)
+{
+	s[0] = 0;
+	if (!v->link_ok)
+		return;
+	int n = snprintf(s, size, "MCS%d %d/%d", v->mcs, v->fec_k, v->fec_n);
+	if (v->tx_dbm_x2 >= 0 && n < size)
+		snprintf(s + n, size - n, " %s%d%sdBm", v->tx_approx ? "~" : "",
+			 v->tx_dbm_x2 / 2, v->tx_dbm_x2 % 2 ? ".5" : "");
+}
+
+void osd_gforce_text(const telem_t *t, char *s, int size)
+{
+	float g[3];
+	for (int i = 0; i < 3; i++)
+		g[i] = t->acc[i] > 9.9f ? 9.9f : t->acc[i] < -9.9f ? -9.9f : t->acc[i];
+	snprintf(s, (size_t)size, "X%+.1f Y%+.1f Z%+.1f", g[0], g[1], g[2]);
 }
 
 void osd_draw_view(osd_t *o, const osd_view_t *v)
@@ -92,6 +112,16 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 			snprintf(s, sizeof s, "%d mAh", t->mah);
 			put(&l, OSD_MAH, s);
 		}
+		float cv = telem_cell_volts(t);
+		if (cv > 0) {
+			snprintf(s, sizeof s, "CELL %.2fV", cv);
+			put(&l, OSD_CELL, s);
+		}
+	}
+
+	if (fc && t->acc_ms && v->now_ms - t->acc_ms < STALE_MS) {
+		osd_gforce_text(t, s, sizeof s);
+		put(&l, OSD_GFORCE, s);
 	}
 
 	if (v->vid_w > 0) {
@@ -103,16 +133,19 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 	}
 
 	if (v->ul_ok)
-		snprintf(s, sizeof s, "UL %ddBm %d%%", v->ul_rssi, v->ul_lq);
+		snprintf(s, sizeof s, "WFB %ddBm %d%%", v->ul_rssi, v->ul_lq);
 	else
-		snprintf(s, sizeof s, "UL --");
+		snprintf(s, sizeof s, "WFB --");
 	put(&l, OSD_UPLINK, s);
 
 	if (fc && t->rc_rssi >= 0 && v->now_ms - t->rc_ms < STALE_MS)
-		snprintf(s, sizeof s, "LQ %d%%", (t->rc_rssi * 100 + 127) / 254);
+		snprintf(s, sizeof s, "RC RSSI %d%%", (t->rc_rssi * 100 + 127) / 254);
 	else
-		snprintf(s, sizeof s, "LQ --");
+		snprintf(s, sizeof s, "RC RSSI --");
 	put(&l, OSD_LQ, s);
+
+	osd_link_text(v, s, sizeof s);
+	put(&l, OSD_LINK, s);
 
 	if (l.pos[OSD_CROSS].on)
 		osd_cross(o, l.pos[OSD_CROSS].x * l.w / 1000, l.pos[OSD_CROSS].y * l.h / 1000, l.h / 40);

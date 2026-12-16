@@ -40,6 +40,7 @@ struct bbdec {
 	bbd_def_t def[5];               /* I P S G H */
 	int data_version, i_interval, p_step;
 	int minthrottle, vbatref, motor_min, bf_major;
+	int acc_1g;                     /* "H acc_1G": accelerometer counts per 1 g */
 	int in_header;                  /* still reading "H " lines */
 	int unsupported;                /* an encoding / predictor we don't know: stop */
 	char why[64];
@@ -57,6 +58,7 @@ struct bbdec {
 
 	/* field indexes (-1: not in this log) */
 	int f_iter, f_time, f_vbat, f_amps, f_rssi, f_motor0, f_mode, f_gps_lat, f_gps_lon;
+	int f_acc[3];                   /* accSmooth[0..2] */
 
 	/* results */
 	unsigned long frames, corrupt, events;
@@ -64,6 +66,8 @@ struct bbdec {
 	double mah;                     /* integrated from amperageLatest */
 	int32_t mah_time;
 	int have_mah_time;
+	int32_t acc_peak[3];            /* main frame with the largest |acc| since bbd_acc_peak */
+	int64_t acc_peak_sq;            /* its |acc|^2 in counts, -1 = none yet */
 
 	bbd_frame_cb cb;
 	void *ctx;
@@ -78,5 +82,10 @@ int bbd_volts(const bbdec_t *d, float *v);      /* battery, V */
 int bbd_amps(const bbdec_t *d, float *a);       /* current, A */
 int bbd_rssi(const bbdec_t *d, int *r);         /* 0..1023 */
 int bbd_modes(const bbdec_t *d, uint32_t *f);   /* Betaflight flightModeFlags */
+/* acceleration (accSmooth, in g) of the frame with the largest magnitude
+ * since the last call, then starts over: a 1 kHz log read a few times a
+ * second keeps its short peaks (landings, crashes). 0: no acc in the log
+ * or no frame since the last call. */
+int bbd_acc_peak(bbdec_t *d, float g[3]);
 
 #endif
