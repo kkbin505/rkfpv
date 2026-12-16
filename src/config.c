@@ -11,7 +11,7 @@
 
 const char *const osd_elem_name[OSD_N] = {
 	"mode", "armed", "rec", "timer", "temp", "battery", "mah",
-	"video", "uplink", "lq", "link", "cross",
+	"video", "uplink", "lq", "link", "cell", "gforce", "cross",
 };
 
 /* longest text of each element, in characters (keep in sync with the
@@ -28,6 +28,8 @@ const int osd_elem_chars[OSD_N] = {
 	15,     /* UL -100dBm 100% */
 	7,      /* LQ 100% */
 	19,     /* MCS7 32/32 ~31.5dBm */
+	11,     /* CELL 12.60V (a wrong cell count) */
+	5,      /* 99.9G */
 	1,      /* crosshair */
 };
 
@@ -44,6 +46,8 @@ const osd_pos_t osd_default_layout[OSD_N] = {
 	{ 1, 833, 883 }, /* uplink     2nd line */
 	{ 1, 908, 919 }, /* lq         bottom line */
 	{ 1, 410, 44 },  /* link       top centre */
+	{ 1, 25, 847 },  /* cell       bottom left, 3rd line */
+	{ 1, 25, 118 },  /* gforce     top left, 3rd line */
 	{ 1, 500, 500 }, /* cross      centre */
 };
 
@@ -143,6 +147,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->osd = 1;             /* OSD on by default (release default) */
 	c->osd_ext_port = 0;    /* other programs draw into the OSD (osd_ext.h) */
 	c->osd_ext_ttl_ms = 500;
+	c->osd_cells = 0;
 	c->frame_tap = 0;       /* small grey copy in shared memory (frametap.h) */
 	c->frame_tap_fps = 10;
 	c->frame_tap_scale = 2;
@@ -306,6 +311,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("osd", osd, 0, 1);
 	INT_KEY("osd_ext_port", osd_ext_port, 0, 65535);
 	INT_KEY("osd_ext_ttl_ms", osd_ext_ttl_ms, 100, 10000);
+	INT_KEY("osd_cells", osd_cells, 0, 14);
 	INT_KEY("frame_tap", frame_tap, 0, 1);
 	INT_KEY("frame_tap_fps", frame_tap_fps, 1, 30);
 	INT_KEY("frame_tap_scale", frame_tap_scale, 1, 4);

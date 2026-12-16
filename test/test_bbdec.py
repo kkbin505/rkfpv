@@ -164,6 +164,9 @@ MAIN = [
     ("motor[1]", 0, 5, 0, 3, 0, (158, 2047)),
     ("motor[2]", 0, 5, 0, 3, 0, (158, 2047)),
     ("motor[3]", 0, 5, 0, 3, 0, (158, 2047)),
+    ("accSmooth[0]", 1, 0, 0, 1, 0, (-4096, 4096)),
+    ("accSmooth[1]", 1, 0, 0, 1, 0, (-4096, 4096)),
+    ("accSmooth[2]", 1, 0, 0, 1, 0, (-4096, 4096)),
 ]
 SLOW = [("flightModeFlags", 0, 0, 1), ("stateFlags", 0, 0, 1), ("failsafePhase", 0, 0, 7),
         ("rxSignalReceived", 0, 0, 7), ("rxFlightChannelsValid", 0, 0, 7)]
@@ -172,6 +175,7 @@ GPS = [("time", 0, 10, 1), ("GPS_numSat", 0, 0, 1), ("GPS_coord[0]", 1, 7, 0), (
 HOME = [("GPS_home[0]", 1, 0, 0), ("GPS_home[1]", 1, 0, 0)]
 
 MINTHR, VBATREF, MOTOR_MIN, P_STEP, I_INTERVAL = 1070, 1590, 158, 4, 32
+ACC_1G = 2048
 
 
 def header():
@@ -193,7 +197,7 @@ def header():
                   f"H Field {t} encoding:" + ",".join(str(f[3]) for f in d)]
     lines += ["H Firmware type:Cleanflight", "H Firmware revision:Betaflight 4.5.1 (77d01ba3b) STM32F411",
               f"H I interval:{I_INTERVAL}", f"H P interval:{P_STEP}", f"H P ratio:{I_INTERVAL // P_STEP}",
-              f"H minthrottle:{MINTHR}", f"H vbatref:{VBATREF}", f"H motorOutput:{MOTOR_MIN},2047"]
+              f"H minthrottle:{MINTHR}", f"H vbatref:{VBATREF}", f"H acc_1G:{ACC_1G}", f"H motorOutput:{MOTOR_MIN},2047"]
     return ("\n".join(lines) + "\n").encode()
 
 

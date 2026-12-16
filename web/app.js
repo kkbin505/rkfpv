@@ -772,6 +772,8 @@ const OSD_ELEMS = [
   ["uplink", "UL -100dBm 100%", "UL -48dBm 98%"],
   ["lq", "LQ 100%", "LQ 99%"],
   ["link", "MCS7 32/32 ~31.5dBm", "MCS1 8/16 20dBm"],
+  ["cell", "CELL 12.60V", "CELL 3.85V"],
+  ["gforce", "99.9G", "1.0G"],
   ["cross", "+", "+"],
 ];
 const osdLabel = (n) => t(`osd.el.${n}`);

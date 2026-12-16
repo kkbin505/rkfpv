@@ -1335,6 +1335,14 @@ int main(int argc, char **argv)
 				fps_n0 = n;
 				fps_t0 = now_ms;
 			}
+			/* osd_cells (may change on SIGHUP): fixed count, else guessed */
+			if (cfg.osd_cells) {
+				telem.cells = cfg.osd_cells;
+				telem.cells_fixed = 1;
+			} else if (telem.cells_fixed) {
+				telem.cells = 0;
+				telem.cells_fixed = 0;
+			}
 			osd_view_t v = { &telem, rec, 0, 0, 0, now_ms, temp_ok, temp_c,
 					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos,
 					 0, 0, 0, 0, -1, 0 };   /* link: read in draw_osd */

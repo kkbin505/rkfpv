@@ -10,8 +10,9 @@
  *
  *  MODE       MCS1 8/16 20dBm     T 03:12
  *  ARMED           REC           CPU 52C
+ *  1.0G
  *                   +
- *                           1152x648 60fps
+ *  CELL 4.10V               1152x648 60fps
  *  1234 mAh                 UL -48dBm 98%
  *  16.4V 12.3A 78%                LQ 99%      */
 
@@ -103,6 +104,16 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 			snprintf(s, sizeof s, "%d mAh", t->mah);
 			put(&l, OSD_MAH, s);
 		}
+		float cv = telem_cell_volts(t);
+		if (cv > 0) {
+			snprintf(s, sizeof s, "CELL %.2fV", cv);
+			put(&l, OSD_CELL, s);
+		}
+	}
+
+	if (fc && t->acc_ms && v->now_ms - t->acc_ms < STALE_MS) {
+		snprintf(s, sizeof s, "%.1fG", t->acc_g > 99.9f ? 99.9f : t->acc_g);
+		put(&l, OSD_GFORCE, s);
 	}
 
 	if (v->vid_w > 0) {

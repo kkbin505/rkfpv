@@ -122,7 +122,7 @@ def main():
 
         # long values and paths: the web page's OSD tab and IQ switch
         layout = ("mode:1:30:44,armed:1:25:81,rec:1:457:81,timer:1:908:44,temp:1:898:81,battery:1:25:919,"
-                  "mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,link:1:410:44,cross:1:500:500")
+                  "mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,link:1:410:44,cell:1:25:847,gforce:1:25:118,cross:1:500:500")
         check("layout is longer than the old 64-char limit", len(layout) > 150)
         r, _, _ = request(s, "o1", f"set osd_layout {layout}")
         check("set osd_layout (long value)", r and r["ok"], r)

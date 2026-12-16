@@ -325,6 +325,8 @@ static void header_line(bbdec_t *d, char *line)
 		d->minthrottle = atoi(v);
 	} else if (!strcmp(k, "vbatref")) {
 		d->vbatref = atoi(v);
+	} else if (!strcmp(k, "acc_1G")) {
+		d->acc_1g = atoi(v);
 	} else if (!strcmp(k, "motorOutput")) {
 		d->motor_min = atoi(v);
 	} else if (!strcmp(k, "Firmware revision")) {
@@ -385,6 +387,11 @@ static void header_done(bbdec_t *d)
 	d->f_mode = find_field(&d->def[D_S], "flightModeFlags");
 	d->f_gps_lat = find_field(&d->def[D_G], "GPS_coord[0]");
 	d->f_gps_lon = find_field(&d->def[D_G], "GPS_coord[1]");
+	for (int i = 0; i < 3; i++) {
+		char n[24];
+		snprintf(n, sizeof n, "accSmooth[%d]", i);
+		d->f_acc[i] = find_field(I, n);
+	}
 }
 
 /* ---- frames ------------------------------------------------------------ */
@@ -535,6 +542,16 @@ static void main_frame_done(bbdec_t *d, char type)
 		d->have_mah_time = 1;
 		d->last_main_time = t;
 	}
+	if (d->f_acc[0] >= 0 && d->f_acc[1] >= 0 && d->f_acc[2] >= 0) {
+		int64_t sq = 0;
+		for (int i = 0; i < 3; i++)
+			sq += (int64_t)d->cur[d->f_acc[i]] * d->cur[d->f_acc[i]];
+		if (sq > d->acc_peak_sq) {
+			d->acc_peak_sq = sq;
+			for (int i = 0; i < 3; i++)
+				d->acc_peak[i] = d->cur[d->f_acc[i]];
+		}
+	}
 	memcpy(d->prev2, type == 'I' ? d->cur : d->prev, sizeof d->prev2);
 	memcpy(d->prev, d->cur, sizeof d->prev);
 	d->have_main = d->have_main < 2 ? d->have_main + 1 : 2;
@@ -618,6 +635,8 @@ void bbd_init(bbdec_t *d, bbd_frame_cb cb, void *ctx)
 	d->p_step = 1;
 	d->f_iter = d->f_time = d->f_vbat = d->f_amps = d->f_rssi = d->f_motor0 = -1;
 	d->f_mode = d->f_gps_lat = d->f_gps_lon = -1;
+	d->f_acc[0] = d->f_acc[1] = d->f_acc[2] = -1;
+	d->acc_peak_sq = -1;
 	d->cb = cb;
 	d->ctx = ctx;
 }
@@ -711,5 +730,15 @@ int bbd_modes(const bbdec_t *d, uint32_t *f)
 	if (d->f_mode < 0)
 		return 0;
 	*f = (uint32_t)d->slow[d->f_mode];
+	return 1;
+}
+
+int bbd_acc_peak(bbdec_t *d, float g[3])
+{
+	if (d->acc_peak_sq < 0 || d->acc_1g <= 0)
+		return 0;
+	for (int i = 0; i < 3; i++)
+		g[i] = (float)d->acc_peak[i] / (float)d->acc_1g;
+	d->acc_peak_sq = -1;
 	return 1;
 }

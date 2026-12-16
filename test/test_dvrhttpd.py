@@ -372,7 +372,7 @@ def main():
         st, h, b = req("POST", "/api/fpv", H, body=backup)
         check("fpv: backup restore with 60 settings", st == 200 and json.loads(b).get("ok") is True, b[:200])
         layout = (b"mode:1:30:44,armed:1:25:81,rec:1:457:81,timer:1:908:44,temp:1:898:81,battery:1:25:919,"
-                  b"mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,link:1:410:44,cross:1:500:500")
+                  b"mah:1:25:883,video:1:833:847,uplink:1:833:883,lq:1:908:919,link:1:410:44,cell:1:25:847,gforce:1:25:118,cross:1:500:500")
         st, h, b = req("POST", "/api/fpv", H, body=b"set osd_layout " + layout)
         check("fpv: long osd_layout passes", json.loads(b).get("args") == "set osd_layout " + layout.decode() + " --json", b)
         for d_ in (b"/userdata/iq", b"/oem/usr/share/iqfiles"):

@@ -164,6 +164,30 @@ int main(int argc, char **argv)
 	if (!band[0]) { printf("FAIL: link not drawn\n"); fails++; }
 	if (band[1]) { printf("FAIL: link drawn without a link (%d px)\n", band[1]); fails++; }
 	v.link_ok = 1;
+
+	/* cell and gforce: drawn only with a cell count / a recent SCALED_IMU */
+	osd_layout_parse("mode:0:0:0,armed:0:0:0,rec:0:0:0,timer:0:0:0,temp:0:0:0,battery:0:0:0,mah:0:0:0,"
+			 "video:0:0:0,uplink:0:0:0,lq:0:0:0,link:0:0:0,cell:1:0:300,gforce:1:0:600,cross:0:0:0", pos);
+	v.pos = pos;
+	for (int k = 0; k < 2; k++) {
+		t.cells = k ? 0 : 4;
+		t.acc_g = 2.5f;
+		t.acc_ms = k ? now - 5000 : now;
+		osd_draw_view(o, &v);
+		for (int e = 0; e < 2; e++) {
+			int y0 = (e ? 600 : 300) * g_h / 1000, px = 0;
+			for (int y = y0; y < y0 + lh && y < g_h; y++)
+				for (int x = 0; x < g_w / 3; x++)
+					px += ((g_buf[(y * g_w + x) / 4] >> ((3 - (x & 3)) * 2)) & 3) == 3;
+			if (!k && !px) { printf("FAIL: %s not drawn\n", e ? "gforce" : "cell"); fails++; }
+			if (k && px) { printf("FAIL: %s drawn without data (%d px)\n", e ? "gforce" : "cell", px); fails++; }
+		}
+	}
+	t.cells = 4;
+	t.acc_ms = now;
+	if (telem_cell_volts(&t) < 3.84f || telem_cell_volts(&t) > 3.86f) {
+		printf("FAIL: 15.4 V 4S = %.3f V a cell\n", telem_cell_volts(&t)); fails++;
+	}
 	v.ext = ext_keep;
 	v.pos = NULL;
 	g_updates = 0;

@@ -340,7 +340,7 @@ def mav_crc(data, extra):
     return crc
 
 
-CRC_EXTRA = {0: 50, 1: 124, 65: 118, 147: 154}
+CRC_EXTRA = {0: 50, 1: 124, 65: 118, 147: 154, 26: 170}
 
 
 def mav_frames(pkt):
@@ -418,6 +418,16 @@ def part4(bblog, d):
               len(rc) > 3 and all(r in rssis for r in rc), f"{[r for r in rc if r not in rssis][:3]}")
         bat = [struct.unpack_from("<i", f[2], 0)[0] for _, f in frames if f[0] == 147]
         check("-T: BATTERY_STATUS mAh counts up", len(bat) > 2 and bat[-1] >= bat[0] and bat[-1] > 0, f"{bat[:1]}..{bat[-1:]}")
+        # SCALED_IMU: the log's accSmooth (mG) of the frame with the largest
+        # magnitude since the last send, so short peaks are not lost
+        accs = [tuple(int(v) for v in r[-3:]) for r in rows]
+        mg = lambda a: tuple(int(round(v * 1000 / bbenc.ACC_1G)) for v in a)
+        known = {mg(a) for a in accs}
+        imu = [struct.unpack_from("<hhh", f[2], 4) for _, f in frames if f[0] == 26]
+        check("-T: SCALED_IMU acc (mG) are the log's accSmooth values",
+              len(imu) > 3 and all(v in known for v in imu), f"{[v for v in imu if v not in known][:3]}")
+        peak = max(accs, key=lambda a: sum(v * v for v in a))
+        check("-T: SCALED_IMU keeps the log's largest acceleration", mg(peak) in imu, f"{mg(peak)}")
 
         # a log bbdec cannot decode (no field definitions): no telemetry at all
         got.clear()

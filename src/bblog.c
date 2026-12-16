@@ -471,6 +471,17 @@ static void send_telem(bb_t *b, int armed)
 		pl[41] = (uint8_t)(m * 254 / 1023);
 		n += mav_pack(b, buf + n, 65, 118, pl, 42);
 	}
+	float g[3];
+	if (armed && bbd_acc_peak(&g_dec, g)) {         /* SCALED_IMU: peak acc, mG */
+		memset(pl, 0, sizeof pl);
+		put32(pl, (uint32_t)now_ms());
+		for (int i = 0; i < 3; i++) {
+			float mg = g[i] * 1000.0f;
+			mg = mg > 32767 ? 32767 : mg < -32767 ? -32767 : mg;
+			put16(pl + 4 + 2 * i, (uint16_t)(int16_t)(mg + (mg < 0 ? -0.5f : 0.5f)));
+		}
+		n += mav_pack(b, buf + n, 26, 170, pl, 22);
+	}
 	sendto(b->tfd, buf, n, 0, (struct sockaddr *)&b->tdst, sizeof b->tdst);
 	b->last_telem = now_ms();
 }
