@@ -117,7 +117,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_rc = RC_VBR;     /* quality where the scene needs it; the card has room */
 	c->dvr_bitrate_kbps = 8000;
 	c->dvr_gop = 30;        /* 1 s: fMP4 fragment and seek granularity */
-	c->dvr_osd = 1;
+	c->dvr_osd = 0;
 	c->dvr_trigger = 0;
 	c->dvr_arm_tail = 5;
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */

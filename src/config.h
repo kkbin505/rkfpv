@@ -95,7 +95,7 @@ typedef struct {
 	rc_mode_t dvr_rc;
 	int dvr_bitrate_kbps;
 	int dvr_gop;
-	int dvr_osd;            /* 1: OSD in the recording (own encoder only) */
+	int dvr_osd;            /* 1: OSD in the recording (own encoder only); default 0 = clean */
 	int dvr_trigger;        /* 0 always, 1 arm: record from arm to dvr_arm_tail after disarm */
 	int dvr_arm_tail;       /* s */
 	int dvr_usb;            /* 1: record also when the board is on a PC (read by S99fpv) */

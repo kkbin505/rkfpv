@@ -410,7 +410,7 @@
  "param.dvr_rc": "录像码率控制：vbr 把码率花在画面需要的地方",
  "param.dvr_gop": "录像关键帧间隔，帧。MP4 在内存里保存一个 GOP（码率 × GOP）：保持约 1 秒",
  "param.dvr_format": "mp4 = 分段 MP4（断电后也能播放），ts = MPEG-TS；从下一个文件开始生效",
- "param.dvr_osd": "录像里带 OSD。0 = 给 Gyroflow 用的干净录像，无线码流仍带 OSD。需要录像自己的编码器（dvr_size 不是 link）",
+ "param.dvr_osd": "录像里带 OSD。0 = 给 Gyroflow 用的干净录像，无线码流仍带 OSD。只在录像用自己的编码器时有效（dvr_size 不是 link）：link 录的就是图传码流，一定带 OSD",
  "param.blackbox": "保存飞控的 Betaflight 黑匣子（UART4 RX，BF：blackbox_device = SERIAL），存成 rec_SSSS_NN.bbl，和对应的录像放在一起，给 Gyroflow 用",
  "param.blackbox_baud": "黑匣子串口波特率：和飞控黑匣子端口一样。用 'fpv blackbox selftest' 检查",
  "param.blackbox_osd": "从黑匣子日志给 OSD 提供遥测：解锁时显示电池电压、电流、mAh、RSSI 和飞行模式，适合没有空余串口接 MAVLink 的飞控（Betaflight 里要勾选记录 Battery 和 RSSI）。如果 UART3 上的 MAVLink 也在给 OSD 送数据，就关掉",

@@ -276,7 +276,7 @@ H.265 的 MP4 用 VLC 能直接播放；Windows 自带播放器需要安装 "HEV
 
 ### Betaflight 黑盒（给 Gyroflow 增稳）
 
-飞控的 blackbox 设成串口输出（`blackbox_device = SERIAL`），TX 接板子的 UART4 RX。`bblog` 把每次解锁的日志存成和录像同名的 `rec_SSSS_NN.bbl`，和录像一起下载、一起按旧到新清理。`dvr_osd = 0` 让录像不烧 OSD。
+飞控的 blackbox 设成串口输出（`blackbox_device = SERIAL`），TX 接板子的 UART4 RX。`bblog` 把每次解锁的日志存成和录像同名的 `rec_SSSS_NN.bbl`，和录像一起下载、一起按旧到新清理。录像用自己的编码器时默认不烧 OSD（`dvr_osd = 0`）。
 
 不接飞控也能先验证串口：把 UART4 的 TX 和 RX 短接（Mini 排针 10–11，Pro 排针 6–7），运行 `fpv blackbox selftest`。接线和 BF 设置见 [docs/blackbox.md](docs/blackbox.md)。
 

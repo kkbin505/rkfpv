@@ -52,8 +52,8 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "isp_antiflicker", "55") == 0;
 	bad |= config_set(&d, "isp_wb", "shade") || d.isp.wb != 3;
 	bad |= config_set(&d, "isp_wb", "purple") == 0;
-	bad |= d.dvr_osd != 1 || d.blackbox != 0 || d.blackbox_baud != 1500000 || d.blackbox_osd != 1;   /* defaults */
-	bad |= config_set(&d, "dvr_osd", "0") || d.dvr_osd != 0;
+	bad |= d.dvr_osd != 0 || d.blackbox != 0 || d.blackbox_baud != 1500000 || d.blackbox_osd != 1;   /* defaults */
+	bad |= config_set(&d, "dvr_osd", "1") || d.dvr_osd != 1;
 	bad |= config_set(&d, "dvr_osd", "2") == 0;
 	bad |= d.osd_ext_port != 0 || d.osd_ext_ttl_ms != 500;             /* defaults */
 	bad |= config_set(&d, "osd_ext_port", "14580") || d.osd_ext_port != 14580;

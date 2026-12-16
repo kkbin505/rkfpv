@@ -117,7 +117,7 @@ test/bb_hil.sh
    ```sh
    fpv set blackbox 1 blackbox_baud 1500000
    fpv set dvr 1                       # 要在录像才会保存
-   fpv set dvr_osd 0                   # 录像不烧 OSD（Gyroflow 需要干净画面）
+   fpv set dvr_osd 0                   # 默认值：录像不烧 OSD（Gyroflow 需要干净画面）
    fpv restart video
    ```
    `dvr_osd = 0` 只有录像用单独的编码器时（`dvr_size` 不是 `link`）才有效；录的如果是图传那一路，画面里一定有 OSD。
