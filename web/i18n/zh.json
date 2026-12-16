@@ -43,7 +43,7 @@
  "osd.el.lq": "遥控链路质量",
  "osd.el.link": "无线：MCS / FEC / 发射功率",
  "osd.el.cell": "单节电压",
- "osd.el.gforce": "G 值（峰值）",
+ "osd.el.gforce": "G 值 X / Y / Z",
  "osd.el.cross": "准星",
  "tab.dvr": "录像",
  "tab.presets": "预设",

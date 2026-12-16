@@ -29,7 +29,7 @@ const int osd_elem_chars[OSD_N] = {
 	7,      /* LQ 100% */
 	19,     /* MCS7 32/32 ~31.5dBm */
 	11,     /* CELL 12.60V (a wrong cell count) */
-	5,      /* 99.9G */
+	17,     /* X-9.9 Y-9.9 Z-9.9 */
 	1,      /* crosshair */
 };
 

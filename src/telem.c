@@ -93,6 +93,9 @@ static void handle(telem_t *t, uint32_t id, const uint8_t *p, uint8_t compid, ui
 	}
 	case MSG_SCALED_IMU: {
 		float x = (int16_t)u16(p + 4), y = (int16_t)u16(p + 6), z = (int16_t)u16(p + 8);
+		t->acc[0] = x / 1000.0f;
+		t->acc[1] = y / 1000.0f;
+		t->acc[2] = z / 1000.0f;
 		t->acc_g = sqrtf(x * x + y * y + z * z) / 1000.0f;
 		t->acc_ms = now;
 		break;

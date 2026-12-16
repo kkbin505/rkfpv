@@ -171,7 +171,7 @@ int main(int argc, char **argv)
 	v.pos = pos;
 	for (int k = 0; k < 2; k++) {
 		t.cells = k ? 0 : 4;
-		t.acc_g = 2.5f;
+		t.acc[0] = -0.2f; t.acc[1] = 0.1f; t.acc[2] = 2.5f;
 		t.acc_ms = k ? now - 5000 : now;
 		osd_draw_view(o, &v);
 		for (int e = 0; e < 2; e++) {
@@ -185,6 +185,21 @@ int main(int argc, char **argv)
 	}
 	t.cells = 4;
 	t.acc_ms = now;
+	{
+		static const struct { float x, y, z; const char *want; } gt[] = {
+			{ -0.2f, 0.1f, 1.3f, "X-0.2 Y+0.1 Z+1.3" },
+			{ 0, 0, 0, "X+0.0 Y+0.0 Z+0.0" },
+			{ -12.f, 15.f, -30.f, "X-9.9 Y+9.9 Z-9.9" },   /* clamped: longest */
+		};
+		for (unsigned i = 0; i < sizeof gt / sizeof gt[0]; i++) {
+			telem_t gtl = t;
+			char got[64];
+			gtl.acc[0] = gt[i].x; gtl.acc[1] = gt[i].y; gtl.acc[2] = gt[i].z;
+			osd_gforce_text(&gtl, got, sizeof got);
+			if (strcmp(got, gt[i].want)) { printf("FAIL: gforce text '%s', want '%s'\n", got, gt[i].want); fails++; }
+			if ((int)strlen(got) > osd_elem_chars[OSD_GFORCE]) { printf("FAIL: gforce text longer than its box\n"); fails++; }
+		}
+	}
 	if (telem_cell_volts(&t) < 3.84f || telem_cell_volts(&t) > 3.86f) {
 		printf("FAIL: 15.4 V 4S = %.3f V a cell\n", telem_cell_volts(&t)); fails++;
 	}

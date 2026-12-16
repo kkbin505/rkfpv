@@ -10,7 +10,7 @@
  *
  *  MODE       MCS1 8/16 20dBm     T 03:12
  *  ARMED           REC           CPU 52C
- *  1.0G
+ *  X-0.1 Y+0.0 Z+1.0
  *                   +
  *  CELL 4.10V               1152x648 60fps
  *  1234 mAh                 UL -48dBm 98%
@@ -63,6 +63,14 @@ void osd_link_text(const osd_view_t *v, char *s, int size)
 			 v->tx_dbm_x2 / 2, v->tx_dbm_x2 % 2 ? ".5" : "");
 }
 
+void osd_gforce_text(const telem_t *t, char *s, int size)
+{
+	float g[3];
+	for (int i = 0; i < 3; i++)
+		g[i] = t->acc[i] > 9.9f ? 9.9f : t->acc[i] < -9.9f ? -9.9f : t->acc[i];
+	snprintf(s, (size_t)size, "X%+.1f Y%+.1f Z%+.1f", g[0], g[1], g[2]);
+}
+
 void osd_draw_view(osd_t *o, const osd_view_t *v)
 {
 	if (!o || osd_begin(o))
@@ -112,7 +120,7 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 	}
 
 	if (fc && t->acc_ms && v->now_ms - t->acc_ms < STALE_MS) {
-		snprintf(s, sizeof s, "%.1fG", t->acc_g > 99.9f ? 99.9f : t->acc_g);
+		osd_gforce_text(t, s, sizeof s);
 		put(&l, OSD_GFORCE, s);
 	}
 

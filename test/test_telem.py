@@ -154,6 +154,7 @@ r = run([(0, v1(26, scaled_imu(0, 0, -1000)))])
 check("scaled_imu 1 g at rest", r.get("acc_g") == "1.00", r)
 r = run([(0, v2(26, scaled_imu(3000, 0, -4000)))])
 check("scaled_imu 5 g (v2, trimmed)", r.get("acc_g") == "5.00", r)
+check("scaled_imu per axis", r.get("acc") == "3.00,0.00,-4.00", r)
 
 # cell count from the first voltage, never lowered by sag
 for mv, cells in ((4200, 1), (8400, 2), (8700, 2), (6400, 2), (12600, 3), (16800, 4), (25200, 6)):

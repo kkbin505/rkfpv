@@ -28,6 +28,10 @@ typedef struct {
 /* the link element's text, e.g. "MCS1 8/16 20dBm" ("" without a link) */
 void osd_link_text(const osd_view_t *v, char *s, int size);
 
+/* the gforce element's text: the FC's acceleration per body axis, in g,
+ * e.g. "X-0.2 Y+0.1 Z+1.3" (Betaflight: X forward, Y left, Z up) */
+void osd_gforce_text(const telem_t *t, char *s, int size);
+
 /* one full redraw: begin, draw, commit */
 void osd_draw_view(osd_t *o, const osd_view_t *v);
 

@@ -43,7 +43,7 @@
  "osd.el.lq": "RC link quality",
  "osd.el.link": "Radio: MCS / FEC / TX power",
  "osd.el.cell": "Volts per cell",
- "osd.el.gforce": "G-force (peak)",
+ "osd.el.gforce": "G-force X / Y / Z",
  "osd.el.cross": "Crosshair",
  "tab.dvr": "DVR",
  "tab.presets": "Presets",

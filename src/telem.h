@@ -23,7 +23,8 @@ typedef struct {
 
 	int mah;                        /* BATTERY_STATUS current_consumed, -1 unknown */
 
-	float acc_g;                    /* SCALED_IMU: |acceleration| in g */
+	float acc[3];                   /* SCALED_IMU: acceleration x, y, z in g (the FC's body axes) */
+	float acc_g;                    /* its magnitude */
 	uint64_t acc_ms;                /* when, 0 = never */
 
 	int cells;                      /* battery cells: osd_cells, else guessed from the first voltage */
