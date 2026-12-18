@@ -83,7 +83,7 @@ There's no video from before arming: the Mini doesn't have the RAM for a pre-rec
 | `dvr_size` | Meaning |
 |---|---|
 | **link** (default) | records **the radio stream itself**: same resolution, bitrate and OSD as your goggles. No extra RAM. |
-| 1920x1080, 1280x720, 2304x1296 | a **second encoder** makes a separate, higher-quality recording. Needs much more RAM. |
+| 1920x1080, 1280x720, 2304x1296 | a **second encoder** makes a separate, higher-quality recording. Uses more RAM. |
 
 `link` is the safe choice and works with every `video_mode`. With `link` the OSD is always in the recording, because the radio stream carries it.
 
@@ -96,7 +96,7 @@ fpv set dvr_size 1920x1080 dvr_bitrate 10000 dvr_rc vbr dvr_osd 0
 Things to know before you do the same:
 
 - It doesn't work with **648p60**: the sensor can't do 60 fps and a 1080p recording at the same time.
-- RAM on the Mini is tight. Test it on the bench in FPV mode before you fly.
+- The RV1103 (Mini) handles it: I tested 1080p at 10 Mbit/s on 2026-12-17.
 - I also tried 15000 kbit/s: after 3–5 minutes the ground station lost video. I haven't found out why yet, so I stay at 10000.
 
 `dvr_bitrate`, `dvr_rc`, `dvr_gop` and `dvr_osd` only apply with a second encoder.
@@ -138,7 +138,7 @@ fpv dvr start        # / stop
 
 - [ ] Card inserted before power-on; formatted (Mini B / Pro)
 - [ ] `dvr = 1`; `dvr_trigger` = `arm` if the FC is connected, `always` if not
-- [ ] `dvr_size`: `link`, or a separate recording tested on the bench first
+- [ ] `dvr_size`: `link`, or a separate 1080p recording (10000 kbit/s)
 - [ ] A test recording downloaded and played on the PC
 
 **Next:** [Part 6: OSD](tutorial-06-osd.md)

@@ -68,7 +68,7 @@ The web page is built on the same commands.
 
 ## Testing
 
-I spent 16 years in CAE, where you don't trust a result you haven't verified, so there's a lot of testing here: host unit tests, hardware-in-the-loop tests on the real board's UARTs, and an automated TX power sweep per WiFi card. And real flights. They found things the bench never did (see the tutorials).
+There's a lot of testing here: host unit tests, hardware-in-the-loop tests on the real board's UARTs, and an automated TX power sweep per WiFi card. And real flights. They found things the bench never did (see the tutorials).
 
 ## Open source
 
