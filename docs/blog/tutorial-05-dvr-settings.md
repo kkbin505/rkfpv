@@ -97,6 +97,7 @@ Things to know before you do the same:
 
 - It doesn't work with **648p60**: the sensor can't do 60 fps and a 1080p recording at the same time.
 - The RV1103 (Mini) handles it: I tested 1080p at 10 Mbit/s on 2026-12-17.
+- The RV1106 (Pico Pro / Max) has much more headroom: it handled DVR up to 35 Mbit/s. The setting currently stops at 20000 kbit/s, though.
 - I also tried 15000 kbit/s: after 3–5 minutes the ground station lost video. I haven't found out why yet, so I stay at 10000.
 
 `dvr_bitrate`, `dvr_rc`, `dvr_gop` and `dvr_osd` only apply with a second encoder.

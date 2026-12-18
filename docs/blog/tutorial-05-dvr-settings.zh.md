@@ -97,6 +97,7 @@ fpv set dvr_size 1920x1080 dvr_bitrate 10000 dvr_rc vbr dvr_osd 0
 
 - **648p60** 不行：传感器做不到 60 fps 和 1080p 录像同时开。
 - RV1103（Mini）带得动：1080p、10 Mbit/s 我 2026-12-17 实测过。
+- RV1106（Pico Pro / Max）余量大得多，录像最高跑到过 35 Mbit/s。不过目前设置里最高只能填 20000 kbit/s。
 - 我试过 15000 kbit/s，3–5 分钟后地面就没画面了，原因还没找到，所以我一直用 10000。
 
 `dvr_bitrate`、`dvr_rc`、`dvr_gop` 和 `dvr_osd` 只在用第二个编码器时才有效。
