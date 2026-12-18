@@ -1,5 +1,5 @@
 ---
-title: "rkfpv Tutorial 1: Flashing rkfpv to a Luckfox Pico Mini A or B"
+title: "rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit"
 date: 2026-12-15
 lang: en
 series: "rkfpv tutorial"
@@ -8,55 +8,84 @@ part: 1
 
 # rkfpv Tutorial 1: Flashing rkfpv to a Luckfox Pico Mini A or B
 
-This is the first part of a step-by-step series on building an rkfpv digital FPV air unit. In this part we put the firmware on the board. By the end, your Pico Mini boots rkfpv and you can check its version.
+## What is rkfpv
+
+rkfpv is an air unit built on the Luckfox RV1103 Pico Mini. The board is cheap and tiny, and it comes with a camera, USB-C and a TF card slot, which makes it a good fit for an air unit. So this project happened. After SimpleTX, it's another really fun one.
+
+This is the first part of the rkfpv digital FPV air unit series: turning an RV1103 Pico Mini into an air unit.
+You also need a supported WiFi card. These two have been tested:
+
+- RTL8812AU
+- RTL8812CU (its 5 GHz hotspot doesn't come up yet; pick the AU if you want the hotspot)
 
 **You will need**
 
+First, order a Pico Mini plus the matching SC3336 camera from Luckfox. The price moves around: I paid 56 CNY, now it's 45.
+
 - a Luckfox Pico Mini **A** or **B** (RV1103)
-- a USB-C data cable (not a charge-only cable)
+- a USB Type-C **data cable**
 - a PC (Windows or Linux)
-- Mini A: a TF card, 8 GB or more (A1 class recommended)
-- Mini B: optionally a TF card for recordings
+- Mini A: a TF card; A1 class if you want DVR recording
+- Mini B: as a pure air unit you can flash the firmware straight to the onboard flash, but for recordings you also need an A1 (or better) TF card
 
 **You will learn**
 
 - the difference between the Mini A and Mini B, and which image to use
 - how to write the TF card image (Mini A)
-- how to flash the onboard NAND with SocToolKit or `upgrade_tool` (Mini B)
+- how to flash the onboard NAND (Mini B, following Luckfox's own guide)
 - how to check that the first boot worked
 
-> **Alpha software.** rkfpv is in alpha. Bench-test every new image before you fly it, and don't fly where losing the picture would put people or property at risk.
+> **Alpha software.** rkfpv is in alpha. Bench-test every new image after flashing, before you fly it, and don't fly where losing the picture would put people or property at risk.
 
 ## Mini A or Mini B?
 
-The two boards look almost the same. The difference is where the system lives:
+The two boards look almost the same. The difference is whether there is onboard flash:
 
 | Board | System on | Recordings on | Image file |
 |---|---|---|---|
 | **Pico Mini A** | the TF card | a second partition on the same card | `rkfpv-<version>-mini-a-sd_update.img` |
 | **Pico Mini B** | onboard 128 MB SPI NAND | a TF card in the slot (optional) | `rkfpv-<version>-mini-b-update.img` |
 
-If you're not sure which one you have, look for the NAND chip next to the RV1103: the Mini B has one, the Mini A doesn't. Or check the shop listing.
+If you're not sure which one you have, look for the NAND chip next to the RV1103: the Mini B has one, the Mini A doesn't. Or check the shop listing. The easiest way is the price: the Mini B has an extra NAND chip and costs a bit more. Honestly, the difference would buy you a 16 GB TF card.
 
-![Pico Mini A and Mini B side by side](/img/tutorial/01-mini-a-vs-b.jpg)
-<!-- SHOT 01-mini-a-vs-b: photo, Mini A and Mini B side by side, top side up, arrow on the SPI NAND chip of the Mini B -->
+![Pico Mini A: no NAND chip](01-mini-a.png)
+
+![Pico Mini B: an extra NAND chip below the camera connector](01-mini-b.png)
+
+*Pictures: Luckfox product page.*
 
 ## Download the image
 
-Get the image for your board from the [Releases page](https://github.com/kkbin505/rkfpv/releases). Each release also has a `SHA256SUMS-images` file. Check your download against it before flashing:
+Download the image for your board from the [Releases page](https://github.com/kkbin505/rkfpv/releases), together with `SHA256SUMS-images`.
+
+Check the image before flashing: the value you get must match the line for that file in `SHA256SUMS-images`.
 
 ```sh
-sha256sum -c SHA256SUMS-images --ignore-missing      # Linux / macOS
+sha256sum rkfpv-<version>-mini-a-sd_update.img                  # Linux (macOS: shasum -a 256)
+certutil -hashfile rkfpv-<version>-mini-a-sd_update.img SHA256   # Windows
 ```
 
-On Windows, PowerShell does the same: `Get-FileHash .\rkfpv-<version>-mini-b-update.img`. Compare the result with the line in `SHA256SUMS-images`.
+## Pico Mini B: flash the onboard NAND
 
-![Release page with the image files](/img/tutorial/01-release-page.png)
-<!-- SHOT 01-release-page: GitHub release page, assets list expanded, highlight the mini-a and mini-b images and SHA256SUMS-images -->
+The Mini B has its own flash chip, so you write the image over USB in **maskrom mode**. For the driver install and how to use SocToolKit, follow [Luckfox's official flashing guide](https://wiki.luckfox.com/Luckfox-Pico-Plus-Mini/Flash-image). Here are only the rkfpv-specific bits:
+
+- **Hold the BOOT button** on the Mini B, then plug it into the PC with the USB-C cable. Release BOOT once it's in; the board is now in maskrom mode.
+- In SocToolKit choose the chip **RV1103**.
+- Load the downloaded **`rkfpv-<version>-mini-b-update.img`**. rkfpv is one complete update.img; don't pick the separate partition files of the Luckfox firmware the way the official guide does.
+- When it's done, unplug the board and plug it in again normally (without BOOT).
+
+### The TF card on the Mini B
+
+On the Mini B the NAND holds the system (rootfs 106 MB) and your settings (userdata 16 MB). Recordings go to the TF card. Two things to know:
+
+- **Use a card with no system on it.** A bootable card wins: if the card has a system on it (for example the Mini A image, or a Luckfox image), the Mini B boots from the card and ignores what you flashed to the NAND. I fell into this one myself.
+- **Insert the card before power-on.** A card inserted after boot may not be seen, so to be safe put it in first.
+
+A new card has to be formatted once before it can record. Part 5 (DVR) covers it: one button in the configurator, or `fpv dvr format --yes`. The card is formatted as **ext4**, not FAT or exFAT. ext4 has a journal, so a power cut in flight won't damage the card. The downside is that Windows can't open it directly, so you download recordings with the built-in tool instead of a card reader.
 
 ## Pico Mini A: write the TF card
 
-The Mini A boots from the TF card, so the whole system goes onto the card. **Writing the image erases the whole card.**
+The Mini A boots from the TF card, so the whole system lives on the card. **Writing the image erases the whole card.**
 
 **Linux / macOS:** use `dd`. Check the device name twice; writing to the wrong disk destroys it.
 
@@ -65,58 +94,20 @@ lsblk                                   # find the card, e.g. /dev/sdb
 sudo dd if=rkfpv-<version>-mini-a-sd_update.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-**Windows:** use a raw image writer such as **balenaEtcher** or **Rufus**. They copy the file byte for byte, like `dd`. Pick the `.img`, pick the card, and write. *Not yet tested with rkfpv images on Windows: tell me which tool worked for you.*
+**Windows:** write the card with Luckfox's SocToolKit: switch to SD card mode, pick the `.img`, pick the card, write.
 
-![balenaEtcher with the Mini A image selected](/img/tutorial/01-etcher.png)
-<!-- SHOT 01-etcher: balenaEtcher (or Rufus) with rkfpv-<version>-mini-a-sd_update.img and the TF card selected, just before Flash -->
+![SocToolKit writing the Mini A TF card](/img/tutorial/01-soctoolkit-sd.png)
+<!-- SHOT 01-soctoolkit-sd: SocToolKit in SD card mode, rkfpv-<version>-mini-a-sd_update.img and the TF card selected, just before writing -->
 
-Put the card in the Mini A and power it up. **On the first boot the rest of the card becomes the recordings partition.** This takes a moment, so give it time.
-
-## Pico Mini B: flash the onboard NAND
-
-The Mini B has its own flash chip, so you write the image over USB in **maskrom mode**.
-
-### Windows: SocToolKit
-
-1. Install Rockchip's USB driver (**DriverAssistant**) and Luckfox's **SocToolKit**. Both are on Luckfox's download page.
-2. **Hold the BOOT button** on the Mini B, then plug it into the PC with the USB-C cable. Release BOOT once it's plugged in. The board is now in maskrom mode, and SocToolKit shows a device.
-3. In SocToolKit choose the chip **RV1103**.
-4. Load `rkfpv-<version>-mini-b-update.img` and click **Download**. Wait for it to finish.
-5. Unplug the board, then plug it in again normally (without BOOT).
-
-![SocToolKit with RV1103 selected](/img/tutorial/01-soctoolkit.png)
-<!-- SHOT 01-soctoolkit: SocToolKit main window, chip RV1103 selected, device found in maskrom, image loaded, Download button highlighted -->
-
-![Holding the BOOT button](/img/tutorial/01-boot-button.jpg)
-<!-- SHOT 01-boot-button: close-up photo of a finger on the BOOT button of the Mini B while plugging in the cable -->
-
-### Linux: upgrade_tool
-
-Luckfox's `upgrade_tool` does the same from the command line. Enter maskrom mode as in step 2, then:
-
-```sh
-sudo upgrade_tool uf rkfpv-<version>-mini-b-update.img
-```
-
-Linux can do this from the command line because `upgrade_tool` talks to the board directly over USB. On Windows, SocToolKit is the usual graphical front end.
-
-### The TF card on the Mini B
-
-On the Mini B the NAND holds the system (rootfs 106 MB) and your settings (userdata 16 MB). Recordings go to a TF card. Two things to know:
-
-- **Use a card with no system on it.** A bootable card always wins: if the card has a system on it (for example the Mini A image, or a Luckfox image), the Mini B boots from the card and ignores your NAND install. This catches a lot of people.
-- **Insert the card before power-on.** A card inserted later is not seen (confirmed on the Pro; the Mini B is expected to behave the same).
-
-A new card has to be formatted once for recordings. We'll do that in part 5 (DVR): it's one button in the configurator, or `fpv dvr format --yes`. The card is formatted as **ext4**, not FAT or exFAT. ext4 has a journal, so a power cut in flight doesn't damage the card. The downside is that Windows can't open it directly, so you download recordings through the configurator instead.
+Put the card in the Mini A and power it up. **On the first boot the rest of the card becomes the recordings partition.** That takes a moment, so be patient.
 
 ## Check the first boot
 
-Plug the board into your PC with the USB cable, **without the WiFi card connected**. The board waits up to 10 seconds for a PC, finds one, and starts in **debug mode**: no radio, just a small network device on the USB cable.
+**Leave the WiFi card unplugged** and connect the board to your PC with the USB cable. The board waits up to 10 seconds for a PC, finds one, and starts in **debug mode**: no radio, just a small network device on the USB cable.
 
-Open **http://10.0.0.1/** in Chrome or Edge. The **Status** tab shows the firmware version. If you see it, flashing worked.
+Open **http://10.0.0.1/** in Chrome or Edge. If the **Status** tab shows a firmware version, flashing worked.
 
-![Status tab showing the firmware version](/img/tutorial/01-status-version.png)
-<!-- SHOT 01-status-version: configurator Status tab over USB, highlight the "firmware <version>" line and the Debug mode badge -->
+![Status tab: Debug mode, firmware version in the BOARD card](01-status.png)
 
 If you have `adb` installed, you can also check from a terminal:
 
@@ -124,20 +115,28 @@ If you have `adb` installed, you can also check from a terminal:
 adb shell fpv version
 ```
 
-We'll go through the configurator properly in the next part.
+The output looks like this (the version is whatever image you downloaded):
+
+```
+rkfpv <version> (mini), built <date>
+rkfpv commit: <commit>
+luckfox-pico SDK: <commit>
+```
+
+The configurator gets its own part next.
 
 **If nothing appears:**
 
-- Try another cable. Many USB-C cables are charge-only.
-- Mini B: take the TF card out and try again. A bootable card may be taking over.
+- Try another cable. Make sure the USB-C cable is a data cable.
+- Mini B: take the TF card out and try again; a system on the card may be booting first.
 - Mini A: rewrite the card, and check the SHA256 of the image first.
-- Linux needs no driver. Windows 10/11 should use its built-in RNDIS driver (*expected, not yet tested*). macOS has no RNDIS driver: use the hotspot (part 8) instead.
+- Linux needs no driver. Windows 11 uses its built-in RNDIS driver, tested and working (Windows 10 should be the same, not tested yet). macOS has no RNDIS driver: use the hotspot instead (part 8).
 
 ## Checklist
 
 - [ ] Image checked against `SHA256SUMS-images`
-- [ ] Mini A: card written and booted once (the recordings partition is created on the first boot)
-- [ ] Mini B: NAND flashed in maskrom mode; recordings card has **no** system on it
+- [ ] Mini A: card written and booted once (the first boot creates the recordings partition)
+- [ ] Mini B: NAND flashed in maskrom mode; the recordings card has **no** system on it
 - [ ] http://10.0.0.1/ (or `adb shell fpv version`) shows the rkfpv version
 
 **Next:** [Part 2: Connecting the air unit to the configurator](tutorial-02-connect-configurator.md)

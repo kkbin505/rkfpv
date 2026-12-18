@@ -12,9 +12,9 @@ In part 1 we flashed rkfpv. Now we connect to the board and look around the **co
 
 **You will need**
 
-- the flashed board from part 1
+- the flashed rv1103 board from part 1
 - a USB-C data cable and a PC with **Chrome or Edge**
-- the WiFi card **unplugged** for now
+- the airunit WiFi card **unplugged** for now
 
 **You will learn**
 
@@ -31,7 +31,7 @@ The board has a single USB-C port. In flight it drives the WiFi card; on the ben
 |---|---|---|
 | **FPV** | power up with **no PC** on the USB port | the WiFi card transmits video and telemetry |
 | **Debug** (USB) | power up **plugged into a PC** | no video link; the board appears as a small network device at **http://10.0.0.1/** |
-| **Hotspot** | in FPV mode, **hold BOOT for 2 s** | the WiFi card becomes an access point for your phone (part 8) |
+| **Hotspot** | in FPV mode with wifi plugged in, **hold BOOT for 2 s** | the WiFi card becomes an access point for your phone (part 8) |
 
 At power-up the board waits **up to 10 seconds** for a PC before it starts FPV. So for the bench: unplug the WiFi card, plug the board into the PC, and wait.
 
@@ -61,7 +61,7 @@ For this series I use the board's own page. Over the USB cable your PC gets an e
 | **Video** | bitrate, rate control, keyframe interval, slices | 3, 4 |
 | **OSD** | drag-and-drop OSD layout | 6 |
 | **Camera** | resolution and frame rate (`video_mode`), mirror and flip | 4 |
-| **Image** | exposure, colour, noise reduction, IQ files | 4 |
+| **Image** | Image quality control, exposure, colour, noise reduction, IQ files | 4 |
 | **Radio** | channel, TX power, MCS, FEC, link ID | 3 |
 | **Telemetry** | MAVLink, flight-controller baud rate, radio commands | 7 |
 | **DVR** | recording status, files on the card, DVR and blackbox settings | 5, 7 |
@@ -104,7 +104,7 @@ The Status tab has a **Boot mode** switch:
 
 ## Preview
 
-With the board on USB, click **▶ Preview** at the top right. The live video appears at the side and stays there while you switch tabs. It's the same stream the radio would send, with the same encoder, bitrate and OSD; only radio loss is missing. It needs Chrome or Edge with hardware H.265 decoding. If your PC can't decode H.265, the panel says so.
+With the board on USB, click **▶ Preview** at the top right. The live video appears at the side and stays there while you switch tabs. It's the same stream the radio would send, with the same encoder, bitrate and OSD; only radio loss is missing. It needs Chrome or Edge with hardware H.265 decoding. If your PC can't decode H.265, the panel says so. Python configurator has an option to open a separate preview window that decodes on the CPU.
 
 ![Preview panel next to the settings](/img/tutorial/02-preview.png)
 <!-- SHOT 02-preview: desktop, Image tab open with the Preview panel showing live video on the right -->

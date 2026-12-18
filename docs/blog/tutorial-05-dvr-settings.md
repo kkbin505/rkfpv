@@ -8,24 +8,26 @@ part: 5
 
 # rkfpv Tutorial 5: DVR Settings
 
-The air unit can record the video to its TF card. You get the full-quality picture with no radio glitches, which is great for reviewing a crash, sharing a flight, or stabilising in Gyroflow later (part 7). This part covers the **DVR** tab: preparing the card, the recording settings, and getting the files onto your PC.
+The air unit can record video to its own TF card: full quality, no radio glitches. Good for reviewing a crash, sharing a flight, or stabilising in Gyroflow later (part 7). This part is about the **DVR** tab: preparing the card, the recording settings, and getting the files onto your PC.
 
 **You will need**
 
-- a TF card in the board, **inserted before power-on** (Mini A: the same card as the system; Mini B: a card with no system on it, see part 1)
+- a TF card in the board, **inserted before power-on** (Mini A: the system card itself; Mini B: a card with no system on it, see part 1)
 - the configurator over the USB cable (part 2)
 
 **You will learn**
 
 - formatting the card, and why it's ext4
 - turning recording on, and recording only while armed
-- file length, keeping free space, overwriting old files
+- file length, free space, overwriting old files
 - downloading and deleting recordings
 
 ![DVR tab](/img/tutorial/05-dvr-tab.png)
 <!-- SHOT 05-dvr-tab: DVR tab over USB: recording state, "x GB free of y GB", file list with a few rec_ files, settings below -->
 
-## Prepare the card
+## The card
+
+Use a decent card. My first card was an old generic 4 GB one, and it died under DVR writes (I/O errors, the kernel timing out on the card). I swapped it for an **A1 16 GB** card and haven't had a problem since.
 
 - **Mini A:** nothing to do. The first boot already turned the rest of the system card into the recordings partition.
 - **Mini B / Pro:** a new card has to be formatted once. Click **Format card** in the DVR tab, or:
@@ -40,13 +42,13 @@ If the DVR tab says **card not ext4**, the card hasn't been formatted for record
 
 ### Why ext4 and not exFAT?
 
-ext4 has a **journal**. If the battery is unplugged in the middle of a recording, or you crash, the file system stays consistent. exFAT has no journal, so a power cut at the wrong moment can damage the card's file system, and you lose more than the last file. The downside: Windows can't open ext4 directly. That's why you download recordings through the configurator (below) instead of putting the card in a card reader.
+ext4 has a **journal**. Pull the battery mid-recording or crash, and the file system stays consistent. exFAT has no journal: a power cut at the wrong moment can break the card's file system, and then you lose more than the last file. The downside is that Windows can't open ext4, so you download recordings through the configurator (below), not with a card reader.
 
-The recordings themselves are **fragmented MP4**: a power cut loses at most the last second or two, and the rest of the file still plays.
+The recordings are **fragmented MP4**: a power cut loses at most the last second or two, and the rest of the file still plays.
 
 ## Turn recording on
 
-DVR is **off by default** (it uses RAM, and the Mini only has 64 MB). Set `dvr` to 1 and Save. From the next FPV start the board records automatically.
+DVR is **off by default** (it uses RAM, and the Mini only has 64 MB). Set `dvr` to 1 and Save. From the next FPV start the board records on its own.
 
 ```sh
 fpv set dvr 1
@@ -65,13 +67,13 @@ fpv set dvr 1
 
 ### Recording only while armed
 
-`dvr_trigger = arm` saves you from scrolling through minutes of video of the quad sitting on the ground. The arm signal comes from the flight controller, either from the Betaflight **blackbox** or from **MAVLink** telemetry (part 7). Without one of those connections, use `always`.
+`dvr_trigger = arm` saves you from scrolling through minutes of the quad sitting on the ground. The arm signal comes from the flight controller, either the Betaflight **blackbox** or **MAVLink** telemetry (part 7). Without one of those, use `always`.
 
 ```sh
 fpv set dvr_trigger arm dvr_arm_tail 5
 ```
 
-There's no video before arming: the Mini doesn't have the RAM to keep a pre-recording buffer.
+There's no video from before arming: the Mini doesn't have the RAM for a pre-record buffer. The new file also opens a little after you arm. In my logs that was 0.1–0.5 s, so the first moment of the takeoff can be missing.
 
 ![DVR settings](/img/tutorial/05-dvr-settings.png)
 <!-- SHOT 05-dvr-settings: DVR tab settings section: dvr = 1, dvr_trigger = arm, dvr_arm_tail 5, dvr_segment, dvr_min_free, dvr_overwrite -->
@@ -83,7 +85,21 @@ There's no video before arming: the Mini doesn't have the RAM to keep a pre-reco
 | **link** (default) | records **the radio stream itself**: same resolution, bitrate and OSD as your goggles. No extra RAM. |
 | 1920x1080, 1280x720, 2304x1296 | a **second encoder** makes a separate, higher-quality recording. Needs much more RAM. |
 
-**On the Mini, keep `link`.** The second encoder doesn't fit in 64 MB of RAM alongside everything else. `dvr_bitrate`, `dvr_rc`, `dvr_gop` and `dvr_osd = 0` (a clean recording without OSD) only apply with a second encoder. With `link`, the recording always has the OSD burned in, because that's what the radio stream carries.
+`link` is the safe choice and works with every `video_mode`. With `link` the OSD is always in the recording, because the radio stream carries it.
+
+A separate recording gives you a much nicer file. My flight setup is 720p30 on the link plus a 1920x1080 recording at 10000 kbit/s VBR with `dvr_osd = 0` (no OSD, clean for Gyroflow):
+
+```sh
+fpv set dvr_size 1920x1080 dvr_bitrate 10000 dvr_rc vbr dvr_osd 0
+```
+
+Things to know before you do the same:
+
+- It doesn't work with **648p60**: the sensor can't do 60 fps and a 1080p recording at the same time.
+- RAM on the Mini is tight. Test it on the bench in FPV mode before you fly.
+- I also tried 15000 kbit/s: after 3–5 minutes the ground station lost video. I haven't found out why yet, so I stay at 10000.
+
+`dvr_bitrate`, `dvr_rc`, `dvr_gop` and `dvr_osd` only apply with a second encoder.
 
 ## Start, stop and status
 
@@ -95,17 +111,17 @@ In FPV mode the DVR tab shows the recording state:
 
 **Start recording** / **Stop recording** work while `dvr` is on. In debug mode on the bench FPV isn't running, so these buttons are greyed out, but you can still download and delete files.
 
-If the status shows **frames dropped (card too slow?)**, use a faster card (A1 / U3).
+If the status shows **frames dropped (card too slow?)**, get a faster card (A1 / U3).
 
 ## Download and delete
 
-The file list shows every recording with its size. Files are named `rec_SSSS_NN.mp4`: **SSSS** counts power-ups (sessions), **NN** counts files within that session. A blackbox log, if you use one, sits next to its video as `rec_SSSS_NN.bbl` (part 7).
+The file list shows every recording with its size. Files are named `rec_SSSS_NN.mp4`: **SSSS** counts power-ups (sessions), **NN** counts files within that session. If you use the blackbox, its log sits next to the video as `rec_SSSS_NN.bbl` (part 7).
 
 - **Over the USB cable:** **Download** asks where to save and copies the file over USB. **Download all** gets everything.
 - **Over the hotspot (part 8):** Download saves with the phone's browser; **Play** opens the file in a new tab. There's also a lighter page with only the recordings at `http://10.0.0.1/recordings`.
 - **Delete** / **Delete all** remove files from the card.
 
-The file that is being recorded can't be downloaded or deleted.
+The file being recorded right now can't be downloaded or deleted.
 
 ![File list with download buttons](/img/tutorial/05-dvr-files.png)
 <!-- SHOT 05-dvr-files: DVR tab file list, a recording and its .bbl, Download / Play / Delete buttons highlighted -->
@@ -122,7 +138,7 @@ fpv dvr start        # / stop
 
 - [ ] Card inserted before power-on; formatted (Mini B / Pro)
 - [ ] `dvr = 1`; `dvr_trigger` = `arm` if the FC is connected, `always` if not
-- [ ] `dvr_size = link` on the Mini
+- [ ] `dvr_size`: `link`, or a separate recording tested on the bench first
 - [ ] A test recording downloaded and played on the PC
 
 **Next:** [Part 6: OSD](tutorial-06-osd.md)
