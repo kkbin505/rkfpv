@@ -83,7 +83,7 @@ There's no video from before arming: the Mini doesn't have the RAM for a pre-rec
 | `dvr_size` | Meaning |
 |---|---|
 | **link** (default) | records **the radio stream itself**: same resolution, bitrate and OSD as your goggles. No extra RAM. |
-| 1920x1080, 1280x720, 2304x1296 | a **second encoder** makes a separate, higher-quality recording. Uses more RAM. |
+| 1920x1080, 1280x720 | a **second encoder** makes a separate, higher-quality recording. Uses more RAM. 1920x1080 is the largest: 2304x1296 doesn't fit the Mini's video memory, so I took it out. |
 
 `link` is the safe choice and works with every `video_mode`. With `link` the OSD is always in the recording, because the radio stream carries it.
 
