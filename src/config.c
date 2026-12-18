@@ -411,6 +411,13 @@ int config_check(rkfpv_config_t *c)
 		c->dvr_width = c->dvr_height = 0;
 		fixes++;
 	}
+	if (c->dvr_width && (c->dvr_width > DVR_MAX_W || c->dvr_height > DVR_MAX_H)) {
+		fprintf(stderr, "config: WARNING: dvr_size %dx%d is larger than %dx%d, too big for "
+			"the video memory; recording the link stream\n", c->dvr_width, c->dvr_height,
+			DVR_MAX_W, DVR_MAX_H);
+		c->dvr_width = c->dvr_height = 0;
+		fixes++;
+	}
 	return fixes;
 }
 

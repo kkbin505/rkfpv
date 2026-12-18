@@ -122,6 +122,10 @@ typedef struct {
 #define SENSOR_FULL_W 2304
 #define SENSOR_FULL_H 1296
 #define SENSOR_FULL_FPS 30
+/* Largest second (DVR) encoder: 2304x1296 does not fit the Mini's 24 MB CMA
+ * next to the link stream. */
+#define DVR_MAX_W 1920
+#define DVR_MAX_H 1080
 #define SENSOR_BIN_W 1152
 #define SENSOR_BIN_H 648
 #define SENSOR_BIN_FPS 60

@@ -135,6 +135,14 @@ int main(int argc, char **argv) {
 		config_set(&c, "dvr_size", "1152x648");
 		cbad |= config_check(&c) != 0 || c.dvr_width != 1152;
 	}
+	{	/* 2304x1296 recordings don't fit the video memory: record the link */
+		rkfpv_config_t c;
+		config_defaults(&c);
+		config_set(&c, "dvr_size", "2304x1296");
+		cbad |= config_check(&c) != 1 || c.dvr_width != 0;
+		config_set(&c, "dvr_size", "1920x1080");
+		cbad |= config_check(&c) != 0 || c.dvr_width != 1920;
+	}
 	printf("size/fps/sensor check %s\n", cbad ? "FAIL" : "ok");
 	bad |= jbad | cbad;
 	return r || bad;
