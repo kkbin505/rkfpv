@@ -753,7 +753,9 @@ dvr_field() {
 	tr ' ' '\n' < "$DVR_STATUS" | sed -n "s/^$1=//p" | head -1
 }
 
-dvr_space() {   # -> "total_mb free_mb"
+dvr_space() {   # -> "total_mb free_mb"; nothing when no card is mounted (df
+	# would report the filesystem /mnt/dvr sits on: the rootfs)
+	dvr_mounted || return 0
 	df -k "$DVR_DIR" 2>/dev/null | awk 'END { if (NF >= 5) printf "%d %d", $(NF-4) / 1024, $(NF-2) / 1024 }'
 }
 
@@ -845,7 +847,8 @@ dvr_cmd() {
 		else
 			echo "dvr:   $state${err:+ ($err)}"
 			[ "$file" != - ] && [ -n "$file" ] && echo "file:  $file ($bytes bytes, $drops dropped frames)"
-			echo "card:  $free MB free of $total MB"
+			if dvr_mounted; then echo "card:  $free MB free of $total MB"
+			else echo "card:  not mounted"; fi
 			echo "ram:   ${mem:-?} kB available"
 		fi ;;
 	start|stop)
