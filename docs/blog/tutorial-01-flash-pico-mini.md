@@ -44,7 +44,7 @@ The two boards look almost the same. The difference is whether there is onboard 
 | Board | System on | Recordings on | Image file |
 |---|---|---|---|
 | **Pico Mini A** | the TF card | a second partition on the same card | `rkfpv-<version>-mini-a-sd_update.img` |
-| **Pico Mini B** | onboard 128 MB SPI NAND | a TF card in the slot (optional) | `rkfpv-<version>-mini-b-update.img` |
+| **Pico Mini B** | onboard 128 MB SPI NAND | a TF card in the slot (optional) | `rkfpv-<version>-mini-b` folder (partition files) |
 
 If you're not sure which one you have, look for the NAND chip next to the RV1103: the Mini B has one, the Mini A doesn't. Or check the shop listing. The easiest way is the price: the Mini B has an extra NAND chip and costs a bit more. Honestly, the difference would buy you a 16 GB TF card.
 
@@ -70,9 +70,13 @@ certutil -hashfile rkfpv-<version>-mini-a-sd_update.img SHA256   # Windows
 The Mini B has its own flash chip, so you write the image over USB in **maskrom mode**. For the driver install and how to use SocToolKit, follow [Luckfox's official flashing guide](https://wiki.luckfox.com/Luckfox-Pico-Plus-Mini/Flash-image). Here are only the rkfpv-specific bits:
 
 - **Hold the BOOT button** on the Mini B, then plug it into the PC with the USB-C cable. Release BOOT once it's in; the board is now in maskrom mode.
-- In SocToolKit choose the chip **RV1103**.
-- Load the downloaded **`rkfpv-<version>-mini-b-update.img`**. rkfpv is one complete update.img; don't pick the separate partition files of the Luckfox firmware the way the official guide does.
+- In SocToolKit choose the chip **RV1103** and go to the firmware download page.
+- Load the **`rkfpv-<version>-mini-b`** folder, the same way as the official firmware: one file per partition (download.bin, env, idblock, uboot, boot, userdata, rootfs). This page doesn't recognise the single packed `update.img`; I tried.
+- **First flash (the board still has the stock firmware): tick all 7 rows.** rkfpv's partition table is different from stock, so env, idblock, uboot and userdata must be written too. With only boot and rootfs ticked, it won't boot.
+- **The board already runs rkfpv and you're upgrading:** DownloadBin, boot and rootfs are enough. Leave userdata unticked and your settings stay, as in the picture below.
 - When it's done, unplug the board and plug it in again normally (without BOOT).
+
+![SocToolKit firmware download page: rkfpv Mini B partition files, upgrade with only DownloadBin, boot and rootfs ticked](01-soctoolkit-minib.png)
 
 ### The TF card on the Mini B
 

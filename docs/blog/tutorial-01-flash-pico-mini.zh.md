@@ -43,7 +43,7 @@ rkfpv是一个基于Luckfox RV1103 Pico Mini的一个天空端，因为这个开
 | 板子 | 系统在 | 录像在 | 镜像文件 |
 |---|---|---|---|
 | **Pico Mini A** | TF 卡 | 同一张卡上的第二个分区 | `rkfpv-<版本>-mini-a-sd_update.img` |
-| **Pico Mini B** | 板载 128 MB SPI NAND | 卡槽里的 TF 卡（可选） | `rkfpv-<版本>-mini-b-update.img` |
+| **Pico Mini B** | 板载 128 MB SPI NAND | 卡槽里的 TF 卡（可选） | `rkfpv-<版本>-mini-b` 文件夹（分区散文件） |
 
 不确定手上是哪一块，就看 RV1103 旁边有没有一颗 NAND 芯片：Mini B 有，Mini A 没有。也可以看购买页面。当然最简单的是看价格：Mini B 多了一颗 NAND，比 Mini A 贵一些，其实差价够买一张16GB TF卡了。
 
@@ -69,9 +69,13 @@ certutil -hashfile rkfpv-<版本>-mini-a-sd_update.img SHA256   # Windows
 Mini B 有自己的闪存芯片，要在 **maskrom 模式**下通过 USB 写入镜像。驱动安装和 SocToolKit 的详细用法请参考 [Luckfox 官方刷写教程](https://wiki.luckfox.com/Luckfox-Pico-Plus-Mini/Flash-image)，这里只说和 rkfpv 有关的几点：
 
 - **按住 Mini B 上的 BOOT 键**，再用 USB-C 线插到电脑上，插好以后松开 BOOT，板子就进了 maskrom 模式。
-- 在 SocToolKit 里选芯片 **RV1103**。
-- 载入下载好的 **`rkfpv-<版本>-mini-b-update.img`**。rkfpv 是一个完整的 update.img，不要照官方教程去选 Luckfox 官方固件的分区文件。
+- 在 SocToolKit 里选芯片 **RV1103**，到「固件下载」页。
+- 载入 **`rkfpv-<版本>-mini-b`** 文件夹，和官方固件的刷法一样，一个分区一个文件：download.bin、env、idblock、uboot、boot、userdata、rootfs。整包的 `update.img` 这个界面认不出来，我试过。
+- **第一次刷（板子上还是原厂固件）：7 行全部勾上。** rkfpv 的分区表和原厂不一样，env、idblock、uboot、userdata 都要写，只勾 boot 和 rootfs 是起不来的。
+- **板子上已经是 rkfpv，只是升级：** 勾 DownloadBin、boot、rootfs 就够了。userdata 不勾，你的设置会保留，就是下图这样。
 - 刷完拔掉板子，再正常插上（不按 BOOT）。
+
+![SocToolKit 固件下载页：rkfpv Mini B 的分区文件，升级时只勾 DownloadBin、boot、rootfs](01-soctoolkit-minib.png)
 
 ### Mini B 上的 TF 卡
 
