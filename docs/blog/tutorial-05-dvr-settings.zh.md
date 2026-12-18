@@ -30,7 +30,7 @@ part: 5
 卡别太差。我一开始用的是一张不知名的 4 GB 老卡，录像一写就出问题（I/O 报错，内核等卡超时），后来换了一张 **A1 的 16 GB** 卡，就再没出过事。
 
 - **Mini A：** 不用管，第一次开机已经把系统卡剩下的空间变成了录像分区。
-- **Mini B / Pro：** 新卡要格式化一次。在 DVR 页点 **Format card（格式化卡）**，或者：
+- **Mini B：** 新卡要格式化一次。在 DVR 页点 **Format card（格式化卡）**，或者：
 
   ```sh
   fpv dvr format --yes
@@ -97,7 +97,6 @@ fpv set dvr_size 1920x1080 dvr_bitrate 10000 dvr_rc vbr dvr_osd 0
 
 - **648p60** 不行：传感器做不到 60 fps 和 1080p 录像同时开。
 - RV1103（Mini）带得动：1080p、10 Mbit/s 我 2026-12-17 实测过。
-- RV1106（Pico Pro / Max）余量大得多，录像最高跑到过 35 Mbit/s。不过目前设置里最高只能填 20000 kbit/s。
 - 我试过 15000 kbit/s，3–5 分钟后地面就没画面了，原因还没找到，所以我一直用 10000。
 
 `dvr_bitrate`、`dvr_rc`、`dvr_gop` 和 `dvr_osd` 只在用第二个编码器时才有效。
@@ -137,7 +136,7 @@ fpv dvr start        # / stop
 
 ## 检查清单
 
-- [ ] 先插卡再上电；已格式化（Mini B / Pro）
+- [ ] 先插卡再上电；已格式化（Mini B）
 - [ ] `dvr = 1`；接了飞控用 `dvr_trigger` = `arm`，没接用 `always`
 - [ ] `dvr_size`：用 `link`，或者单独录一路 1080p（10000 kbit/s）
 - [ ] 下载了一段测试录像，电脑上能播

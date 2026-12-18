@@ -30,7 +30,7 @@ The air unit can record video to its own TF card: full quality, no radio glitche
 Use a decent card. My first card was an old generic 4 GB one, and it died under DVR writes (I/O errors, the kernel timing out on the card). I swapped it for an **A1 16 GB** card and haven't had a problem since.
 
 - **Mini A:** nothing to do. The first boot already turned the rest of the system card into the recordings partition.
-- **Mini B / Pro:** a new card has to be formatted once. Click **Format card** in the DVR tab, or:
+- **Mini B:** a new card has to be formatted once. Click **Format card** in the DVR tab, or:
 
   ```sh
   fpv dvr format --yes
@@ -97,7 +97,6 @@ Things to know before you do the same:
 
 - It doesn't work with **648p60**: the sensor can't do 60 fps and a 1080p recording at the same time.
 - The RV1103 (Mini) handles it: I tested 1080p at 10 Mbit/s on 2026-12-17.
-- The RV1106 (Pico Pro / Max) has much more headroom: it handled DVR up to 35 Mbit/s. The setting currently stops at 20000 kbit/s, though.
 - I also tried 15000 kbit/s: after 3–5 minutes the ground station lost video. I haven't found out why yet, so I stay at 10000.
 
 `dvr_bitrate`, `dvr_rc`, `dvr_gop` and `dvr_osd` only apply with a second encoder.
@@ -137,7 +136,7 @@ fpv dvr start        # / stop
 
 ## Checklist
 
-- [ ] Card inserted before power-on; formatted (Mini B / Pro)
+- [ ] Card inserted before power-on; formatted (Mini B)
 - [ ] `dvr = 1`; `dvr_trigger` = `arm` if the FC is connected, `always` if not
 - [ ] `dvr_size`: `link`, or a separate 1080p recording (10000 kbit/s)
 - [ ] A test recording downloaded and played on the PC

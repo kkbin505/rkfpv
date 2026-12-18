@@ -34,7 +34,7 @@ The only closed parts left are Rockchip's own libraries.
 
 ## Hardware
 
-- **Board**: Luckfox Pico Mini A (boots from TF card) or Mini B (onboard NAND), both RV1103. The Pico Pro / Max (RV1106) works too.
+- **Board**: Luckfox Pico Mini A (boots from TF card) or Mini B (onboard NAND), both RV1103.
 - **Camera**: SC3336.
 - **WiFi card**: RTL8812AU, RTL8812CU or RTL8812EU on the board's USB-C port. The driver is picked from the USB ID.
 - **Power**: at high TX power the card draws a lot of current. Give the card its own 5 V BEC (common ground with the board).
