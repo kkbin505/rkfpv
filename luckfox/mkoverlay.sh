@@ -84,6 +84,14 @@ install -m 755 "$HERE/build/rkfpv" "$HERE/build/mavbridge" "$HERE/build/fpvd" "$
 install -m 755 "$HERE/files/wfb.sh" "$HERE/files/fpv" "$HERE/files/fpv-plugins" "$OV/usr/bin/"
 install -m 755 "$WFB/wfb_tx" "$WFB/wfb_rx" "$OV/usr/bin/"
 [ -e "$WFB/wfb_tx_cmd" ] && install -m 755 "$WFB/wfb_tx_cmd" "$OV/usr/bin/"
+# The SDK's udev rule 61-sd-cards-auto-mount mounts every ext4/vfat SD
+# partition at /mnt/sdcard at boot, before S99fpv: the recording card then
+# sits there too and /mnt/dvr inherits that mount's options (no
+# errors=remount-ro). S99fpv mounts the card. The SDK's eudev reads rules only
+# from /lib/udev/rules.d (its /etc path is the build host's), so the overlay
+# replaces the file there with one that holds only a comment.
+install -d "$OV/lib/udev/rules.d"
+printf '# disabled by rkfpv: S99fpv mounts the recording card at /mnt/dvr (luckfox/mkoverlay.sh)\n' > "$OV/lib/udev/rules.d/61-sd-cards-auto-mount.rules"
 install -m 755 "$HERE/files/S21appinit" "$HERE/files/S99fpv" "$OV/etc/init.d/"
 install -m 644 "$HERE/files/rkfpv.conf" "$HERE/files/wfb.yaml" "$HERE/files/motd" "$HERE/files/iptables.conf" "$OV/etc/"
 # pristine copies for `fpv reset`
