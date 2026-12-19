@@ -126,12 +126,12 @@
     </div>
     <p class="band-note">The ground side receives H.265 RTP on UDP 5600 as usual, so existing OpenIPC ground stations work unchanged.</p>
     <div class="grow">
-      <div><b>Settings in the browser</b><span>Open the web configurator in Chrome, over USB or the board's hotspot. Nothing to install.</span></div>
-      <div><b>Change settings in flight</b><span>The ground station sends commands over wfb-ng to change bitrate or read status, no landing needed.</span></div>
-      <div><b>Telemetry on the same link</b><span>The flight controller's MAVLink rides on wfb-ng; QGroundControl connects directly.</span></div>
-      <div><b>DVR and blackbox</b><span>Segmented recording to the SD card that survives power loss; the FC blackbox is saved alongside for Gyroflow.<em>experimental</em></span></div>
-      <div><b>Tune the image</b><span>Exposure, noise reduction and color adjust live; a bad IQ file falls back to the factory one.<em>experimental</em></span></div>
-      <div><b>OSD in the video</b><span>Flight mode, battery and link quality drawn straight into the stream.<em>experimental</em></span></div>
+      <div><b>Settings over USB</b><span>Plug the board into a PC (WiFi card off) and open http://10.0.0.1/. The configurator lives on the board, so it always matches the firmware.</span></div>
+      <div><b>Hotspot for your phone</b><span>In the field, hold BOOT for 2 s and the WiFi card becomes a hotspot. Same configurator on your phone.</span></div>
+      <div><b>DVR to the TF card</b><span>Fragmented MP4, so a power cut loses at most the last second or two. Download recordings from the configurator.</span></div>
+      <div><b>Blackbox for Gyroflow</b><span>The Betaflight blackbox goes into a second UART and is saved next to each video, ready for Gyroflow.<em>experimental</em></span></div>
+      <div><b>Image settings in flight</b><span>Exposure cap, noise reduction, colour apply right away. For FPV I keep exposure at 2–8 ms. A bad IQ file falls back to the stock one.<em>experimental</em></span></div>
+      <div><b>OSD in the video</b><span>Battery, link quality and flight mode, from MAVLink or the blackbox.<em>experimental</em></span></div>
     </div>
   </div>
 </section>
@@ -141,20 +141,20 @@
     <div class="chapter-num"><span>Get started</span></div>
     <div class="chapter-body">
       <h2>What you need, in four steps</h2>
-      <p>All common off-the-shelf modules, no custom PCB. Defaults to 720p at 30 fps, H.265 at 3.5 Mbps, leaving headroom on the radio link.</p>
+      <p>All off-the-shelf parts, no custom PCB. Defaults to 720p at 30 fps, H.265 at 3.5 Mbit/s, leaving headroom on the radio link.</p>
       <ol class="steps compact">
-        <li><b>Flash</b><p>Build the firmware with the <a href="https://github.com/kkbin505/rkfpv/blob/main/docs/build-steps.md">build steps</a> and flash it to an SD card or SPI NAND.</p></li>
-        <li><b>Configure</b><p>Plug the board into your computer and open the <a href="https://kkbin505.github.io/rkfpv/app/">web configurator</a> in Chrome.</p></li>
-        <li><b>Air unit</b><p>Connect the Wi-Fi card and a separate power supply; the board starts sending video on its own.</p></li>
-        <li><b>Ground</b><p>Start wfb-ng on your ground station with the same key and channel.</p></li>
+        <li><b>Flash</b><p>Download the image for your board from <a href="https://github.com/kkbin505/rkfpv/releases">Releases</a>: a TF card for the Mini A, the onboard NAND for the Mini B. Step by step in <a href="/rkfpv/preview/blog/flash-pico-mini/">tutorial 1</a>.</p></li>
+        <li><b>Configure</b><p>WiFi card unplugged, plug the board into your PC and open http://10.0.0.1/ in Chrome or Edge.</p></li>
+        <li><b>Air unit</b><p>Antennas on, then plug in the WiFi card and power. The board starts sending video on its own.</p></li>
+        <li><b>Ground</b><p>PixelPilot or any OpenIPC ground station. Same default key, link ID and channel, nothing to change.</p></li>
       </ol>
     </div>
     <table class="spec-table">
-      <tr><th>Board</th><td>Luckfox Pico Mini (RV1103)<br>or Pico Pro (RV1106G2)</td></tr>
+      <tr><th>Board</th><td>Luckfox Pico Mini A or B (RV1103)</td></tr>
       <tr><th>Camera</th><td>SC3336 (3MP MIPI)</td></tr>
       <tr><th>Wi-Fi card</th><td>RTL8812AU / 8812CU / 8812EU</td></tr>
-      <tr><th>Storage</th><td>SD card, 4 GB or more</td></tr>
-      <tr><th>Power</th><td>Separate 5 V, at least 1 A</td></tr>
+      <tr><th>Storage</th><td>Mini A: TF card (A1 for DVR)<br>Mini B: onboard NAND, TF card for recordings</td></tr>
+      <tr><th>Power</th><td>Give the WiFi card its own 5 V BEC, common ground with the board</td></tr>
       <tr><th>Ground</th><td>Any wfb-ng ground station</td></tr>
     </table>
   </div>
@@ -167,8 +167,7 @@
       <a class="text-link" href="/rkfpv/preview/blog/">All posts →</a>
     </div>
     <div class="post-grid">
-<a class="post-card" href="/rkfpv/preview/blog/why-wfb-ng/"><div class="post-cover"><span class="cover-tag">Radio link</span></div><div class="post-meta"><time datetime="2026-12-12">2026-12-12</time></div><h3>Why rkfpv kept wfb-ng after dropping majestic</h3><p>Where the picture comes from and how the data gets across are two different jobs. Six things wfb-ng does that ordinary Wi-Fi can&#x27;t.</p></a>
-<a class="post-card" href="/rkfpv/preview/blog/why-replace-majestic/"><div class="post-cover"><span class="cover-tag">Architecture</span></div><div class="post-meta"><time datetime="2026-12-10">2026-12-10</time></div><h3>Why replace majestic: rkfpv&#x27;s technical approach</h3><p>The picture tore on every sideways pan, the same on three ground stations, so the problem was in the air. So rkfpv calls the Rockchip SDK directly with its own streamer.</p></a>
+<a class="post-card" href="/rkfpv/preview/blog/flash-pico-mini/"><div class="post-cover"><img src="/rkfpv/preview/blog/img/01-mini-b.png" alt="" loading="lazy"></div><div class="post-meta"><time datetime="2026-12-15">2026-12-15</time></div><h3>rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit</h3><p>The first part of the series. Which board you have, how to flash it (TF card for the Mini A, onboard NAND for the Mini B), and how to check it booted.</p></a>
     </div>
   </div>
 </section>

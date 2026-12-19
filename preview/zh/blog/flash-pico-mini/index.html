@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rkfpv 教程 1：如何把 Luckfox Pico Mini A / B 刷成一个高清天空端 · rkfpv</title>
+<meta name="description" content="系列第一篇。分清手上是哪块板子，怎么刷（Mini A 写 TF 卡，Mini B 刷板载 NAND），怎么确认开机成功。">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="https://example.com/zh/blog/flash-pico-mini/">
+<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/blog/flash-pico-mini/">
+<link rel="alternate" hreflang="en" href="https://example.com/blog/flash-pico-mini/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="rkfpv 教程 1：如何把 Luckfox Pico Mini A / B 刷成一个高清天空端 · rkfpv">
+<meta property="og:description" content="系列第一篇。分清手上是哪块板子，怎么刷（Mini A 写 TF 卡，Mini B 刷板载 NAND），怎么确认开机成功。">
+<meta property="og:url" content="https://example.com/zh/blog/flash-pico-mini/">
+<link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/rkfpv/preview/zh/feed.xml">
+<link rel="stylesheet" href="/rkfpv/preview/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="菜单"><span></span></label>
+    <nav class="main-nav">
+      <a href="/rkfpv/preview/zh/">产品</a>
+      <a href="/rkfpv/preview/zh/blog/" aria-current="page">技术博客</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/contact/">联系</a>
+      <a class="lang" href="/rkfpv/preview/blog/flash-pico-mini/" hreflang="en">EN</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </nav>
+  </div>
+</header>
+<main>
+<article class="post">
+  <header class="wrap narrow post-head">
+    <a class="back" href="/rkfpv/preview/zh/blog/">← 技术博客</a>
+    <h1>rkfpv 教程 1：如何把 Luckfox Pico Mini A / B 刷成一个高清天空端</h1>
+    <div class="post-meta"><time datetime="2026-12-15">2026-12-15</time><span class="tag">教程</span><span class="tag">刷机</span></div>
+  </header>
+  <div class="wrap narrow prose">
+<h2 id="rkfpv">什么是 rkfpv</h2>
+<p>rkfpv是一个基于Luckfox RV1103 Pico Mini的一个天空端，因为这个开发板便宜、小巧，还带摄像头、USB-C和TF卡插槽，很适合用来做成天空端。于是有了这个项目。这是续SimpleTX后又一个非常好玩的项目。</p>
+<p>这是 rkfpv 数字图传天空端系列教程的第一篇。把一个RV1103 Pico Mini刷成天空端。
+另外还需要一块支持的网卡，目前测试过的是这两种：</p>
+<ul>
+<li>RTL8812AU</li>
+<li>RTL8812CU（5 GHz 热点暂时起不来，要用热点请选 AU）</li>
+</ul>
+<p><strong>需要准备</strong></p>
+<p>先去Luckfox下单一个pico mini + 配套的SC3336摄像头。这玩意价格是浮动的，我买的时候56，现在45。</p>
+<ul>
+<li>一块 Luckfox Pico Mini <strong>A</strong> 或 <strong>B</strong>（RV1103）</li>
+<li>一根 USB-Type-C <strong>数据线</strong></li>
+<li>一台电脑（Windows 或 Linux）</li>
+<li>Mini A：一张 TF 卡，如果要录制DVR建议 A1 等级</li>
+<li>Mini B：只作为天空端可以直接把固件刷到Flash里，但如果要录像，还需要准备一张A1以上的 TF 卡。</li>
+</ul>
+<p><strong>这一篇讲</strong></p>
+<ul>
+<li>Mini A 和 Mini B 的区别，各用哪个镜像</li>
+<li>怎么写 TF 卡镜像（Mini A）</li>
+<li>怎么刷板载 NAND（Mini B，步骤参考 Luckfox 官方教程）</li>
+<li>怎么确认第一次开机成功</li>
+</ul>
+<blockquote>
+<p><strong>Alpha 版本。</strong> rkfpv 还在 alpha 阶段。每个新镜像刷完后都先在桌上测过再飞，不要在丢图会危及人员或财产的地方飞。</p>
+</blockquote>
+<h2 id="mini-a-mini-b">Mini A 还是 Mini B？</h2>
+<p>两块板子长得几乎一样，区别在有没有板载闪存：</p>
+<table>
+<thead>
+<tr>
+<th>板子</th>
+<th>系统在</th>
+<th>录像在</th>
+<th>镜像文件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pico Mini A</strong></td>
+<td>TF 卡</td>
+<td>同一张卡上的第二个分区</td>
+<td><code>rkfpv-&lt;版本&gt;-mini-a-sd_update.img</code></td>
+</tr>
+<tr>
+<td><strong>Pico Mini B</strong></td>
+<td>板载 128 MB SPI NAND</td>
+<td>卡槽里的 TF 卡（可选）</td>
+<td><code>rkfpv-&lt;版本&gt;-mini-b</code> 文件夹（分区散文件）</td>
+</tr>
+</tbody>
+</table>
+<p>不确定手上是哪一块，就看 RV1103 旁边有没有一颗 NAND 芯片：Mini B 有，Mini A 没有。也可以看购买页面。当然最简单的是看价格：Mini B 多了一颗 NAND，比 Mini A 贵一些，其实差价够买一张16GB TF卡了。</p>
+<p><img alt="Pico Mini A：没有 NAND 芯片" src="/rkfpv/preview/blog/img/01-mini-a.png" /></p>
+<p><img alt="Pico Mini B：摄像头接口下面多了一颗 NAND 芯片" src="/rkfpv/preview/blog/img/01-mini-b.png" /></p>
+<p><em>图片来源：Luckfox 商品页。</em></p>
+<h2 id="_1">下载镜像</h2>
+<p>在 <a href="https://github.com/kkbin505/rkfpv/releases">Releases 页面</a> 下载你那块板子的镜像，以及 <code>SHA256SUMS-images</code>。</p>
+<p>刷之前先校验镜像：算出来的值要和 <code>SHA256SUMS-images</code> 里对应那一行一致。</p>
+<pre><code class="language-sh">sha256sum rkfpv-&lt;版本&gt;-mini-a-sd_update.img                  # Linux（macOS 用 shasum -a 256）
+certutil -hashfile rkfpv-&lt;版本&gt;-mini-a-sd_update.img SHA256   # Windows
+</code></pre>
+<h2 id="pico-mini-b-nand">Pico Mini B：刷板载 NAND</h2>
+<p>Mini B 有自己的闪存芯片，要在 <strong>maskrom 模式</strong>下通过 USB 写入镜像。驱动安装和 SocToolKit 的详细用法请参考 <a href="https://wiki.luckfox.com/Luckfox-Pico-Plus-Mini/Flash-image">Luckfox 官方刷写教程</a>，这里只说和 rkfpv 有关的几点：</p>
+<ul>
+<li><strong>按住 Mini B 上的 BOOT 键</strong>，再用 USB-C 线插到电脑上，插好以后松开 BOOT，板子就进了 maskrom 模式。</li>
+<li>在 SocToolKit 里选芯片 <strong>RV1103</strong>，到「固件下载」页。</li>
+<li>载入 <strong><code>rkfpv-&lt;版本&gt;-mini-b</code></strong> 文件夹，和官方固件的刷法一样，一个分区一个文件：download.bin、env、idblock、uboot、boot、userdata、rootfs。整包的 <code>update.img</code> 这个界面认不出来，我试过。</li>
+<li><strong>第一次刷（板子上还是原厂固件）：7 行全部勾上。</strong> rkfpv 的分区表和原厂不一样，env、idblock、uboot、userdata 都要写，只勾 boot 和 rootfs 是起不来的。</li>
+<li><strong>板子上已经是 rkfpv，只是升级：</strong> 勾 DownloadBin、boot、rootfs 就够了。userdata 不勾，你的设置会保留，就是下图这样。</li>
+<li>刷完拔掉板子，再正常插上（不按 BOOT）。</li>
+</ul>
+<p><img alt="SocToolKit 固件下载页：rkfpv Mini B 的分区文件，升级时只勾 DownloadBin、boot、rootfs" src="/rkfpv/preview/blog/img/01-soctoolkit-minib.png" /></p>
+<h3 id="mini-b-tf">Mini B 上的 TF 卡</h3>
+<p>Mini B 的 NAND 里放系统（rootfs 106 MB）和你的设置（userdata 16 MB），录像存到 TF 卡上。有两点要注意：</p>
+<ul>
+<li><strong>用一张没有系统的卡。</strong> 可启动的卡优先级更高：卡上有系统的话（比如写过 Mini A 镜像或 Luckfox 官方镜像），Mini B 会从卡启动，不用你刷进 NAND 的系统。我在这里踩过坑。</li>
+<li><strong>先插卡再上电。</strong> 开机以后再插的卡可能识别不到，稳妥起见先插卡再上电。</li>
+</ul>
+<p>新卡要先格式化一次才能录像，第 5 篇（录像）会讲：配置工具里一个按钮，或者 <code>fpv dvr format --yes</code>。卡会格式化成 <strong>ext4</strong>，不是 FAT 或 exFAT。ext4 有日志，飞行中突然断电也不会把卡弄坏。缺点是 Windows 不能直接打开，所以录像要通过内置工具下载，不用读卡器。</p>
+<h2 id="pico-mini-a-tf">Pico Mini A：写 TF 卡</h2>
+<p>Mini A 从 TF 卡启动，整个系统都在卡上。<strong>写镜像会清空整张卡。</strong></p>
+<p><strong>Linux / macOS：</strong> 用 <code>dd</code>。设备名一定要核对两遍，写错盘会把那块盘毁掉。</p>
+<pre><code class="language-sh">lsblk                                   # 找到卡，例如 /dev/sdb
+sudo dd if=rkfpv-&lt;版本&gt;-mini-a-sd_update.img of=/dev/sdX bs=4M conv=fsync status=progress
+</code></pre>
+<p><strong>Windows：</strong> 用 Luckfox 的 SocToolKit 写卡：切到 SD 卡烧录，选 <code>.img</code>，选卡，写入。</p>
+<p>把卡插进 Mini A，上电。<strong>第一次开机时，卡上剩下的空间会变成录像分区</strong>，需要一点时间，耐心等一下。</p>
+<h2 id="_2">确认第一次开机</h2>
+<p><strong>先不接 WiFi 网卡</strong>，用 USB 线把板子插到电脑上。板子开机后最多等 10 秒找电脑，找到后进入<strong>调试模式（debug）</strong>：不开无线，只是 USB 线上的一个小网络设备。</p>
+<p>用 Chrome 或 Edge 打开 <strong>http://10.0.0.1/</strong>。<strong>Status（状态）</strong> 页上显示固件版本，就说明刷机成功了。</p>
+<p><img alt="Status 页：Debug 模式，BOARD 卡片里显示固件版本" src="/rkfpv/preview/blog/img/01-status.png" /></p>
+<p>装了 <code>adb</code> 的话也可以在终端里查：</p>
+<pre><code class="language-sh">adb shell fpv version
+</code></pre>
+<p>输出类似这样（版本号以你下载的镜像为准）：</p>
+<pre><code>rkfpv &lt;版本&gt; (mini), built &lt;日期&gt;
+rkfpv commit: &lt;commit&gt;
+luckfox-pico SDK: &lt;commit&gt;
+</code></pre>
+<p>配置工具下一篇详细讲。</p>
+<p><strong>如果什么都没出现：</strong></p>
+<ul>
+<li>换一根线。确保 USB-C 线是数据线。</li>
+<li>Mini B：把 TF 卡拔掉再试，可能是卡上的系统抢先启动了。</li>
+<li>Mini A：重新写卡，先校验镜像的 SHA256。</li>
+<li>Linux 不用装驱动；Windows 11 用系统自带的 RNDIS 驱动，已实测可用（Windows 10 预计一样，还没测过）；macOS 没有 RNDIS 驱动，改用热点（第 8 篇）。</li>
+</ul>
+<h2 id="_3">检查清单</h2>
+<ul>
+<li>[ ] 镜像已用 <code>SHA256SUMS-images</code> 校验</li>
+<li>[ ] Mini A：卡已写好，并且启动过一次（第一次开机建录像分区）</li>
+<li>[ ] Mini B：在 maskrom 模式下刷好 NAND；录像卡上<strong>没有</strong>系统</li>
+<li>[ ] http://10.0.0.1/（或 <code>adb shell fpv version</code>）能看到 rkfpv 版本</li>
+</ul>
+<p><strong>下一篇：</strong> 第 2 篇，天空端连接配置工具，马上就来。</p>
+  </div>
+  <nav class="wrap narrow post-nav"></nav>
+</article>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/rkfpv/preview/zh/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>开源数字 FPV 图传。MIT 许可证。</p>
+    </div>
+    <div>
+      <h4>产品</h4>
+      <a href="/rkfpv/preview/zh/#story">故事</a>
+      <a href="/rkfpv/preview/zh/#how">功能</a>
+      <a href="/rkfpv/preview/zh/#start">上手</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">网页设置器</a>
+    </div>
+    <div>
+      <h4>开发</h4>
+      <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">文档</a>
+      <a href="/rkfpv/preview/zh/blog/">技术博客</a>
+      <a href="/rkfpv/preview/zh/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>联系</h4>
+      <a href="/rkfpv/preview/zh/contact/">联系方式</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">问题反馈</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© 2026 rkfpv 贡献者</span>
+    <span>rkfpv 是独立的开源项目，与 Rockchip（瑞芯微）、Luckfox 没有关联，也未获得其认可。</span>
+  </div>
+</footer>
+</body>
+</html>

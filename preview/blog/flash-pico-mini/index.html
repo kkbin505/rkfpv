@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit · rkfpv</title>
+<meta name="description" content="The first part of the series. Which board you have, how to flash it (TF card for the Mini A, onboard NAND for the Mini B), and how to check it booted.">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="https://example.com/blog/flash-pico-mini/">
+<link rel="alternate" hreflang="en" href="https://example.com/blog/flash-pico-mini/">
+<link rel="alternate" hreflang="zh-CN" href="https://example.com/zh/blog/flash-pico-mini/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit · rkfpv">
+<meta property="og:description" content="The first part of the series. Which board you have, how to flash it (TF card for the Mini A, onboard NAND for the Mini B), and how to check it booted.">
+<meta property="og:url" content="https://example.com/blog/flash-pico-mini/">
+<link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv Blog" href="/rkfpv/preview/feed.xml">
+<link rel="stylesheet" href="/rkfpv/preview/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="Menu"><span></span></label>
+    <nav class="main-nav">
+      <a href="/rkfpv/preview/">Product</a>
+      <a href="/rkfpv/preview/blog/" aria-current="page">Blog</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a class="lang" href="/rkfpv/preview/zh/blog/flash-pico-mini/" hreflang="zh-CN">中文</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
+    </nav>
+  </div>
+</header>
+<main>
+<article class="post">
+  <header class="wrap narrow post-head">
+    <a class="back" href="/rkfpv/preview/blog/">← Blog</a>
+    <h1>rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit</h1>
+    <div class="post-meta"><time datetime="2026-12-15">2026-12-15</time><span class="tag">Tutorial</span><span class="tag">Flashing</span></div>
+  </header>
+  <div class="wrap narrow prose">
+<h2 id="what-is-rkfpv">What is rkfpv</h2>
+<p>rkfpv is an air unit built on the Luckfox RV1103 Pico Mini. The board is cheap and tiny, and it comes with a camera, USB-C and a TF card slot, which makes it a good fit for an air unit. So this project happened. After SimpleTX, it's another really fun one.</p>
+<p>This is the first part of the rkfpv digital FPV air unit series: turning an RV1103 Pico Mini into an air unit.
+You also need a supported WiFi card. These two have been tested:</p>
+<ul>
+<li>RTL8812AU</li>
+<li>RTL8812CU (its 5 GHz hotspot doesn't come up yet; pick the AU if you want the hotspot)</li>
+</ul>
+<p><strong>You will need</strong></p>
+<p>First, order a Pico Mini plus the matching SC3336 camera from Luckfox. The price moves around: I paid 56 CNY, now it's 45.</p>
+<ul>
+<li>a Luckfox Pico Mini <strong>A</strong> or <strong>B</strong> (RV1103)</li>
+<li>a USB Type-C <strong>data cable</strong></li>
+<li>a PC (Windows or Linux)</li>
+<li>Mini A: a TF card; A1 class if you want DVR recording</li>
+<li>Mini B: as a pure air unit you can flash the firmware straight to the onboard flash, but for recordings you also need an A1 (or better) TF card</li>
+</ul>
+<p><strong>You will learn</strong></p>
+<ul>
+<li>the difference between the Mini A and Mini B, and which image to use</li>
+<li>how to write the TF card image (Mini A)</li>
+<li>how to flash the onboard NAND (Mini B, following Luckfox's own guide)</li>
+<li>how to check that the first boot worked</li>
+</ul>
+<blockquote>
+<p><strong>Alpha software.</strong> rkfpv is in alpha. Bench-test every new image after flashing, before you fly it, and don't fly where losing the picture would put people or property at risk.</p>
+</blockquote>
+<h2 id="mini-a-or-mini-b">Mini A or Mini B?</h2>
+<p>The two boards look almost the same. The difference is whether there is onboard flash:</p>
+<table>
+<thead>
+<tr>
+<th>Board</th>
+<th>System on</th>
+<th>Recordings on</th>
+<th>Image file</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pico Mini A</strong></td>
+<td>the TF card</td>
+<td>a second partition on the same card</td>
+<td><code>rkfpv-&lt;version&gt;-mini-a-sd_update.img</code></td>
+</tr>
+<tr>
+<td><strong>Pico Mini B</strong></td>
+<td>onboard 128 MB SPI NAND</td>
+<td>a TF card in the slot (optional)</td>
+<td><code>rkfpv-&lt;version&gt;-mini-b</code> folder (partition files)</td>
+</tr>
+</tbody>
+</table>
+<p>If you're not sure which one you have, look for the NAND chip next to the RV1103: the Mini B has one, the Mini A doesn't. Or check the shop listing. The easiest way is the price: the Mini B has an extra NAND chip and costs a bit more. Honestly, the difference would buy you a 16 GB TF card.</p>
+<p><img alt="Pico Mini A: no NAND chip" src="/rkfpv/preview/blog/img/01-mini-a.png" /></p>
+<p><img alt="Pico Mini B: an extra NAND chip below the camera connector" src="/rkfpv/preview/blog/img/01-mini-b.png" /></p>
+<p><em>Pictures: Luckfox product page.</em></p>
+<h2 id="download-the-image">Download the image</h2>
+<p>Download the image for your board from the <a href="https://github.com/kkbin505/rkfpv/releases">Releases page</a>, together with <code>SHA256SUMS-images</code>.</p>
+<p>Check the image before flashing: the value you get must match the line for that file in <code>SHA256SUMS-images</code>.</p>
+<pre><code class="language-sh">sha256sum rkfpv-&lt;version&gt;-mini-a-sd_update.img                  # Linux (macOS: shasum -a 256)
+certutil -hashfile rkfpv-&lt;version&gt;-mini-a-sd_update.img SHA256   # Windows
+</code></pre>
+<h2 id="pico-mini-b-flash-the-onboard-nand">Pico Mini B: flash the onboard NAND</h2>
+<p>The Mini B has its own flash chip, so you write the image over USB in <strong>maskrom mode</strong>. For the driver install and how to use SocToolKit, follow <a href="https://wiki.luckfox.com/Luckfox-Pico-Plus-Mini/Flash-image">Luckfox's official flashing guide</a>. Here are only the rkfpv-specific bits:</p>
+<ul>
+<li><strong>Hold the BOOT button</strong> on the Mini B, then plug it into the PC with the USB-C cable. Release BOOT once it's in; the board is now in maskrom mode.</li>
+<li>In SocToolKit choose the chip <strong>RV1103</strong> and go to the firmware download page.</li>
+<li>Load the <strong><code>rkfpv-&lt;version&gt;-mini-b</code></strong> folder, the same way as the official firmware: one file per partition (download.bin, env, idblock, uboot, boot, userdata, rootfs). This page doesn't recognise the single packed <code>update.img</code>; I tried.</li>
+<li><strong>First flash (the board still has the stock firmware): tick all 7 rows.</strong> rkfpv's partition table is different from stock, so env, idblock, uboot and userdata must be written too. With only boot and rootfs ticked, it won't boot.</li>
+<li><strong>The board already runs rkfpv and you're upgrading:</strong> DownloadBin, boot and rootfs are enough. Leave userdata unticked and your settings stay, as in the picture below.</li>
+<li>When it's done, unplug the board and plug it in again normally (without BOOT).</li>
+</ul>
+<p><img alt="SocToolKit firmware download page: rkfpv Mini B partition files, upgrade with only DownloadBin, boot and rootfs ticked" src="/rkfpv/preview/blog/img/01-soctoolkit-minib.png" /></p>
+<h3 id="the-tf-card-on-the-mini-b">The TF card on the Mini B</h3>
+<p>On the Mini B the NAND holds the system (rootfs 106 MB) and your settings (userdata 16 MB). Recordings go to the TF card. Two things to know:</p>
+<ul>
+<li><strong>Use a card with no system on it.</strong> A bootable card wins: if the card has a system on it (for example the Mini A image, or a Luckfox image), the Mini B boots from the card and ignores what you flashed to the NAND. I fell into this one myself.</li>
+<li><strong>Insert the card before power-on.</strong> A card inserted after boot may not be seen, so to be safe put it in first.</li>
+</ul>
+<p>A new card has to be formatted once before it can record. Part 5 (DVR) covers it: one button in the configurator, or <code>fpv dvr format --yes</code>. The card is formatted as <strong>ext4</strong>, not FAT or exFAT. ext4 has a journal, so a power cut in flight won't damage the card. The downside is that Windows can't open it directly, so you download recordings with the built-in tool instead of a card reader.</p>
+<h2 id="pico-mini-a-write-the-tf-card">Pico Mini A: write the TF card</h2>
+<p>The Mini A boots from the TF card, so the whole system lives on the card. <strong>Writing the image erases the whole card.</strong></p>
+<p><strong>Linux / macOS:</strong> use <code>dd</code>. Check the device name twice; writing to the wrong disk destroys it.</p>
+<pre><code class="language-sh">lsblk                                   # find the card, e.g. /dev/sdb
+sudo dd if=rkfpv-&lt;version&gt;-mini-a-sd_update.img of=/dev/sdX bs=4M conv=fsync status=progress
+</code></pre>
+<p><strong>Windows:</strong> write the card with Luckfox's SocToolKit: switch to SD card mode, pick the <code>.img</code>, pick the card, write.</p>
+<p>Put the card in the Mini A and power it up. <strong>On the first boot the rest of the card becomes the recordings partition.</strong> That takes a moment, so be patient.</p>
+<h2 id="check-the-first-boot">Check the first boot</h2>
+<p><strong>Leave the WiFi card unplugged</strong> and connect the board to your PC with the USB cable. The board waits up to 10 seconds for a PC, finds one, and starts in <strong>debug mode</strong>: no radio, just a small network device on the USB cable.</p>
+<p>Open <strong>http://10.0.0.1/</strong> in Chrome or Edge. If the <strong>Status</strong> tab shows a firmware version, flashing worked.</p>
+<p><img alt="Status tab: Debug mode, firmware version in the BOARD card" src="/rkfpv/preview/blog/img/01-status.png" /></p>
+<p>If you have <code>adb</code> installed, you can also check from a terminal:</p>
+<pre><code class="language-sh">adb shell fpv version
+</code></pre>
+<p>The output looks like this (the version is whatever image you downloaded):</p>
+<pre><code>rkfpv &lt;version&gt; (mini), built &lt;date&gt;
+rkfpv commit: &lt;commit&gt;
+luckfox-pico SDK: &lt;commit&gt;
+</code></pre>
+<p>The configurator gets its own part next.</p>
+<p><strong>If nothing appears:</strong></p>
+<ul>
+<li>Try another cable. Make sure the USB-C cable is a data cable.</li>
+<li>Mini B: take the TF card out and try again; a system on the card may be booting first.</li>
+<li>Mini A: rewrite the card, and check the SHA256 of the image first.</li>
+<li>Linux needs no driver. Windows 11 uses its built-in RNDIS driver, tested and working (Windows 10 should be the same, not tested yet). macOS has no RNDIS driver: use the hotspot instead (part 8).</li>
+</ul>
+<h2 id="checklist">Checklist</h2>
+<ul>
+<li>[ ] Image checked against <code>SHA256SUMS-images</code></li>
+<li>[ ] Mini A: card written and booted once (the first boot creates the recordings partition)</li>
+<li>[ ] Mini B: NAND flashed in maskrom mode; the recordings card has <strong>no</strong> system on it</li>
+<li>[ ] http://10.0.0.1/ (or <code>adb shell fpv version</code>) shows the rkfpv version</li>
+</ul>
+<p><strong>Next:</strong> Part 2, connecting the air unit to the configurator. Coming soon.</p>
+  </div>
+  <nav class="wrap narrow post-nav"></nav>
+</article>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>Open-source digital FPV video. MIT licensed.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <a href="/rkfpv/preview/#story">Story</a>
+      <a href="/rkfpv/preview/#how">Features</a>
+      <a href="/rkfpv/preview/#start">Get started</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
+    </div>
+    <div>
+      <h4>Develop</h4>
+      <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/blog/">Blog</a>
+      <a href="/rkfpv/preview/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>Contact</h4>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">Report an issue</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© 2026 rkfpv contributors</span>
+    <span>rkfpv is an independent open-source project, not affiliated with or endorsed by Rockchip or Luckfox.</span>
+  </div>
+</footer>
+</body>
+</html>
