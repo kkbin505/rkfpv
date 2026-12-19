@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="{{ t.html_lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page_title }}</title>
+<meta name="description" content="{{ description }}">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="{{ canonical }}">
+{{ alternates }}
+<meta property="og:type" content="{{ og_type }}">
+<meta property="og:title" content="{{ page_title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ canonical }}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="application/rss+xml" title="rkfpv {{ t.blog_title }}" href="{{ t.root }}/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="{{ t.root }}/"><img src="/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="{{ t.menu }}"><span></span></label>
+    <nav class="main-nav">
+      <a href="{{ t.root }}/"{{ nav_home }}>{{ t.nav_product }}</a>
+      <a href="{{ t.root }}/blog/"{{ nav_blog }}>{{ t.nav_blog }}</a>
+      <a href="{{ site.github }}/tree/main/docs">{{ t.nav_docs }}</a>
+      <a href="{{ t.root }}/contact/"{{ nav_contact }}>{{ t.nav_contact }}</a>
+      <a class="lang" href="{{ other_lang_url }}" hreflang="{{ other_lang }}">{{ t.switch_label }}</a>
+      <a class="btn btn-sm" href="{{ site.configurator }}">{{ t.configurator }}</a>
+    </nav>
+  </div>
+</header>
+<main>
+{{ body }}
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="{{ t.root }}/"><img src="/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>{{ t.footer_about }}</p>
+    </div>
+    <div>
+      <h4>{{ t.f_product }}</h4>
+      <a href="{{ t.root }}/#story">{{ t.f_story }}</a>
+      <a href="{{ t.root }}/#how">{{ t.f_features }}</a>
+      <a href="{{ t.root }}/#start">{{ t.f_start }}</a>
+      <a href="{{ site.configurator }}">{{ t.configurator }}</a>
+    </div>
+    <div>
+      <h4>{{ t.f_dev }}</h4>
+      <a href="{{ site.github }}">GitHub</a>
+      <a href="{{ site.github }}/tree/main/docs">{{ t.nav_docs }}</a>
+      <a href="{{ t.root }}/blog/">{{ t.nav_blog }}</a>
+      <a href="{{ t.root }}/feed.xml">{{ t.rss }}</a>
+    </div>
+    <div>
+      <h4>{{ t.f_contact }}</h4>
+      <a href="{{ t.root }}/contact/">{{ t.f_contact_page }}</a>
+      <a href="{{ site.github }}/issues">{{ t.f_issues }}</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© {{ year }} {{ t.copyright }}</span>
+    <span>{{ t.disclaimer }}</span>
+  </div>
+</footer>
+</body>
+</html>

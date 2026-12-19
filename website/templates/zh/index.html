@@ -1,0 +1,149 @@
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow"><span class="dot"></span>开源 · Alpha</p>
+      <h1>给 65 / 75 小涵道的<br><em>开源数字图传</em></h1>
+      <p class="lead">rkfpv 跑在 Luckfox Pico Mini 上：H.265 编码，经 wfb-ng 发出，插上 USB 就能像 Betaflight 一样改设置。下面是它的由来。</p>
+      <div class="cta">
+        <a class="btn" href="#story">它是怎么来的</a>
+        <a class="btn ghost" href="#start">直接上手</a>
+      </div>
+    </div>
+    <div class="hero-art hero-photo">
+      <img src="/img/whoop-front.jpg" alt="装了 rkfpv 天空端的 75 小涵道：Luckfox Pico Mini、SC3336 摄像头和两根天线" width="1400" height="1050">
+    </div>
+  </div>
+</section>
+
+<section class="story" id="story">
+  <div class="wrap narrow">
+    <p class="eyebrow">rkfpv 的故事</p>
+
+    <div class="story-step">
+      <div class="chapter-num">01<span>起点</span></div>
+      <div>
+        <h2>OpenIPC 很好，但装不进我的小飞机</h2>
+        <p>OpenIPC 已经出来有一阵了，我也买过一个模块。可它是基于大尺寸的 IPC 摄像头做的，而我的 FPV 大多是 65 和 75 尺寸的 whoop，根本放不下。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">02<span>寻找</span></div>
+      <div>
+        <h2>现成的贵，开源的难做</h2>
+        <p>于是我开始找小一点的模块。现成的产品很少，像 EMAX 那样的有，但价格不便宜。也有几个开源的模块，可看起来都很难自己做出来。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">03<span>偶然</span></div>
+      <div>
+        <h2>一块用来学 Linux 的板子</h2>
+        <p>那时我正好买了一块 Luckfox Pico Mini 来学 Linux，又碰巧发现 OpenIPC 有一个分支支持它，只是一直没有发布。</p>
+        <p>我开始在这个分支上折腾，修了几个问题。但 OpenIPC 太复杂了，剩下的问题我没办法修到能用的程度。</p>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">04<span>重来</span></div>
+      <div>
+        <h2>从 SDK 开始，自己写</h2>
+        <p>我放弃了那个分支，直接从 Luckfox 的 SDK 开始，同时复用 OpenIPC 生态里现成的东西：wfb-ng，还有 RTL 网卡的驱动。</p>
+        <p>它跑起来了。这就是 rkfpv。</p>
+        <img class="story-photo" src="/img/whoop-top.jpg" alt="从上面看：Pico Mini 和网卡叠在机架上" width="1400" height="1050" loading="lazy">
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">05<span>配置器</span></div>
+      <div>
+        <h2>像 Betaflight 一样，插上 USB 就能改</h2>
+        <p>作为 Betaflight 用户，我习惯了 BF 配置器：插上 USB，改设置。Pico Mini 正好有一个 Type-C 口，让这件事变得可行，所以我给它也做了一个配置器。</p>
+        <a class="text-link" href="{{ site.configurator }}">打开网页设置器 →</a>
+      </div>
+    </div>
+
+    <div class="story-step">
+      <div class="chapter-num">06<span>开源</span></div>
+      <div>
+        <h2>一个还很年轻的项目</h2>
+        <p>我把 rkfpv 开源了，并发布了 alpha 版本。它还是个新项目，很不成熟，希望你喜欢。</p>
+        <p class="thanks">感谢 <a href="https://github.com/OpenIPC">OpenIPC</a>、<a href="https://github.com/svpcom/wfb-ng">wfb-ng</a>、<a href="https://mavlink.io/">MAVLink</a> 等所有项目，完整名单见<a href="{{ site.github }}/blob/main/THIRD_PARTY_NOTICES.md">第三方声明</a>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <p class="eyebrow light">rkfpv 现在能做什么</p>
+    <h2>从镜头到眼镜，整条链路都看得见</h2>
+    <div class="pipeline">
+      <div class="lane">
+        <span class="side">天空端</span>
+        <span class="step">SC3336</span><i>→</i><span class="step">ISP</span><i>→</i><span class="step hot">H.265 编码</span><i>→</i><span class="step">RTP</span><i>→</i><span class="step hot">wfb_tx</span>
+      </div>
+      <div class="air">5 GHz 无线 · FEC 纠错 · 无连接广播</div>
+      <div class="lane">
+        <span class="side">地面端</span>
+        <span class="step hot">wfb_rx</span><i>→</i><span class="step">UDP 5600</span><i>→</i><span class="step">解码</span><i>→</i><span class="step">显示</span>
+      </div>
+    </div>
+    <p class="band-note">地面端照常接收 UDP 5600 上的 H.265 RTP，现有的 OpenIPC 地面站不用改。</p>
+    <div class="grow">
+      <div><b>插 USB 改设置</b><span>不接网卡，板子插电脑，打开 http://10.0.0.1/。配置工具就在板子上，和固件永远对得上。</span></div>
+      <div><b>手机连热点</b><span>在外面飞的时候，按住 BOOT 2 秒，网卡变成热点，手机上用同一个配置工具。</span></div>
+      <div><b>TF 卡录像</b><span>分段 MP4，飞行中断电最多丢最后一两秒。录像在配置工具里直接下载。</span></div>
+      <div><b>黑盒给 Gyroflow</b><span>Betaflight 黑盒接第二个串口，和每段录像存在一起，直接拿去 Gyroflow 增稳。<em>实验</em></span></div>
+      <div><b>飞着调画质</b><span>曝光上限、降噪、色彩马上生效。FPV 我一般把曝光压在 2–8 ms。改坏的 IQ 文件会自动退回原厂的。<em>实验</em></span></div>
+      <div><b>OSD 叠在画面里</b><span>电池、链路质量、飞行模式，数据来自 MAVLink 或黑盒。<em>实验</em></span></div>
+    </div>
+  </div>
+</section>
+
+<section class="chapter" id="start">
+  <div class="wrap chapter-grid">
+    <div class="chapter-num"><span>上手</span></div>
+    <div class="chapter-body">
+      <h2>需要的硬件和四个步骤</h2>
+      <p>都是现成的模块，不用自己画板。默认 720p 30 帧、H.265 3.5 Mbit/s，给无线链路留足余量。</p>
+      <ol class="steps compact">
+        <li><b>刷机</b><p>在 <a href="{{ site.github }}/releases">Releases</a> 下载对应板子的镜像：Mini A 写 TF 卡，Mini B 刷板载 NAND。详细步骤看<a href="{{ t.root }}/blog/flash-pico-mini/">教程第 1 篇</a>。</p></li>
+        <li><b>设置</b><p>先不接网卡，板子插电脑，用 Chrome 或 Edge 打开 http://10.0.0.1/。</p></li>
+        <li><b>天空端</b><p>先装好天线，再接网卡和电源，板子自己开始发图。</p></li>
+        <li><b>地面端</b><p>PixelPilot 或任意 OpenIPC 地面站。默认密钥、链路 ID、信道都一样，不用改。</p></li>
+      </ol>
+    </div>
+    <table class="spec-table">
+      <tr><th>主板</th><td>Luckfox Pico Mini A 或 B（RV1103）</td></tr>
+      <tr><th>摄像头</th><td>SC3336（3MP MIPI）</td></tr>
+      <tr><th>网卡</th><td>RTL8812AU / 8812CU / 8812EU</td></tr>
+      <tr><th>存储</th><td>Mini A：TF 卡（录像建议 A1）<br>Mini B：板载 NAND，录像用 TF 卡</td></tr>
+      <tr><th>供电</th><td>网卡单独一个 5 V BEC，和板子共地</td></tr>
+      <tr><th>地面端</th><td>任意 wfb-ng 地面站</td></tr>
+    </table>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head row">
+      <h2>技术博客</h2>
+      <a class="text-link" href="{{ t.root }}/blog/">全部文章 →</a>
+    </div>
+    <div class="post-grid">
+{{ latest_posts }}
+    </div>
+  </div>
+</section>
+
+<section class="cta-band">
+  <div class="wrap">
+    <h2>欢迎一起来</h2>
+    <p>遇到问题、想贡献代码，或者只是想聊聊图传，都欢迎。</p>
+    <div class="cta">
+      <a class="btn" href="{{ t.root }}/contact/">联系我们</a>
+      <a class="btn ghost light" href="{{ site.github }}">GitHub 源码</a>
+    </div>
+  </div>
+</section>
