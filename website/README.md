@@ -59,7 +59,15 @@ Cloudflare 控制台 → Workers & Pages → 创建 → Pages → 连接到 Git�
 | 根目录（高级） | `website` |
 | 环境变量（可选） | `PYTHON_VERSION` = `3.12` |
 
-- 建好后在项目的“自定义域”里绑定你的域名；域名已经在 Cloudflare 上的话，DNS 会自动配好。
-- 把 `site.json` 里的 `url` 改成正式域名（用于 RSS、sitemap 和分享链接）。
 - 只想在改了网站时才触发构建：项目设置 → 构建 → “构建监视路径”里只包含 `website/*`。
 - 其它分支和 PR 会自动生成预览网址，合并前可以先看效果。
+
+## 域名
+
+正式域名是 **rkfpv.com**（`site.json` 的 `url`，RSS、sitemap、canonical 都用它）。rkfpv.org 跳转过来。两个域名都在 Cloudflare 注册，DNS 也在 Cloudflare。
+
+1. **rkfpv.com**：Pages 项目 → 自定义域 → 添加 `rkfpv.com`，再添加 `www.rkfpv.com`。Cloudflare 会自动加 DNS 记录和 HTTPS 证书。
+2. **www → 根域**：rkfpv.com 的控制台 → 规则 → 重定向规则 → 模板“从 WWW 重定向到根”，状态码 301。
+3. **rkfpv.org → rkfpv.com**：rkfpv.org 的控制台 → DNS 里加两条代理（橙色云）记录 `A @ 192.0.2.1` 和 `A www 192.0.2.1`（地址随便填，请求不会到这里）。然后在规则 → 重定向规则里新建：所有传入请求 → 动态 `concat("https://rkfpv.com", http.request.uri.path)`，301，保留查询字符串。
+
+网页设置器仍然在 `https://kkbin505.github.io/rkfpv/app/`，不跟着换域名：板子固件只认这个来源（`files/S99fpv` 的 `WEB_ORIGIN`）。
