@@ -39,7 +39,7 @@ First, order a Pico Mini plus the matching SC3336 camera from Luckfox. The price
 
 ## Mini A or Mini B?
 
-The two boards look almost the same. The difference is whether there is onboard flash:
+The two boards look almost the same. Both use the same RV1103 chip, with 64 MB of RAM built into the chip. The difference is whether there is a flash chip on the board:
 
 | Board | System on | Recordings on | Image file |
 |---|---|---|---|
