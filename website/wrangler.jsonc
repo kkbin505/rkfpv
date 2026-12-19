@@ -1,0 +1,12 @@
+// Cloudflare Workers (static assets only, no Worker code): serves dist/ that build.py makes.
+// Dashboard: Workers & Pages -> Create -> Import a repository, root directory "website". See README.md.
+{
+  "name": "rkfpv",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // /blog/x -> /blog/x/ ; unknown paths get the nearest 404.html (/zh/... -> /zh/404.html)
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
