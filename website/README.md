@@ -36,7 +36,7 @@ cover: /blog/img/isp-tuning.jpg
 
 - `title` 必填，其余可选。`cover` 不写时，卡片用深灰底加第一个标签当封面。
 - 加 `draft: true` 就不会发布；本地 `python3 build.py --drafts` 可以预览草稿。
-- 推送到 main 后 Cloudflare Pages 会自动重新生成网站。
+- 推送到 main 后 Cloudflare 会自动重新生成网站。
 
 ## 本地预览
 
@@ -46,27 +46,29 @@ python3 website/build.py
 python3 -m http.server -d website/dist 8000     # 打开 http://localhost:8000
 ```
 
-## 部署到 Cloudflare Pages
+## 部署到 Cloudflare（Workers 静态资源）
 
-Cloudflare 控制台 → Workers & Pages → 创建 → Pages → 连接到 Git，选 `kkbin505/rkfpv`，然后填：
+用 Cloudflare Workers 托管 `dist/`，没有 Worker 代码，配置在 `wrangler.jsonc`。（Cloudflare 新项目已经不主推 Pages 了，控制台默认就是 Workers。）
+
+Cloudflare 控制台 → Workers & Pages → Create application → Import a repository，选 `kkbin505/rkfpv`，然后填：
 
 | 设置 | 值 |
 |---|---|
-| 生产分支 | `main` |
-| 框架预设 | 无 |
-| 构建命令 | `pip install -r requirements.txt && python3 build.py` |
-| 构建输出目录 | `dist` |
-| 根目录（高级） | `website` |
-| 环境变量（可选） | `PYTHON_VERSION` = `3.12` |
+| Project name | `rkfpv`（要和 `wrangler.jsonc` 的 `name` 一致） |
+| Build command | `pip install -r requirements.txt && python3 build.py` |
+| Deploy command | `npx wrangler deploy`（默认值） |
+| Preview command | 保持默认 |
+| Root directory（Advanced settings 里） | `website` |
 
-- 只想在改了网站时才触发构建：项目设置 → 构建 → “构建监视路径”里只包含 `website/*`。
-- 其它分支和 PR 会自动生成预览网址，合并前可以先看效果。
+- 建好后到项目 Settings → Build → Branch control，把生产分支设成放网站的分支（合并前是 PR 分支，合并后是 `main`）。
+- 只想在改了网站时才触发构建：Settings → Build → Build watch paths 里只包含 `website/*`。
+- 其它分支会上传预览版本，在 Deployments 里能看到预览网址。
 
 ## 域名
 
 正式域名是 **rkfpv.com**（`site.json` 的 `url`，RSS、sitemap、canonical 都用它）。rkfpv.org 跳转过来。两个域名都在 Cloudflare 注册，DNS 也在 Cloudflare。
 
-1. **rkfpv.com**：Pages 项目 → 自定义域 → 添加 `rkfpv.com`，再添加 `www.rkfpv.com`。Cloudflare 会自动加 DNS 记录和 HTTPS 证书。
+1. **rkfpv.com**：Worker 项目 → Settings → Domains & Routes → Add → Custom domain，添加 `rkfpv.com`，再添加 `www.rkfpv.com`。Cloudflare 会自动加 DNS 记录和 HTTPS 证书。
 2. **www → 根域**：rkfpv.com 的控制台 → 规则 → 重定向规则 → 模板“从 WWW 重定向到根”，状态码 301。
 3. **rkfpv.org → rkfpv.com**：rkfpv.org 的控制台 → DNS 里加两条代理（橙色云）记录 `A @ 192.0.2.1` 和 `A www 192.0.2.1`（地址随便填，请求不会到这里）。然后在规则 → 重定向规则里新建：所有传入请求 → 动态 `concat("https://rkfpv.com", http.request.uri.path)`，301，保留查询字符串。
 
