@@ -8,5 +8,7 @@
     // /blog/x -> /blog/x/ ; unknown paths get the nearest 404.html (/zh/... -> /zh/404.html)
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page"
-  }
+  },
+  // needed by `npx wrangler preview` (the Preview command for non-production branches); may stay empty
+  "previews": {}
 }
