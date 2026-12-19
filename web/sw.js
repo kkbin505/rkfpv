@@ -10,7 +10,7 @@ const CACHE = "rkfpv-__VERSION__";
 const FILES = [/*FILES*/
   "./", "index.html", "style.css", "app.js", "board.js", "preview.js", "mp4mux.js", "usb.js", "md5.js", "i18n.js", "i18n/en.json", "i18n/zh.json",
   "manifest.webmanifest", "presets.json",
-  "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
+  "icons/icon.svg", "icons/logo.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
 /*END*/];
 
 self.addEventListener("install", (e) => {
