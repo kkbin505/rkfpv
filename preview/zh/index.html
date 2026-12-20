@@ -14,6 +14,7 @@
 <meta property="og:description" content="rkfpv：给 65 / 75 小涵道做的开源数字 FPV 图传，跑在 Luckfox Pico Mini 上，H.265 + wfb-ng，和 OpenIPC 地面站兼容。">
 <meta property="og:url" content="https://rkfpv.com/zh/">
 <link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/rkfpv/preview/apple-touch-icon.png">
 <link rel="alternate" type="application/rss+xml" title="rkfpv 技术博客" href="/rkfpv/preview/zh/feed.xml">
 <link rel="stylesheet" href="/rkfpv/preview/style.css">
 </head>
@@ -41,13 +42,26 @@
       <h1>给 65 / 75 小涵道的<br><em>开源数字图传</em></h1>
       <p class="lead">rkfpv 跑在 Luckfox Pico Mini 上：H.265 编码，经 wfb-ng 发出，插上 USB 就能像 Betaflight 一样改设置。下面是它的由来。</p>
       <div class="cta">
-        <a class="btn" href="#story">它是怎么来的</a>
+        <a class="btn" href="https://github.com/kkbin505/rkfpv">GitHub 仓库</a>
         <a class="btn ghost" href="#start">直接上手</a>
       </div>
     </div>
     <div class="hero-art hero-photo">
       <img src="/rkfpv/preview/img/whoop-front.jpg" alt="装了 rkfpv 天空端的 75 小涵道：Luckfox Pico Mini、SC3336 摄像头和两根天线" width="1400" height="1050">
     </div>
+  </div>
+</section>
+
+<section class="section updates" id="updates">
+  <div class="wrap">
+    <div class="section-head row">
+      <div><h2>动态</h2><p>新版本、重要更新和新视频。</p></div>
+      <a class="text-link" href="https://github.com/kkbin505/rkfpv/releases">全部版本 →</a>
+    </div>
+    <ul class="upd-list">
+<li class="upd has-thumb"><a class="upd-thumb" href="https://youtu.be/k6Tk9y6QGR4"><img src="/rkfpv/preview/img/updates/rkfpv-dvr.jpg" alt="" loading="lazy"></a><div class="upd-body"><div class="upd-meta"><span class="upd-tag upd-video">视频</span><time datetime="2026-12-20">2026-12-20</time></div><h3><a href="https://youtu.be/k6Tk9y6QGR4">DVR 实录：板载录像和眼镜画面对比</a></h3><p>一段短飞行：TF 卡上的 H.265 录像，和眼镜里实时看到的画面并排放。</p><a class="text-link" href="https://youtu.be/k6Tk9y6QGR4">YouTube 观看 →</a></div></li>
+<li class="upd"><div class="upd-body"><div class="upd-meta"><span class="upd-tag upd-release">发布</span><time datetime="2026-12-20">2026-12-20</time></div><h3><a href="https://github.com/kkbin505/rkfpv/releases/tag/v0.1.0-alpha.1">v0.1.0-alpha.1 预发布版</a></h3><p>第一个公开固件，支持 Pico Mini A（TF 卡）和 Mini B（板载 NAND）。这是 alpha 版，会有 bug。</p><a class="text-link" href="https://github.com/kkbin505/rkfpv/releases/tag/v0.1.0-alpha.1">下载固件 →</a></div></li>
+    </ul>
   </div>
 </section>
 
@@ -168,6 +182,7 @@
       <a class="text-link" href="/rkfpv/preview/zh/blog/">全部文章 →</a>
     </div>
     <div class="post-grid">
+<a class="post-card" href="/rkfpv/preview/zh/blog/link-test/"><div class="post-cover"><span class="cover-tag">测试</span></div><div class="post-meta"><time datetime="2026-12-20">2026-12-20</time></div><h3>12 月 20 日链路测试：丢包、信号和帧间隔</h3><p>用 v0.1.0-alpha.1 在 Pico Mini A 上飞了大约 12 分钟。208,716 个包丢了 16 个；关键帧每秒一次，过空中时会晚到一下。</p></a>
 <a class="post-card" href="/rkfpv/preview/zh/blog/flash-pico-mini/"><div class="post-cover"><img src="/rkfpv/preview/blog/img/01-mini-b.png" alt="" loading="lazy"></div><div class="post-meta"><time datetime="2026-12-15">2026-12-15</time></div><h3>rkfpv 教程 1：如何把 Luckfox Pico Mini A / B 刷成一个高清天空端</h3><p>系列第一篇。分清手上是哪块板子，怎么刷（Mini A 写 TF 卡，Mini B 刷板载 NAND），怎么确认开机成功。</p></a>
     </div>
   </div>

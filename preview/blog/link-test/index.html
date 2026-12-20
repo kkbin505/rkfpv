@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link test, 20 Dec: packet loss, signal and frame-to-frame timing · rkfpv</title>
+<meta name="description" content="About 12 minutes of short flights with v0.1.0-alpha.1 on the Pico Mini A. 16 packets lost out of 208,716, and a delay spike once a second when the keyframe goes over the air.">
+<meta name="theme-color" content="#f54700">
+<link rel="canonical" href="https://rkfpv.com/blog/link-test/">
+<link rel="alternate" hreflang="en" href="https://rkfpv.com/blog/link-test/">
+<link rel="alternate" hreflang="zh-CN" href="https://rkfpv.com/zh/blog/link-test/">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Link test, 20 Dec: packet loss, signal and frame-to-frame timing · rkfpv">
+<meta property="og:description" content="About 12 minutes of short flights with v0.1.0-alpha.1 on the Pico Mini A. 16 packets lost out of 208,716, and a delay spike once a second when the keyframe goes over the air.">
+<meta property="og:url" content="https://rkfpv.com/blog/link-test/">
+<link rel="icon" href="/rkfpv/preview/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/rkfpv/preview/apple-touch-icon.png">
+<link rel="alternate" type="application/rss+xml" title="rkfpv Blog" href="/rkfpv/preview/feed.xml">
+<link rel="stylesheet" href="/rkfpv/preview/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="28" height="28"><span>rk<b>fpv</b></span></a>
+    <input type="checkbox" id="menu" hidden>
+    <label for="menu" class="menu-btn" aria-label="Menu"><span></span></label>
+    <nav class="main-nav">
+      <a href="/rkfpv/preview/">Product</a>
+      <a href="/rkfpv/preview/blog/" aria-current="page">Blog</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a class="lang" href="/rkfpv/preview/zh/blog/link-test/" hreflang="zh-CN">中文</a>
+      <a class="btn btn-sm" href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
+    </nav>
+  </div>
+</header>
+<main>
+<article class="post">
+  <header class="wrap narrow post-head">
+    <a class="back" href="/rkfpv/preview/blog/">← Blog</a>
+    <h1>Link test, 20 Dec: packet loss, signal and frame-to-frame timing</h1>
+    <div class="post-meta"><time datetime="2026-12-20">2026-12-20</time><span class="tag">Test</span><span class="tag">Link</span></div>
+  </header>
+  <div class="wrap narrow prose">
+<p>On 20 December I flew a few short test flights with the v0.1.0-alpha.1 firmware and logged everything the ground station received. This post is the numbers, and what they do and don't tell you.</p>
+<h2 id="setup">Setup</h2>
+<p><strong>Air unit</strong></p>
+<ul>
+<li>Luckfox Pico Mini A (RV1103) with the SC3336 camera, rkfpv v0.1.0-alpha.1</li>
+<li>WiFi card: RTL8812EU at 25 dBm (<code>txpower_8812eu 50</code>)</li>
+<li>Video: 1280×720 at 30 fps, H.265, CBR 3500 kbit/s, keyframe every 30 frames (once a second)</li>
+<li>Radio: channel 161 (5805 MHz), 20 MHz, MCS 2</li>
+<li>FEC 8/16 (8 data packets + 8 recovery packets per block), slices of 1300 bytes</li>
+</ul>
+<p>FEC 8/16 and slices are not the alpha.1 defaults (8/12, no slices). They are the combination that stopped the whole-frame freezes in an earlier flight, and they're planned as the defaults for the next release.</p>
+<p><strong>Ground station</strong></p>
+<ul>
+<li>Linux PC with an RTL8812AU card, wfb-ng, two antennas</li>
+<li><code>wfb_rx</code> writes one line of statistics per second: packets, lost packets, packets repaired by FEC, and RSSI / SNR per antenna. Everything below comes from that log.</li>
+</ul>
+<!-- TODO: where you flew, how far from the ground station, obstacles, antennas on both sides -->
+
+<h2 id="packet-loss">Packet loss</h2>
+<p>Five flights with the Mini A, 702 seconds with signal:</p>
+<table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Packets received</td>
+<td>208,716</td>
+</tr>
+<tr>
+<td><strong>Lost after FEC</strong></td>
+<td><strong>16 (0.0077 %)</strong></td>
+</tr>
+<tr>
+<td>Seconds with any loss</td>
+<td>3 of 702</td>
+</tr>
+<tr>
+<td>Packets repaired by FEC</td>
+<td>2,228 (1.07 %)</td>
+</tr>
+</tbody>
+</table>
+<p>"Lost" means FEC could not rebuild them. With 8/16, a block is only lost when more than 8 of its 16 packets are missing, so the 1 % that FEC repaired never showed in the picture.</p>
+<p>The three seconds with loss:</p>
+<table>
+<thead>
+<tr>
+<th>Time</th>
+<th>Lost</th>
+<th>RSSI (ant 0 / ant 1)</th>
+<th>SNR</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>16:26:29</td>
+<td>2</td>
+<td>−60 / −64 dBm</td>
+<td>23–24 dB</td>
+</tr>
+<tr>
+<td>16:27:35</td>
+<td>7</td>
+<td>−59 / −53 dBm</td>
+<td>24–26 dB</td>
+</tr>
+<tr>
+<td>16:54:02</td>
+<td>7</td>
+<td>−59 / −53 dBm</td>
+<td>24–27 dB</td>
+</tr>
+</tbody>
+</table>
+<p>All three happened at a good signal level. This isn't the edge of the range: it's short bursts where most of one FEC block went missing at once. My guess is antenna orientation in a turn, or the frame between the antennas. The log can't tell which.</p>
+<p>With slices on, a lost block damages a strip of the picture, not the whole frame.</p>
+<h2 id="signal">Signal</h2>
+<p>RSSI of the stronger ground antenna, per second:</p>
+<table>
+<thead>
+<tr>
+<th>RSSI</th>
+<th>Seconds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>above −40 dBm</td>
+<td>467</td>
+</tr>
+<tr>
+<td>−40 to −50 dBm</td>
+<td>136</td>
+</tr>
+<tr>
+<td>−50 to −60 dBm</td>
+<td>86</td>
+</tr>
+<tr>
+<td>−60 to −70 dBm</td>
+<td>12</td>
+</tr>
+<tr>
+<td>below −70 dBm</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>The weakest moment was −68 dBm on the better antenna (−72 dBm on the other) with an SNR of 17 dB, and no packet was lost in that second. At MCS 2 these cards usually start losing packets somewhere around −80 dBm, so there was a good margin left.</p>
+<p><strong>This was a short-range test.</strong> Most of the time the quad was close to the ground station, so these numbers say the link is clean at this distance. They don't say where the range ends. That needs a separate test, flying out until it breaks up.</p>
+<h2 id="frame-to-frame-timing">Frame-to-frame timing</h2>
+<p>For the last flight (162 seconds) I also recorded the stream the ground station received, without re-encoding, with the time each frame finished arriving at the PC. That gives the interval between frames as seen on the ground.</p>
+<table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frames</td>
+<td>4,865 in 162 s = 30.0 fps, none missing</td>
+</tr>
+<tr>
+<td>Interval, median</td>
+<td>33 ms (exactly 30 fps)</td>
+</tr>
+<tr>
+<td>95th / 99th percentile</td>
+<td>55 / 83 ms</td>
+</tr>
+<tr>
+<td>Longest</td>
+<td>166 ms (once)</td>
+</tr>
+<tr>
+<td>Decode errors</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>The interesting part is the keyframes:</p>
+<table>
+<thead>
+<tr>
+<th>Frame</th>
+<th>Size</th>
+<th>Interval before it arrives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal frame</td>
+<td>~11 kB median</td>
+<td>33 ms</td>
+</tr>
+<tr>
+<td>Keyframe (once a second)</td>
+<td>~49–58 kB</td>
+<td><strong>77–90 ms</strong> (median 77)</td>
+</tr>
+</tbody>
+</table>
+<p>A keyframe is about five times larger than a normal frame, so it takes longer to send. A rough estimate: 57 kB is about 41 packets of 1400 bytes, 82 with FEC 8/16. At MCS 2 (19.5 Mbit/s on air) that's around 50 ms of airtime, against about 10 ms for a normal frame. That roughly matches the ~45 ms extra seen at each keyframe.</p>
+<p>So once a second the picture arrives about 45–55 ms late, then catches up. In the goggles that's a small, regular hitch.</p>
+<p><strong>What this is not:</strong> it isn't the latency. The interval between frames shows how evenly they arrive, not how old they are. Glass-to-glass latency (from something happening in front of the camera to it showing on the screen) needs a different test: a camera filming a clock and the screen together. I haven't done that for this setup yet.</p>
+<h2 id="a-problem-on-the-other-board">A problem on the other board</h2>
+<p>I also flew the Pico Mini <strong>B</strong> with an RTL8812CU powered from the flight battery, at 648p60. The link was clean too (152 s, 0 lost), but once the picture went black and didn't come back:</p>
+<ul>
+<li>the ground station stopped receiving anything, within half a second, from a strong −48 dBm</li>
+<li>the board's own log shows the camera and encoder kept running at 60 fps for minutes, handing every frame to the radio without an error</li>
+</ul>
+<p>So the WiFi card stopped transmitting while everything else ran. It was a cold day and the card runs off the battery, so a voltage dip that reset the card is the main suspect, but that isn't confirmed. Whatever the cause, the firmware should notice that the card is gone and restart the radio side. That's on the list for the next release.</p>
+<h2 id="summary">Summary</h2>
+<ul>
+<li>At this range the link was close to perfect: 0.0077 % of packets lost after FEC, in three short bursts at good signal.</li>
+<li>FEC 8/16 repaired about 1 % of the packets, invisibly.</li>
+<li>Frames arrive every 33 ms, except the keyframe once a second, which arrives about 45–55 ms late because it's five times larger.</li>
+</ul>
+<h2 id="next">Next</h2>
+<ul>
+<li>Spread the keyframe out (<code>intra_refresh</code>) or send it less often (longer GOP), and see if the once-a-second hitch goes away.</li>
+<li>Measure glass-to-glass latency.</li>
+<li>A range test: fly out until the link breaks up.</li>
+<li>Find out why the radio stopped on the Mini B, and make the firmware recover from it.</li>
+</ul>
+  </div>
+  <nav class="wrap narrow post-nav"><a class="prev" href="/rkfpv/preview/blog/flash-pico-mini/"><small>Older</small>rkfpv Tutorial 1: Turning a Luckfox Pico Mini A / B into an HD Air Unit</a></nav>
+</article>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap cols">
+    <div class="about">
+      <a class="logo" href="/rkfpv/preview/"><img src="/rkfpv/preview/favicon.svg" alt="" width="24" height="24"><span>rk<b>fpv</b></span></a>
+      <p>Open-source digital FPV video. MIT licensed.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <a href="/rkfpv/preview/#story">Story</a>
+      <a href="/rkfpv/preview/#how">Features</a>
+      <a href="/rkfpv/preview/#start">Get started</a>
+      <a href="https://kkbin505.github.io/rkfpv/app/">Configurator</a>
+    </div>
+    <div>
+      <h4>Develop</h4>
+      <a href="https://github.com/kkbin505/rkfpv">GitHub</a>
+      <a href="https://github.com/kkbin505/rkfpv/tree/main/docs">Docs</a>
+      <a href="/rkfpv/preview/blog/">Blog</a>
+      <a href="/rkfpv/preview/feed.xml">RSS</a>
+    </div>
+    <div>
+      <h4>Contact</h4>
+      <a href="/rkfpv/preview/contact/">Contact</a>
+      <a href="https://github.com/kkbin505/rkfpv/issues">Report an issue</a>
+    </div>
+  </div>
+  <div class="wrap legal">
+    <span>© 2026 rkfpv contributors</span>
+    <span>rkfpv is an independent open-source project, not affiliated with or endorsed by Rockchip or Luckfox.</span>
+  </div>
+</footer>
+</body>
+</html>
