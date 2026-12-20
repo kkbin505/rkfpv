@@ -77,8 +77,10 @@ OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 #         video   restart rkfpv
 #         link    restart wfb (ground station must follow)
 #         boot    next boot
+#         none    nothing to apply (only read by fpv and the configurator)
 params() {
 	cat <<'EOF'
+name|rkfpv||str|0|24||none|Board|Craft name, like Betaflight's: tells your aircraft apart in the configurator, fpv status and fpv version (also over the radio). Letters, digits and _ . - (up to 24 characters); empty = no name
 size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Advanced|Capture resolution, set by video_mode (1152x648 only with sensor = 1152x648)
 sensor|rkfpv||enum|auto,1152x648||auto|video|Advanced|Sensor mode, set by video_mode. auto = full 2304x1296, up to 30 fps; 1152x648 = 2x2 binning, up to 60 fps
 fps|rkfpv||int|1|60|30|video|Advanced|Frame rate, set by video_mode (above 30 needs sensor = 1152x648)
@@ -537,6 +539,7 @@ EOF
 			venc) echo $res_venc ;; radio) echo $res_radio ;; fec) echo $res_fec ;;
 			txpower) echo $res_tx ;; video) echo $res_video ;; link) echo $res_link ;;
 			hotspot) echo next-hotspot ;;
+			none) echo saved ;;
 			*) echo $res_boot ;;
 		esac
 	}
@@ -577,11 +580,12 @@ cmd_version() {
 	# installed=push-update: programs updated over ADB, not the image's own
 	inst=$(version_field installed)
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"version":"%s","board":"%s","built":"%s","rkfpv_commit":"%s","sdk_commit":"%s","installed":"%s"}\n' \
-			"$(jesc "${ver:-unknown}")" "$(jesc "$vboard")" "$(jesc "$built")" "$(jesc "$commit")" "$(jesc "$sdk")" \
+		printf '{"ok":true,"name":"%s","version":"%s","board":"%s","built":"%s","rkfpv_commit":"%s","sdk_commit":"%s","installed":"%s"}\n' \
+			"$(jesc "$(get_value name)")" "$(jesc "${ver:-unknown}")" "$(jesc "$vboard")" "$(jesc "$built")" "$(jesc "$commit")" "$(jesc "$sdk")" \
 			"$(jesc "$inst")"
 	else
-		echo "rkfpv ${ver:-unknown}${vboard:+ ($vboard)}${built:+, built $built}"
+		name=$(get_value name)
+		echo "rkfpv ${ver:-unknown}${vboard:+ ($vboard)}${built:+, built $built}${name:+ - $name}"
 		[ -n "$commit" ] && echo "rkfpv commit: $commit"
 		[ -n "$sdk" ] && echo "luckfox-pico SDK: $sdk"
 		[ -n "$inst" ] && echo "installed=$inst"
@@ -632,7 +636,7 @@ cmd_status() {
 	ver=$(version_field version)
 
 	if [ "$JSON" = 1 ]; then
-		printf '{"ok":true,"version":"%s","mode":"%s","override":"%s","usb_role":"%s",' "$(jesc "${ver:-unknown}")" "$mode" "$override" "$role"
+		printf '{"ok":true,"name":"%s","version":"%s","mode":"%s","override":"%s","usb_role":"%s",' "$(jesc "$(get_value name)")" "$(jesc "${ver:-unknown}")" "$mode" "$override" "$role"
 		printf '"rkfpv_pid":"%s","wfb_tx_pid":"%s","fps":"%s","kbps":"%s","last_stats":"%s",' \
 			"$pid_rk" "$pid_tx" "$fps" "$kbps" "$(jesc "$stats")"
 		printf '"radio":"%s","fec":"%s","driver":"%s",' "$(jesc "$radio")" "$(jesc "$fec")" "$drv"
@@ -641,6 +645,8 @@ cmd_status() {
 		printf '"dvr_state":"%s","dvr_file":"%s","board":"%s","blackbox":"%s","plugins":"%s"}\n' "$dvrst" "$(jesc "$dvrfile")" \
 			"$(jesc "$board")" "$bbst" "$plug"
 	else
+		name=$(get_value name)
+		echo "name:      ${name:-(not set: fpv set name ...)}"
 		echo "version:   ${ver:-unknown}"
 		[ -n "$board" ] && echo "board:     $board"
 		echo "mode:      $mode (boot override: $override, usb role: ${role:-?})"
@@ -733,7 +739,13 @@ cmd_mode() {
 
 cmd_reset() {
 	[ -f "$DEFAULTS/rkfpv.conf" ] && [ -f "$DEFAULTS/wfb.yaml" ] || die "no defaults in $DEFAULTS"
-	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" && replace_if_changed "$RKFPV_CONF.tmp" "$RKFPV_CONF" || die "write failed"
+	# the craft name says which aircraft this is, not how it is tuned: it stays
+	name=$(get_value name)
+	cp "$DEFAULTS/rkfpv.conf" "$RKFPV_CONF.tmp" || die "write failed"
+	if [ -n "$name" ]; then
+		write_value "$RKFPV_CONF.tmp" rkfpv "" name "$name" > "$RKFPV_CONF.tmp2" && mv "$RKFPV_CONF.tmp2" "$RKFPV_CONF.tmp" || die "write failed"
+	fi
+	replace_if_changed "$RKFPV_CONF.tmp" "$RKFPV_CONF" || die "write failed"
 	cp "$DEFAULTS/wfb.yaml" "$WFB_CONF.tmp" && replace_if_changed "$WFB_CONF.tmp" "$WFB_CONF" || die "write failed"
 	sync
 	pending_add video; pending_add link

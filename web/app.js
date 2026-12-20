@@ -101,7 +101,7 @@ function showTab(tab) {
   $$(".tab").forEach((s) => (s.hidden = true));
   if (!state.connected) return;
   placeCanvas();
-  if (tab === "status") { $("#tab-status").hidden = false; refreshStatus(); renderForm("Hotspot", $("#hsSettings")); loadHotspot(); }
+  if (tab === "status") { $("#tab-status").hidden = false; refreshStatus(); renderForm("Board", $("#nameSettings")); renderForm("Hotspot", $("#hsSettings")); loadHotspot(); }
   else if (tab === "live") { $("#tab-live").hidden = false; renderLive(); if (!pv.on && previewPossible()) previewStart(); }
   else if (tab === "osd") { $("#tab-osd").hidden = false; renderOsd(); renderForm("OSD", $("#osdSettings")); }
   else if (tab === "logs") { $("#tab-logs").hidden = false; loadLog(); }
@@ -162,6 +162,7 @@ async function connect() {
     state.values = Object.fromEntries(r.params.map((p) => [p.key, p.value]));
     state.edits = {};
     state.connected = true;
+    showCraftName(state.values.name);
     $("#connect").textContent = t("conn.disconnect");
     $("#tabs").classList.remove("disabled");
     $("#previewBtn").disabled = !previewPossible();
@@ -183,6 +184,15 @@ async function connect() {
   }
 }
 
+// the board's craft name (fpv set name ...) in the header and the window title,
+// so several aircraft can be told apart
+function showCraftName(name) {
+  name = state.connected ? (name || "") : "";
+  $("#craftName").textContent = name;
+  $("#craftName").hidden = !name;
+  document.title = name ? `${name} · ${t("page.title")}` : t("page.title");
+}
+
 function disconnect() {
   // over USB: stop the preview on the board, then let go of the device
   if (board.kind === "usb" && board.usbConnected()) {
@@ -190,6 +200,7 @@ function disconnect() {
   } else if (pv.on) previewStop();
   $("#previewBtn").disabled = true;
   state.connected = false;
+  showCraftName("");
   clearInterval(state.pollTimer);
   $("#connect").textContent = t("conn.connect");
   $("#tabs").classList.add("disabled");
@@ -219,6 +230,7 @@ async function refreshStatus() {
     return;
   }
   setBadge(s.mode);
+  if (s.name !== undefined) showCraftName(s.name);
   // over the WiFi hotspot the board refuses always-FPV and formatting the
   // card (only over the USB cable): do not offer them there
   state.overHotspot = s.mode === "hotspot";
@@ -501,6 +513,7 @@ async function applyValues(values) {
   r.warning = all.warnings.join("\n");
 
   for (const res of r.results) state.values[res.key] = res.value;
+  if (r.results.some((x) => x.key === "name")) showCraftName(state.values.name);
   state.schema.forEach((p) => (p.value = state.values[p.key]));
 
   if (failed) {
@@ -590,7 +603,7 @@ function rerenderForms() {
   if (!NON_FORM_TABS.includes(state.tab)) renderForm(state.tab);
   else if (state.tab === "dvr") renderForm("DVR", $("#dvrSettings"));
   else if (state.tab === "image") renderImage();
-  else if (state.tab === "status") renderForm("Hotspot", $("#hsSettings"));
+  else if (state.tab === "status") { renderForm("Board", $("#nameSettings")); renderForm("Hotspot", $("#hsSettings")); }
   else if (state.tab === "live") renderLive();
   else if (state.tab === "osd") { renderOsd(); renderForm("OSD", $("#osdSettings")); }
 }
@@ -1164,7 +1177,8 @@ function factoryPreset() {
   return {
     file: "", name: t("presets.factory"),
     description: t("presets.factoryDesc"),
-    values: Object.fromEntries(state.schema.map((p) => [p.key, p.default])),
+    // the craft name stays: it says which aircraft this is (fpv reset keeps it too)
+    values: Object.fromEntries(state.schema.filter((p) => p.key !== "name").map((p) => [p.key, p.default])),
   };
 }
 
@@ -1205,7 +1219,7 @@ async function backup() {
   const now = new Date();
   const doc = { format: "rkfpv-backup", version: 1, created: now.toISOString(), values: r.values };
   const pad = (n) => String(n).padStart(2, "0");
-  const name = `rkfpv-backup-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+  const name = `rkfpv-backup-${r.values.name ? r.values.name + "-" : ""}${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
     `-${pad(now.getHours())}${pad(now.getMinutes())}.json`;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2) + "\n"], { type: "application/json" }));
@@ -1317,6 +1331,7 @@ async function cliSend(e) {
     if (s.ok) {
       state.schema = s.params;
       state.values = Object.fromEntries(s.params.map((p) => [p.key, p.value]));
+      showCraftName(state.values.name);
     }
   }
 }
@@ -1552,7 +1567,7 @@ for (const [code, label] of Object.entries(LANGS)) $("#langSel").add(new Option(
 $("#langSel").value = lang;
 function applyLang() {
   applyDom();
-  document.title = t("page.title");
+  showCraftName(state.values && state.values.name);
   showThemeBtn();
   $("#connect").textContent = t(state.connected ? "conn.disconnect" : "conn.connect");
   $("#previewBtn").textContent = "▶ " + t("preview.title");

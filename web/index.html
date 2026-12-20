@@ -33,7 +33,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">rk<b>fpv</b> <span data-i18n="brand.sub"></span></div>
+  <div class="brand">rk<b>fpv</b> <span data-i18n="brand.sub"></span> <em id="craftName" class="craft" hidden></em></div>
   <div class="conn">
     <select id="transport" data-i18n-title="conn.transport.title">
       <option value="usb" data-i18n="conn.usb"></option>
@@ -153,6 +153,11 @@ sudo udevadm control --reload-rules</pre>
         <div class="box"><h3 data-i18n="status.stream"></h3><div class="big" id="stStream">–</div><div class="sub" id="stStreamSub"></div></div>
         <div class="box"><h3 data-i18n="status.radio"></h3><div class="big" id="stRadio">–</div><div class="sub" id="stRadioSub"></div></div>
         <div class="box"><h3 data-i18n="status.board"></h3><div class="big" id="stBoard">–</div><div class="sub" id="stBoardSub"></div></div>
+      </div>
+      <div class="box">
+        <h3 data-i18n="name.title"></h3>
+        <p class="muted" data-i18n="name.note"></p>
+        <div id="nameSettings"></div>
       </div>
       <div class="box">
         <h3 data-i18n="boot.title"></h3>

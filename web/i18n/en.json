@@ -328,5 +328,8 @@
  "page.title": "rkfpv Configurator",
  "nc.cable.html": "<b>USB cable:</b> plug the board into this PC <em>without</em> the WiFi card and power it up. After ~15&nbsp;s the PC gets a new network adapter by itself; press <b>Connect</b> (Chrome asks once to allow the <b>local network</b>). No internet? Open <b>http://10.0.0.1/</b>: the board serves this page itself. adb keeps working next to it.",
  "nc.wifi.html": "<b>WiFi hotspot</b> (no cable, also from a phone):",
- "err.notBoard": "something answered at {url}, but it is not an rkfpv board. Is your home router also at this address? Unplug from that network, or ask for another board address."
+ "err.notBoard": "something answered at {url}, but it is not an rkfpv board. Is your home router also at this address? Unplug from that network, or ask for another board address.",
+ "group.Board": "Craft name",
+ "name.title": "Craft name",
+ "name.note": "A name for this aircraft, like Betaflight's craft name. It shows in the header here, in fpv status and fpv version, also over the radio, so you can tell several aircraft apart. Letters, digits and _ . - only."
 }
