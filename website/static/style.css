@@ -283,3 +283,9 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 /* photos of the real whoop */
 .hero-photo img { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 18px 50px rgba(0,0,0,.18); }
 .story-photo { display: block; width: 100%; height: auto; border-radius: 14px; margin-top: 18px; }
+
+/* release announcement pill above the hero */
+.announce { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 18px; padding: 6px 14px 6px 6px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 14px; }
+.announce b { padding: 2px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; letter-spacing: .04em; }
+.announce:hover { border-color: var(--accent); color: var(--ink); }
+.announce span { color: var(--accent); }
