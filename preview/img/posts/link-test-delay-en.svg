@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13">
 <rect width="760" height="400" fill="#fff"/>
-<text x="64" y="24" font-size="15" font-weight="600" fill="#191919">Extra delay of each frame, above the fastest frame (162 s, 4,865 frames)</text>
+<text x="64" y="24" font-size="15" font-weight="600" fill="#191919">Relative frame delay: each frame vs. the fastest one (162 s, 4,865 frames; not glass-to-glass)</text>
 <rect x="64" y="36" width="12" height="12" rx="3" fill="#257de0"/><text x="82" y="47" fill="#191919">other frames</text>
 <rect x="190" y="36" width="12" height="12" rx="3" fill="#f47230"/><text x="208" y="47" fill="#191919">keyframes (~5× larger)</text>
 <line x1="64" x2="736" y1="344.0" y2="344.0" stroke="#ececec"/><text x="56" y="348.0" text-anchor="end" fill="#666666">0</text>
@@ -43,7 +43,7 @@
 <text x="652.0" y="362" text-anchor="middle" fill="#666666">140</text>
 <text x="736.0" y="362" text-anchor="middle" fill="#666666">160</text>
 <line x1="64" x2="736" y1="344.0" y2="344.0" stroke="#666666"/>
-<text x="400.0" y="388" text-anchor="middle" fill="#666666">extra delay, ms</text>
+<text x="400.0" y="388" text-anchor="middle" fill="#666666">relative frame delay, ms</text>
 <text transform="translate(16,204.0) rotate(-90)" text-anchor="middle" fill="#666666">frames</text>
 <line x1="176.7" x2="176.7" y1="64.0" y2="344.0" stroke="#191919" stroke-dasharray="4 3"/>
 <text x="182.7" y="71.0" text-anchor="start" fill="#191919" font-weight="600">mean 27 ms</text>
