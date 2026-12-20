@@ -154,65 +154,103 @@
 </tr>
 </tbody>
 </table>
-<p>The weakest moment was −68 dBm on the better antenna (−72 dBm on the other) with an SNR of 17 dB, and no packet was lost in that second. At MCS 2 these cards usually start losing packets somewhere around −80 dBm, so there was a good margin left.</p>
+<p>The weakest moment was −68 dBm on the better antenna (−72 dBm on the other) with an SNR of 17 dB, and no packet was lost in that second.</p>
+<h3 id="how-low-can-the-signal-go">How low can the signal go?</h3>
+<p>The honest answer from this test: <strong>clean down to −68 dBm / SNR 17 dB.</strong> That's as far as the data goes, and there are only 12 seconds below −60 dBm, so it's thin.</p>
+<p>What the data does show is a trend. The share of packets FEC had to repair goes up as the signal drops:</p>
+<table>
+<thead>
+<tr>
+<th>Best antenna</th>
+<th>Seconds</th>
+<th>Packets repaired by FEC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>above −45 dBm</td>
+<td>1,742</td>
+<td>0.6 %</td>
+</tr>
+<tr>
+<td>−45 to −55 dBm</td>
+<td>139</td>
+<td>1.3 %</td>
+</tr>
+<tr>
+<td>−55 to −65 dBm</td>
+<td>46</td>
+<td>2.2 %</td>
+</tr>
+<tr>
+<td>−65 to −68 dBm</td>
+<td>5</td>
+<td>3.7 %</td>
+</tr>
+</tbody>
+</table>
+<p><em>(These are all of the day's seconds, bench runs included.)</em></p>
+<p>FEC 8/16 can rebuild a block with up to half of it missing, so 4 % is nowhere near the limit, but the margin is shrinking.</p>
+<p>Where it runs out is an estimate, not a measurement. MCS 2 (QPSK 3/4) needs an SNR of roughly 10 dB. At the weakest point we had 17 dB, so about 7 dB to spare, which puts the start of real loss around <strong>−75 dBm</strong> at this site.</p>
+<p>The bitrate doesn't move that number: the MCS decides how much signal each packet needs. The bitrate decides how much of the air time is used. At 3500 kbit/s, doubled by FEC 8/16, that's about 7 Mbit/s of MCS 2's 19.5. Busier air means longer keyframes (see below) and more exposure to interference, not a different sensitivity.</p>
+<p>So my working numbers for this setup, until a range test confirms them:</p>
+<ul>
+<li><strong>above −65 dBm, SNR above 20 dB:</strong> normal flying, plenty of margin</li>
+<li><strong>−65 to −72 dBm, SNR 15–20 dB:</strong> still clean, but FEC is working harder. Time to turn back.</li>
+<li><strong>below about −75 dBm, SNR around 10 dB:</strong> expect lost packets and broken frames</li>
+</ul>
 <p><strong>This was a short-range test.</strong> Most of the time the quad was close to the ground station, so these numbers say the link is clean at this distance. They don't say where the range ends. That needs a separate test, flying out until it breaks up.</p>
-<h2 id="frame-to-frame-timing">Frame-to-frame timing</h2>
-<p>For the last flight (162 seconds) I also recorded the stream the ground station received, without re-encoding, with the time each frame finished arriving at the PC. That gives the interval between frames as seen on the ground.</p>
+<h2 id="delay-the-distribution-not-the-best-case">Delay: the distribution, not the best case</h2>
+<p>People often quote the lowest latency they measured. For flying, the best case matters least. What you feel is the typical delay and the worst one: the moment the picture freezes in a gap. So here's the whole distribution.</p>
+<p>For the last flight (162 seconds) I recorded the stream the ground station received, without re-encoding, with the time each frame finished arriving at the PC. 4,865 frames in 162 s is 30.0 fps, none missing and no decode errors.</p>
+<p>The camera sends a frame every 33.3 ms. So for each frame I took the time it <em>should</em> have arrived on a steady 30 fps clock, and measured how much later than that it actually came, compared with the fastest frame of the recording. That <strong>extra delay</strong> is what the link and the encoder add on top of the best case:</p>
+<p><img alt="Histogram of the extra delay of each frame" src="/rkfpv/preview/img/posts/link-test-delay-en.svg" /></p>
 <table>
 <thead>
 <tr>
-<th>Measure</th>
-<th>Value</th>
+<th>Extra delay above the fastest frame</th>
+<th>All frames</th>
+<th>Other frames</th>
+<th>Keyframes</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Frames</td>
-<td>4,865 in 162 s = 30.0 fps, none missing</td>
+<td>Mean</td>
+<td><strong>27 ms</strong></td>
+<td>25 ms</td>
+<td>70 ms</td>
 </tr>
 <tr>
-<td>Interval, median</td>
-<td>33 ms (exactly 30 fps)</td>
+<td>Median</td>
+<td>26 ms</td>
+<td>26 ms</td>
+<td>73 ms</td>
 </tr>
 <tr>
-<td>95th / 99th percentile</td>
-<td>55 / 83 ms</td>
+<td>95 % of frames within</td>
+<td>54 ms</td>
+<td>44 ms</td>
+<td>88 ms</td>
 </tr>
 <tr>
-<td>Longest</td>
-<td>166 ms (once)</td>
+<td>99 % of frames within</td>
+<td>80 ms</td>
+<td>61 ms</td>
+<td>96 ms</td>
 </tr>
 <tr>
-<td>Decode errors</td>
-<td>none</td>
+<td>Maximum</td>
+<td><strong>157 ms</strong> (once)</td>
+<td>157 ms</td>
+<td>100 ms</td>
 </tr>
 </tbody>
 </table>
-<p>The interesting part is the keyframes:</p>
-<table>
-<thead>
-<tr>
-<th>Frame</th>
-<th>Size</th>
-<th>Interval before it arrives</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Normal frame</td>
-<td>~11 kB median</td>
-<td>33 ms</td>
-</tr>
-<tr>
-<td>Keyframe (once a second)</td>
-<td>~49–58 kB</td>
-<td><strong>77–90 ms</strong> (median 77)</td>
-</tr>
-</tbody>
-</table>
-<p>A keyframe is about five times larger than a normal frame, so it takes longer to send. A rough estimate: 57 kB is about 41 packets of 1400 bytes, 82 with FEC 8/16. At MCS 2 (19.5 Mbit/s on air) that's around 50 ms of airtime, against about 10 ms for a normal frame. That roughly matches the ~45 ms extra seen at each keyframe.</p>
-<p>So once a second the picture arrives about 45–55 ms late, then catches up. In the goggles that's a small, regular hitch.</p>
-<p><strong>What this is not:</strong> it isn't the latency. The interval between frames shows how evenly they arrive, not how old they are. Glass-to-glass latency (from something happening in front of the camera to it showing on the screen) needs a different test: a camera filming a clock and the screen together. I haven't done that for this setup yet.</p>
+<p>Two things stand out.</p>
+<p><strong>The keyframes make the tail.</strong> Once a second the encoder sends a keyframe about five times larger than a normal frame (~49–58 kB against ~11 kB). A rough estimate: 57 kB is about 41 packets of 1400 bytes, 82 with FEC 8/16. At MCS 2 (19.5 Mbit/s on air) that's around 50 ms of airtime, against about 10 ms for a normal frame. That matches the chart: keyframes (orange) sit at 50–100 ms, while the other frames are almost all under 50 ms. In the goggles that's a small, regular hitch once a second.</p>
+<p><strong>The maximum was one frame, not a keyframe.</strong> At 1:57 into the flight one ordinary frame arrived 166 ms after the previous one, with the next frame right behind it. So the picture held for about five frames and then caught up. It happened once in 162 s, and I can't tell from these logs whether the radio, the encoder or the PC caused it.</p>
+<p><strong>What this is not:</strong> it isn't glass-to-glass latency. All the numbers above are <em>on top of</em> a fixed delay (camera, encoder, radio, decoder, screen) that this method can't see. Measuring that needs a different test: a camera filming a clock and the screen together. I haven't done that for this setup yet. What the distribution does show is how steady the delay is, and that's the part that decides whether the video feels flyable.</p>
 <h2 id="a-problem-on-the-other-board">A problem on the other board</h2>
 <p>I also flew the Pico Mini <strong>B</strong> with an RTL8812CU powered from the flight battery, at 648p60. The link was clean too (152 s, 0 lost), but once the picture went black and didn't come back:</p>
 <ul>
@@ -224,7 +262,8 @@
 <ul>
 <li>At this range the link was close to perfect: 0.0077 % of packets lost after FEC, in three short bursts at good signal.</li>
 <li>FEC 8/16 repaired about 1 % of the packets, invisibly.</li>
-<li>Frames arrive every 33 ms, except the keyframe once a second, which arrives about 45–55 ms late because it's five times larger.</li>
+<li>Delay above the best case: mean 27 ms, 99 % of frames within 80 ms, worst 157 ms (one frame). The keyframe once a second, five times larger, makes most of the tail.</li>
+<li>Clean down to −68 dBm / SNR 17 dB. Working limit until a range test: turn back around −70 dBm; loss expected near −75 dBm.</li>
 </ul>
 <h2 id="next">Next</h2>
 <ul>
