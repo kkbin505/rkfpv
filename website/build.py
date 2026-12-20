@@ -10,6 +10,7 @@
 
 Layout:
   site.json        site name, links and contact details
+  updates.json     the homepage "Updates" list: releases, big PRs, videos (newest first; en + zh text)
   i18n.json        interface text per language (header, footer, labels)
   templates/       base.html (shared header/footer)
   templates/en/    page bodies in English (served at /)
@@ -120,6 +121,39 @@ def post_card(p, t):
     )
 
 
+UPDATES_ON_HOME = 5
+
+
+def update_item(u, t, lang):
+    """One row of the homepage Updates list. u: an entry of updates.json."""
+    esc = html.escape
+    tx = u[lang]
+    kind = esc(u["type"])
+    thumb = (f'<a class="upd-thumb" href="{esc(u["url"])}"><img src="{esc(u["image"])}" alt="" loading="lazy"></a>'
+             if u.get("image") else "")
+    return (
+        f'<li class="upd{" has-thumb" if thumb else ""}">{thumb}<div class="upd-body">'
+        f'<div class="upd-meta"><span class="upd-tag upd-{kind}">{esc(t["upd_" + u["type"]])}</span>'
+        f'<time datetime="{esc(u["date"])}">{esc(u["date"])}</time></div>'
+        f'<h3><a href="{esc(u["url"])}">{esc(tx["title"])}</a></h3>'
+        f'<p>{esc(tx["text"])}</p>'
+        f'<a class="text-link" href="{esc(u["url"])}">{esc(tx["link"])} →</a>'
+        f'</div></li>'
+    )
+
+
+def load_updates():
+    path = os.path.join(HERE, "updates.json")
+    ups = json.loads(read(path)) if os.path.exists(path) else []
+    for u in ups:
+        if u["type"] not in ("release", "video", "pr"):
+            sys.exit(f"updates.json: unknown type {u['type']!r} (release, video, pr)")
+        for lang in LANGS:
+            if not all(u.get(lang, {}).get(k) for k in ("title", "text", "link")):
+                sys.exit(f"updates.json: {u['url']}: needs {lang}.title, .text and .link")
+    return sorted(ups, key=lambda u: u["date"], reverse=True)   # stable: same date keeps file order
+
+
 def contact_list(site, t):
     c = site["contact"]
     esc = html.escape
@@ -193,6 +227,7 @@ def main():
     year = dt.date.today().year
 
     posts = {lang: load_posts(lang, args.drafts) for lang in LANGS}
+    updates = load_updates()
     slugs = {lang: {p["slug"] for p in posts[lang]} for lang in LANGS}
 
     if os.path.isdir(out):
@@ -232,7 +267,8 @@ def main():
         lp = posts[lang]
         none = f'<p class="muted">{t["no_posts"]}</p>'
         latest = "\n".join(post_card(p, t) for p in lp[:3]) or none
-        page("/", f'rkfpv · {t["tagline"]}', render(tpl("index.html"), dict(common, latest_posts=latest)), "nav_home")
+        page("/", f'rkfpv · {t["tagline"]}', render(tpl("index.html"), dict(common, latest_posts=latest,
+                updates="\n".join(update_item(u, t, lang) for u in updates[:UPDATES_ON_HOME]))), "nav_home")
 
         cards = "\n".join(post_card(p, t) for p in lp) or none
         page("/blog/", f'{t["blog_title"]} · rkfpv', render(tpl("blog.html"), dict(common, post_cards=cards)),

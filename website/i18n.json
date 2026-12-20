@@ -38,7 +38,10 @@
     "c_wechat": "WeChat",
     "c_qq": "QQ group",
     "c_bilibili": "Bilibili",
-    "c_discord": "Discord"
+    "c_discord": "Discord",
+    "upd_release": "Release",
+    "upd_video": "Video",
+    "upd_pr": "Merged"
   },
   "zh": {
     "lang": "zh",
@@ -79,6 +82,9 @@
     "c_wechat": "微信",
     "c_qq": "QQ 群",
     "c_bilibili": "B 站",
-    "c_discord": "Discord"
+    "c_discord": "Discord",
+    "upd_release": "发布",
+    "upd_video": "视频",
+    "upd_pr": "合并"
   }
 }

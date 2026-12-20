@@ -1,0 +1,33 @@
+[
+  {
+    "date": "2026-12-20",
+    "type": "video",
+    "url": "https://youtu.be/k6Tk9y6QGR4",
+    "image": "/img/updates/rkfpv-dvr.jpg",
+    "en": {
+      "title": "DVR footage: the recording next to the goggle view",
+      "text": "A short flight: the H.265 recording from the TF card, side by side with what the goggles showed live.",
+      "link": "Watch on YouTube"
+    },
+    "zh": {
+      "title": "DVR 实录：板载录像和眼镜画面对比",
+      "text": "一段短飞行：TF 卡上的 H.265 录像，和眼镜里实时看到的画面并排放。",
+      "link": "YouTube 观看"
+    }
+  },
+  {
+    "date": "2026-12-20",
+    "type": "release",
+    "url": "https://github.com/kkbin505/rkfpv/releases/tag/v0.1.0-alpha.1",
+    "en": {
+      "title": "v0.1.0-alpha.1 pre-release",
+      "text": "The first public firmware, for the Pico Mini A (TF card) and Mini B (onboard NAND). It's an alpha: expect bugs.",
+      "link": "Download the firmware"
+    },
+    "zh": {
+      "title": "v0.1.0-alpha.1 预发布版",
+      "text": "第一个公开固件，支持 Pico Mini A（TF 卡）和 Mini B（板载 NAND）。这是 alpha 版，会有 bug。",
+      "link": "下载固件"
+    }
+  }
+]
