@@ -49,7 +49,7 @@
 <li>Luckfox Pico Mini A (RV1103) with the SC3336 camera, rkfpv v0.1.0-alpha.1</li>
 <li>WiFi card: RTL8812EU at 25 dBm (<code>txpower_8812eu 50</code>)</li>
 <li>Video: 1280×720 at 30 fps, H.265, CBR 3500 kbit/s, keyframe every 30 frames (once a second)</li>
-<li>Radio: channel 161 (5805 MHz), 20 MHz, MCS 2</li>
+<li>Radio: 20 MHz, MCS 2</li>
 <li>FEC 8/16 (8 data packets + 8 recovery packets per block), slices of 1300 bytes</li>
 </ul>
 <p>FEC 8/16 and slices are not the alpha.1 defaults (8/12, no slices). They are the combination that stopped the whole-frame freezes in an earlier flight, and they're planned as the defaults for the next release.</p>
@@ -156,7 +156,7 @@
 </table>
 <p>The weakest moment was −68 dBm on the better antenna (−72 dBm on the other) with an SNR of 17 dB, and no packet was lost in that second.</p>
 <h3 id="how-low-can-the-signal-go">How low can the signal go?</h3>
-<p>The honest answer from this test: <strong>clean down to −68 dBm / SNR 17 dB.</strong> That's as far as the data goes, and there are only 12 seconds below −60 dBm, so it's thin.</p>
+<p><strong>Clean down to −68 dBm / SNR 17 dB.</strong> This was the first flight test, so I didn't push further and turned back there. Judging by the packet loss, there was still margin left.</p>
 <p>What the data does show is a trend. The share of packets FEC had to repair goes up as the signal drops:</p>
 <table>
 <thead>

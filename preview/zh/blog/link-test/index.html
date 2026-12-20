@@ -49,7 +49,7 @@
 <li>Luckfox Pico Mini A（RV1103）+ SC3336 摄像头，rkfpv v0.1.0-alpha.1</li>
 <li>网卡：RTL8812EU，25 dBm（<code>txpower_8812eu 50</code>）</li>
 <li>视频：1280×720 30 fps，H.265，CBR 3500 kbit/s，每 30 帧一个关键帧（每秒一个）</li>
-<li>无线：161 信道（5805 MHz），20 MHz，MCS 2</li>
+<li>无线：20 MHz，MCS 2</li>
 <li>FEC 8/16（每组 8 个数据包 + 8 个冗余包），slice 1300 字节</li>
 </ul>
 <p>FEC 8/16 和 slice 不是 alpha.1 的默认值（默认 8/12、不开 slice）。之前一次飞行用这个组合以后，整帧卡住的问题就没了，下一版打算把它改成默认。</p>
@@ -156,7 +156,7 @@
 </table>
 <p>最弱的时候较好的天线是 −68 dBm（另一根 −72 dBm），SNR 17 dB，那一秒一个包都没丢。</p>
 <h3 id="_4">信号最低能到多少？</h3>
-<p>就这次测试来说，老实的回答是：<strong>到 −68 dBm / SNR 17 dB 为止都很干净。</strong> 数据只到这里，而且低于 −60 dBm 的只有 12 秒，样本不多。</p>
+<p><strong>到 −68 dBm / SNR 17 dB 为止都很干净。</strong> 因为是首次测试，没敢继续飞，掉头了。从丢包情况来看还有余量。</p>
 <p>不过数据里能看出一个趋势：信号越弱，需要 FEC 修复的包越多：</p>
 <table>
 <thead>
