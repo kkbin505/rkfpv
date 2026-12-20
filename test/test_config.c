@@ -108,6 +108,9 @@ int main(int argc, char **argv) {
 		   j.blackbox_baud != 1500000;
 	jr = load_text(&j, "# only comments\n\n   \nsize = 1280x720\n");
 	jbad |= jr != 0;
+	/* the craft name (fpv set name) lives in rkfpv.conf too: not a bad line */
+	jr = load_text(&j, "name = whoop75-A\nname =\nbitrate = 4000\n");
+	jbad |= jr != 0 || j.bitrate_kbps != 4000;
 	config_defaults(&j);
 	jbad |= config_load_file(&j, "/nonexistent/rkfpv.conf") != 0 || j.width != 1280;
 	printf("junk lines %s\n", jbad ? "FAIL" : "ok");

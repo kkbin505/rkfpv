@@ -414,5 +414,8 @@
  "param.isp_metering": "测光：自动曝光照顾画面的哪一部分。bottom_strong（默认）/ bottom = 地面优先，逆光时地面不黑；average = 整幅画面；iq = IQ 文件（中央重点：照顾天空，地面偏黑）",
  "nc.cable.html": "<b>USB 线：</b>板子<em>不接</em> WiFi 网卡，插到这台电脑上电。大约 15&nbsp;秒后电脑会自动多出一个网卡；点 <b>连接</b>（Chrome 会问一次是否允许访问<b>本地网络</b>）。没有网？直接打开 <b>http://10.0.0.1/</b>：板子自己提供这个网页。adb 照常可用。",
  "nc.wifi.html": "<b>WiFi 热点</b>（不用线，手机也行）：",
- "err.notBoard": "{url} 有设备应答，但不是 rkfpv 板子。你家路由器也是这个地址吗？先断开那个网络，或者提出换一个板子地址。"
+ "err.notBoard": "{url} 有设备应答，但不是 rkfpv 板子。你家路由器也是这个地址吗？先断开那个网络，或者提出换一个板子地址。",
+ "group.Board": "飞行器名称",
+ "name.title": "飞行器名称",
+ "name.note": "给这架飞机起个名字，类似 Betaflight 的 craft name。它会显示在这里的标题栏、fpv status 和 fpv version 里（无线连接也能看到），有好几架飞机时用来区分。只能用字母、数字和 _ . -。"
 }

@@ -134,6 +134,8 @@ code { background: var(--panel2); padding: 1px 4px; border-radius: 3px; }
 .brand { font-size: 20px; letter-spacing: .5px; }
 .brand b { color: var(--accent); }
 .brand span { color: var(--muted); font-size: 13px; margin-left: 4px; }
+/* the board's craft name (fpv set name) */
+.brand .craft { font-style: normal; font-size: 14px; font-weight: 600; margin-left: 10px; padding: 2px 10px; border-radius: 999px; background: var(--accent); color: #fff; }
 .conn { display: flex; gap: 6px; flex-wrap: wrap; }
 .conn select#device { min-width: 180px; }
 .badges { margin-left: auto; }

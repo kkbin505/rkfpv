@@ -198,6 +198,9 @@ static const char *const STRAT_NAMES[] = { "iq", "highlight", "lowlight", NULL }
 
 int config_set(rkfpv_config_t *c, const char *key, const char *val)
 {
+	/* craft name: only for fpv and the configurator, nothing for the video */
+	if (!strcmp(key, "name"))
+		return 0;
 	if (!strcmp(key, "size"))
 		return parse_size(val, &c->width, &c->height);
 	if (!strcmp(key, "osd_layout")) {

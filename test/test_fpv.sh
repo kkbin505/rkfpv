@@ -232,7 +232,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 81 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -432,6 +432,29 @@ fpv iq install other.json 0123456789abcdef0123456789abcdef > /dev/null 2>&1 && b
 cmp -s "$T/stock.orig" "$S/sc3336_T.json" && ok "stock file never changed" || bad "stock file changed"
 check "iq status lists both" "sc3336_T.json sc3336_T.json" \
 	"$(fpv iq status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["stock"][0]["name"], d["custom"][0]["name"])')"
+
+# craft name (str, may be empty): stored in rkfpv.conf, shown by status / version
+setup
+check "name unset by default" "name = " "$(fpv get name)"
+check "status text says how to set it" "name:      (not set: fpv set name ...)" "$(fpv status | grep '^name:')"
+check "set name" "name               = whoop75-A (saved)" "$(fpv set name whoop75-A | head -1 | sed 's/  *(/ (/')"
+check "name in rkfpv.conf" "name = whoop75-A" "$(grep '^name' "$T/root/etc/rkfpv.conf")"
+check "name in status json" "whoop75-A" "$(fpv status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+check "name in status text" "name:      whoop75-A" "$(fpv status | grep '^name:')"
+check "name in version json" "whoop75-A" "$(fpv version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+check "name in version text" "whoop75-A" "$(fpv version | head -1 | sed 's/.* - //')"
+check "name apply is none / saved" "none saved" "$(fpv set name Mini_B.2 --json | python3 -c 'import json,sys; r=json.load(sys.stdin)["results"][0]; print(r["apply"], r["result"])')"
+for bad in "has space" 'x;reboot' 'a$b' "q'q" '中文' "$(printf 'a%.0s' $(seq 25))"; do
+	fpv set name "$bad" > /dev/null 2>&1 && bad "name '$bad' accepted" || ok "name '$bad' rejected"
+done
+check "bad names leave the old one" "name = Mini_B.2" "$(fpv get name)"
+fpv set name Quad_7 bitrate 4000 > /dev/null
+fpv reset > /dev/null
+check "reset keeps the name, resets the rest" "name = Quad_7|bitrate = 3500" "$(fpv get name bitrate | tr '\n' '|' | sed 's/|$//')"
+fpv set name "" > /dev/null
+check "empty name clears it" "name = " "$(fpv get name)"
+fpv reset > /dev/null
+check "reset without a name adds none" "" "$(grep '^name' "$T/root/etc/rkfpv.conf")"
 
 # hotspot settings (str type)
 setup
