@@ -48,7 +48,7 @@ python3 -m http.server -d website/dist 8000     # 打开 http://localhost:8000
 
 ## 部署到 Cloudflare（Workers 静态资源）
 
-用 Cloudflare Workers 托管 `dist/`，没有 Worker 代码，配置在 `wrangler.jsonc`。（Cloudflare 新项目已经不主推 Pages 了，控制台默认就是 Workers。）
+用 Cloudflare Workers 托管 `dist/`，配置在 `wrangler.jsonc`。`worker.js` 只处理 `/api/*`（留言板），其余页面和文件都直接从 `dist/` 出。（Cloudflare 新项目已经不主推 Pages 了，控制台默认就是 Workers。）
 
 Cloudflare 控制台 → Workers & Pages → Create application → Import a repository，选 `kkbin505/rkfpv`，然后填：
 
@@ -63,6 +63,28 @@ Cloudflare 控制台 → Workers & Pages → Create application → Import a rep
 - 建好后到项目 Settings → Build → Branch control，把生产分支设成放网站的分支（合并前是 PR 分支，合并后是 `main`）。
 - 只想在改了网站时才触发构建：Settings → Build → Build watch paths 里只包含 `website/*`。
 - 其它分支会上传预览版本，在 Deployments 里能看到预览网址。
+
+## 留言板
+
+`/guestbook/`（`/zh/guestbook/`）匿名留言，存在 Cloudflare D1。新留言先进"待审核"，在 `/guestbook/admin/` 发布、隐藏、删除或回复后才公开。防垃圾：Cloudflare Turnstile 人机验证、隐藏字段、同一访客（IPv4 地址，或 IPv6 的 /64 网段）10 分钟最多 3 条、待审核最多 200 条。被刷屏时，管理页可以一次删掉同一访客的全部待审核留言，或者删掉全部待审核留言。
+
+隐私：不存访客 IP。限流用的是 IP 的哈希，密钥每天随机换一次、两天后删除，所以存下来的哈希连有数据库的人也还原不出 IP；留言审核（发布、隐藏、回复）后哈希也清空。"联系方式"只有管理页能看到。
+
+**先设置，再合并**：`wrangler.jsonc` 里还是占位的 D1 ID、或者 `site.json` 里还是测试用的 Turnstile key 时，正式构建会故意失败（整个网站都不会更新），免得上线一个不能用的留言板。所以下面几步要在合并之前做完。
+
+只需设置一次：
+
+1. 建数据库：Cloudflare 控制台 **Storage & Databases → D1 → Create**，名字 `rkfpv-guestbook`（或 `npx wrangler d1 create rkfpv-guestbook`）。把它的 **Database ID** 填到 `wrangler.jsonc` 的 `database_id`。表由 `worker.js` 第一次用到时自动建。
+2. 建 Turnstile：控制台 **Turnstile → Add widget**，域名填 `rkfpv.com`，模式 Managed。把 **Site Key** 填到 `site.json` 的 `guestbook.turnstile_sitekey`（公开的，可以进仓库）。
+3. 两个 secret（不进仓库）：Workers & Pages → rkfpv → **Settings → Variables and Secrets**，添加 Secret 类型的
+   - `TURNSTILE_SECRET`：Turnstile 的 Secret Key
+   - `ADMIN_TOKEN`：管理页密码，至少 16 个字符，用随机生成的（例如 `openssl rand -hex 24`）；太短时管理页和留言接口都不工作
+
+没设 secret 时接口回 503，不收任何留言。
+
+4. （建议）限流规则，防止有人用脚本刷 `/api/*` 把 Workers 免费额度（每天 10 万次请求）用完，那样当天留言板和首页访问量都会失效（网页本身不受影响）：rkfpv.com 的控制台 → **Security → WAF → Rate limiting rules → Create rule**：URI Path 以 `/api/` 开头；同一 IP 10 秒内超过 10 次；动作 Block，持续 10 秒。免费版可以建一条这样的规则。
+
+本地测试：在 `website/` 建 `.dev.vars`（已在 .gitignore 里），写入 Cloudflare 的测试密钥 `TURNSTILE_SECRET=1x0000000000000000000000000000000AA` 和 `ADMIN_TOKEN=` 加至少 16 个字符，然后 `python3 build.py && npx wrangler dev`，打开 http://127.0.0.1:8787/guestbook/ 。
 
 ## 首页访问量（Cloudflare Web Analytics）
 

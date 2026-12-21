@@ -1,0 +1,73 @@
+<section class="page-head">
+  <div class="wrap">
+    <p class="eyebrow">Guestbook</p>
+    <h1>Leave a message</h1>
+    <p class="lead">Say hello, tell us what you're building, or what you'd like rkfpv to do next. Messages appear after a quick review. For bugs and technical questions, a <a href="{{ site.github }}/issues">GitHub issue</a> is better: others can find the answer too.</p>
+  </div>
+</section>
+<section class="section">
+  <div class="wrap gb" id="gb" data-lang="en" data-strings="{&quot;sending&quot;: &quot;Sending…&quot;, &quot;sent&quot;: &quot;Thanks! Your message will appear after review.&quot;, &quot;empty&quot;: &quot;No messages yet. Be the first!&quot;, &quot;more&quot;: &quot;Older messages&quot;, &quot;reply&quot;: &quot;Reply from rkfpv&quot;, &quot;offline&quot;: &quot;The guestbook works on rkfpv.com only.&quot;, &quot;err_name&quot;: &quot;Please enter a name (up to 40 characters).&quot;, &quot;err_message&quot;: &quot;Please write a message (2 to 1000 characters).&quot;, &quot;err_contact&quot;: &quot;Contact: up to 100 characters.&quot;, &quot;err_captcha&quot;: &quot;Please complete the check above the button and try again.&quot;, &quot;err_rate&quot;: &quot;You've sent a few messages just now. Please wait a few minutes.&quot;, &quot;err_busy&quot;: &quot;The guestbook is busy right now. Please try again later.&quot;, &quot;err_other&quot;: &quot;Couldn't send the message. Please try again later.&quot;, &quot;left&quot;: &quot;characters left&quot;}">
+    <form class="card gb-form" id="gb-form" novalidate>
+      <label>Name<input name="name" maxlength="40" required autocomplete="nickname"></label>
+      <label>Message<textarea name="message" rows="5" maxlength="1000" required></textarea><small id="gb-left"></small></label>
+      <label>Email or WeChat (optional, only the maintainer sees it)<input name="contact" maxlength="100" autocomplete="email"></label>
+      <label class="gb-hp" aria-hidden="true">Leave this empty<input name="hpf" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true"></label>
+      <div class="cf-turnstile" data-sitekey="{{ site.guestbook.turnstile_sitekey }}" data-language="en"></div>
+      <button class="btn" type="submit">Send</button>
+      <p class="gb-note" id="gb-note" role="status"></p>
+    </form>
+    <div>
+      <h2>Messages</h2>
+      <ul class="gb-list" id="gb-list"></ul>
+      <button class="btn ghost btn-sm" id="gb-more" type="button" hidden>Older messages</button>
+    </div>
+  </div>
+</section>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+<script>
+(function () {
+  var box = document.getElementById("gb"), S = JSON.parse(box.dataset.strings), lang = box.dataset.lang;
+  var list = document.getElementById("gb-list"), more = document.getElementById("gb-more");
+  var form = document.getElementById("gb-form"), note = document.getElementById("gb-note");
+  var msg = form.elements.message, left = document.getElementById("gb-left");
+  function len(s) { return Array.from(s).length; }
+  msg.addEventListener("input", function () { left.textContent = (1000 - len(msg.value)) + " " + S.left; });
+  function fmt(t) { return new Date(t * 1000).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { year: "numeric", month: "short", day: "numeric" }); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function item(m) {
+    var li = el("li", "gb-item"), head = el("div", "gb-head");
+    head.appendChild(el("b", null, m.name)); head.appendChild(el("time", null, fmt(m.created)));
+    li.appendChild(head); li.appendChild(el("p", "gb-text", m.message));
+    if (m.reply) { var r = el("div", "gb-reply"); r.appendChild(el("b", null, S.reply)); r.appendChild(el("p", "gb-text", m.reply)); li.appendChild(r); }
+    return li;
+  }
+  var oldest = 0;
+  function load() {
+    fetch("/api/guestbook" + (oldest ? "?before=" + oldest : ""))
+      .then(function (r) { if (!r.ok) throw r; return r.json(); })
+      .then(function (d) {
+        if (!d.messages.length && !oldest) list.appendChild(el("li", "gb-empty", S.empty));
+        d.messages.forEach(function (m) { list.appendChild(item(m)); oldest = m.id; });
+        more.hidden = !d.more;
+      })
+      .catch(function () { list.appendChild(el("li", "gb-empty", S.offline)); form.hidden = true; });
+  }
+  more.addEventListener("click", load);
+  load();
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var f = form.elements, btn = form.querySelector("button");
+    var tok = (f["cf-turnstile-response"] || {}).value || "";
+    var body = { name: f.name.value, message: f.message.value, contact: f.contact.value, hpf: f.hpf.value, lang: lang, token: tok };
+    btn.disabled = true; note.className = "gb-note"; note.textContent = S.sending;
+    fetch("/api/guestbook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (d) {
+        if (d.ok) { form.reset(); left.textContent = ""; note.className = "gb-note ok"; note.textContent = S.sent; }
+        else { note.className = "gb-note err"; note.textContent = S["err_" + d.error] || S.err_other; }
+      })
+      .catch(function () { note.className = "gb-note err"; note.textContent = S.err_other; })
+      .then(function () { btn.disabled = false; if (window.turnstile) turnstile.reset(); });
+  });
+})();
+</script>
