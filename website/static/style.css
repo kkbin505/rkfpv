@@ -71,6 +71,12 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 .hero h1 em { font-style: normal; color: var(--accent); }
 .lead { font-size: 18px; color: var(--muted); max-width: 600px; margin: 0 0 32px; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+/* GitHub stars + image downloads under the hero buttons */
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 0; font-size: 14px; color: var(--muted); }
+.stats a { color: var(--muted); }
+.stats a:hover { color: var(--accent); }
+.stats b { color: var(--text); font-weight: 700; }
+.stats[hidden] { display: none; }
 .specs { display: flex; gap: 40px; margin: 48px 0 0; padding-top: 28px; border-top: 1px solid var(--line); }
 .specs dt { font-size: 13px; color: var(--muted); }
 .specs dd { margin: 2px 0 0; font-weight: 700; color: var(--ink); font-size: 17px; }
