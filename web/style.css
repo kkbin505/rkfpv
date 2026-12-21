@@ -450,3 +450,13 @@ dialog.vibe::backdrop { background: rgba(0, 0, 0, 0.55); }
 .vibe .vhints li { margin-bottom: 6px; line-height: 1.4; }
 .vibe .mono { font-family: ui-monospace, Consolas, monospace; }
 @media (max-width: 760px) { .vibe .vlists { grid-template-columns: 1fr; } .vibe .vnovid { margin-left: 0; margin-top: 150px; } }
+.vibe { --vibe-s1: #257de0; --vibe-s2: #f47230; --vibe-s3: #00b894; --vibe-bg: var(--panel); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vibe { --vibe-s1: #338ced; --vibe-s2: #e76624; --vibe-s3: #00a888; } }
+:root[data-theme="dark"] .vibe { --vibe-s1: #338ced; --vibe-s2: #e76624; --vibe-s3: #00a888; }
+.vibe .vfft { margin-top: 10px; }
+.vibe .vfft h4 { margin: 0; font-size: 0.9rem; }
+.vibe .vfftc { display: block; width: 100%; height: 230px; cursor: crosshair; }
+.vibe .vlegend { display: inline-flex; gap: 4px; }
+.vibe .vlegend button { padding: 3px 9px; display: inline-flex; align-items: center; gap: 6px; opacity: 0.45; }
+.vibe .vlegend button.on { opacity: 1; }
+.vibe .vlegend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }

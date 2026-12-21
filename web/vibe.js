@@ -129,6 +129,13 @@ export async function openVibe(bbl, files, toast) {
         </div>
         <div class="vplot"><canvas class="vspec"></canvas><div class="vtip" hidden></div></div>
         <p class="sub">${esc(t("vibe.help"))}</p>
+        <div class="vfft">
+          <div class="vctl"><h4>${esc(t("vibe.fft"))}</h4>
+            <div class="seg vfftmode"><button data-m="avg">${esc(t("vibe.fftAvg"))}</button><button data-m="now">${esc(t("vibe.fftNow"))}</button></div>
+            <span class="vlegend">${AXES.map((a, i) => `<button class="ghost on" data-i="${i}"><i style="background:var(--vibe-s${i + 1})"></i>${esc(t(`vibe.axis.${a}`))}</button>`).join("")}</span>
+          </div>
+          <div class="vplot"><canvas class="vfftc"></canvas><div class="vtip" hidden></div></div>
+        </div>
       </div>` : `<p class="sub">${esc(why)}</p>`}
       <div class="vlists">
         <div><h4>${esc(t("vibe.peaks"))}</h4>${peaksTable(r)}</div>
@@ -289,6 +296,7 @@ export async function openVibe(bbl, files, toast) {
         x.beginPath(); x.moveTo(px, g.y0); x.lineTo(px, g.y0 + g.ph); x.stroke();
       }
       overlay(tl);
+      if (fft.mode === "now") fft.draw();
     };
 
     // the box on the video: level now, strongest frequency, the last seconds
@@ -364,7 +372,7 @@ export async function openVibe(bbl, files, toast) {
     };
     segBtns.forEach((b) => { b.onclick = () => setAxis(b.dataset.a); });
     const rawSel = body.querySelector(".vraw");
-    if (rawSel) rawSel.onchange = () => { st.raw = rawSel.value === "1"; buildImage(); draw(); };
+    if (rawSel) rawSel.onchange = () => { st.raw = rawSel.value === "1"; fft.avg = null; buildImage(); draw(); fft.draw(); };
 
     const seek = (tl) => {
       st.cursor = Math.min(h.duration_s, Math.max(0, tl));
@@ -397,6 +405,145 @@ export async function openVibe(bbl, files, toast) {
       video.addEventListener("seeked", draw);
       video.addEventListener("loadedmetadata", draw);
     }
+    // the spectrum per axis as lines: the whole flight (take-off and landing
+    // left out, as the peaks), or the 2 s around the playhead (follows the video)
+    const fc = body.querySelector(".vfftc"), ftip = body.querySelector(".vfft .vtip");
+    const fft = { mode: "avg", avg: null, show: [true, true, true], cur: null };
+    const meanDb = (c0, c1) => {
+      // power mean of the columns c0..c1 per axis and bin; null without data
+      const out = [];
+      for (let a = 0; a < 3; a++) {
+        const c = chan(a, st.raw);
+        if (c < 0) { out.push(null); continue; }
+        const sum = new Float64Array(h.bins), n = new Uint32Array(h.bins);
+        for (let col = Math.max(0, c0); col <= Math.min(h.cols - 1, c1); col++) {
+          for (let k = 0; k < h.bins; k++) {
+            const q = v.spec[(col * nch + c) * h.bins + k];
+            if (q) { sum[k] += 10 ** (dbOf(q) / 10); n[k]++; }
+          }
+        }
+        out.push(Array.from(sum, (x, k) => (n[k] ? 10 * Math.log10(x / n[k]) : null)));
+      }
+      return out;
+    };
+    const fgeom = () => {
+      const w = fc.clientWidth, ht = fc.clientHeight;
+      return { w, ht, x0: M.l, y0: 10, pw: w - M.l - M.r, ph: ht - 10 - M.b };
+    };
+    const seriesColors = () => [1, 2, 3].map((i) => getComputedStyle(fc).getPropertyValue(`--vibe-s${i}`).trim());
+    fft.draw = () => {
+      if (fft.mode === "avg") {
+        if (!fft.avg) {
+          const skip = h.duration_s > 2 * 3 + 4 ? 3 : 0;
+          fft.avg = meanDb(colAt(skip), colAt(h.duration_s - skip));
+        }
+        fft.cur = fft.avg;
+      } else {
+        const tl = logNow();
+        fft.cur = meanDb(colAt(tl - 1), colAt(tl + 1));
+      }
+      const dpr = window.devicePixelRatio || 1, g = fgeom();
+      if (fc.width !== Math.round(g.w * dpr) || fc.height !== Math.round(g.ht * dpr)) {
+        fc.width = Math.round(g.w * dpr);
+        fc.height = Math.round(g.ht * dpr);
+      }
+      const x = fc.getContext("2d");
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      x.clearRect(0, 0, g.w, g.ht);
+      const nyq = h.fs / 2, yMin = h.db_min, yMax = h.db_max;
+      const fx = (f) => g.x0 + (f / nyq) * g.pw;
+      const fy = (d) => g.y0 + g.ph * (1 - (Math.min(yMax, Math.max(yMin, d)) - yMin) / (yMax - yMin));
+      // grid and axes: recessive
+      x.font = "11px system-ui, sans-serif";
+      x.lineWidth = 1;
+      x.strokeStyle = line;
+      x.fillStyle = ink;
+      x.textAlign = "right";
+      x.textBaseline = "middle";
+      for (let d = yMin; d <= yMax; d += 10) {
+        x.beginPath(); x.moveTo(g.x0, fy(d) + 0.5); x.lineTo(g.x0 + g.pw, fy(d) + 0.5); x.stroke();
+        x.fillText(`${d}`, g.x0 - 6, fy(d));
+      }
+      x.save(); x.translate(10, g.y0 + g.ph / 2); x.rotate(-Math.PI / 2); x.textAlign = "center"; x.fillText("dB", 0, 0); x.restore();
+      x.textAlign = "center";
+      x.textBaseline = "top";
+      const fstep = nyq > 300 ? 50 : nyq > 120 ? 25 : 10;
+      for (let f = 0; f <= nyq; f += fstep) x.fillText(`${f}`, fx(f), g.y0 + g.ph + 5);
+      x.textAlign = "left";
+      x.fillText("Hz", g.x0 + g.pw + 8, g.y0 + g.ph + 5);
+      // lines, then each axis named at its own strongest bin above 20 Hz
+      const cols = seriesColors(), k0 = Math.ceil(20 * h.nfft / h.fs), labels = [];
+      x.lineWidth = 2;
+      x.lineJoin = "round";
+      fft.cur.forEach((ys, a) => {
+        if (!ys || !fft.show[a]) return;
+        x.strokeStyle = cols[a];
+        x.beginPath();
+        let pen = false, best = null;
+        ys.forEach((d, k) => {
+          if (d == null) { pen = false; return; }
+          const px = fx(k * h.fs / h.nfft), py = fy(d);
+          pen ? x.lineTo(px, py) : x.moveTo(px, py);
+          pen = true;
+          if (k >= k0 && (!best || d > best.d)) best = { d, k };
+        });
+        x.stroke();
+        if (best) labels.push({ a, x: fx(best.k * h.fs / h.nfft), y: fy(best.d), hz: Math.round(best.k * h.fs / h.nfft) });
+      });
+      x.font = "600 12px system-ui, sans-serif";
+      x.textBaseline = "bottom";
+      labels.sort((p, q) => p.y - q.y);
+      const used = [];
+      for (const l of labels) {
+        const text = `${t(`vibe.axis.${AXES[l.a]}`)} ${l.hz} Hz`, tw = x.measureText(text).width;
+        let lx = Math.min(Math.max(g.x0 + 2, l.x - tw / 2), g.x0 + g.pw - tw - 2), ly = Math.max(g.y0 + 14, l.y - 4);
+        while (used.some((u) => Math.abs(u.y - ly) < 14 && lx < u.x + u.w && u.x < lx + tw)) ly += 14;
+        used.push({ x: lx, y: ly, w: tw });
+        x.fillStyle = getComputedStyle(fc).getPropertyValue("--vibe-bg").trim() || "#fff";
+        x.globalAlpha = 0.85;
+        x.fillRect(lx - 2, ly - 14, tw + 4, 14);
+        x.globalAlpha = 1;
+        x.fillStyle = css.getPropertyValue("--text").trim() || "#222";   // text ink; the line carries the colour
+        x.fillText(text, lx, ly);
+        x.fillStyle = cols[l.a];
+        x.fillRect(lx - 2, ly - 1, tw + 4, 2);
+      }
+      if (fft.hoverK != null) {
+        const hx = fx(fft.hoverK * h.fs / h.nfft);
+        x.strokeStyle = ink;
+        x.lineWidth = 1;
+        x.beginPath(); x.moveTo(hx + 0.5, g.y0); x.lineTo(hx + 0.5, g.y0 + g.ph); x.stroke();
+      }
+    };
+    body.querySelectorAll(".vfftmode button").forEach((b) => {
+      b.onclick = () => {
+        fft.mode = b.dataset.m;
+        body.querySelectorAll(".vfftmode button").forEach((o) => o.classList.toggle("on", o === b));
+        fft.draw();
+      };
+    });
+    body.querySelector('.vfftmode button[data-m="avg"]').classList.add("on");
+    body.querySelectorAll(".vlegend button").forEach((b) => {
+      b.disabled = chan(+b.dataset.i, st.raw) < 0;
+      b.onclick = () => { fft.show[+b.dataset.i] = !fft.show[+b.dataset.i]; b.classList.toggle("on"); fft.draw(); };
+    });
+    fc.addEventListener("mousemove", (e) => {
+      const g = fgeom(), b = fc.getBoundingClientRect(), mx = e.clientX - b.left;
+      if (mx < g.x0 || mx > g.x0 + g.pw || !fft.cur) { ftip.hidden = true; fft.hoverK = null; fft.draw(); return; }
+      const k = Math.round(((mx - g.x0) / g.pw) * (h.fs / 2) * h.nfft / h.fs);
+      fft.hoverK = k;
+      fft.draw();
+      ftip.textContent = `${Math.round(k * h.fs / h.nfft)} Hz · ` + AXES.map((a, i) => {
+        const d = fft.cur[i]?.[k];
+        return fft.show[i] && d != null ? `${t(`vibe.axis.${a}`)} ${d.toFixed(0)} dB` : null;
+      }).filter(Boolean).join(" · ");
+      ftip.hidden = false;
+      ftip.style.left = `${Math.min(mx + 12, g.w - ftip.offsetWidth - 4)}px`;
+      ftip.style.top = `${g.y0}px`;
+    });
+    fc.addEventListener("mouseleave", () => { ftip.hidden = true; fft.hoverK = null; fft.draw(); });
+    new ResizeObserver(() => fft.draw()).observe(fc);
+
     new ResizeObserver(() => draw()).observe(cv);
     bindPeaks(body, r, (p) => { setAxis(p.axis); seek(p.at_s); });
     setAxis("all");
