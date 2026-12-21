@@ -267,6 +267,10 @@ int main(void)
 		FILE *bf = fopen(p, "w");
 		fputs("old flight", bf);
 		fclose(bf);
+		snprintf(p, sizeof p, "%s/rec_0003_00.vibe", dir);     /* its analysis (bbvibe) */
+		bf = fopen(p, "w");
+		fputs("RKVIBE1", bf);
+		fclose(bf);
 	}
 	CHECK(dvr_next_session(dir) == 4, "a .bbl counts for the session number (%d)", dvr_next_session(dir));
 	d = dvr_create(&c, &W, 0);
@@ -282,6 +286,7 @@ int main(void)
 	}
 	feed(d, 11, 30, 10000, 1);
 	CHECK(!exists("rec_0003_00.bbl"), "old session's .bbl deleted for space");
+	CHECK(!exists("rec_0003_00.vibe"), "old session's .vibe deleted for space");
 	CHECK(exists("rec_0004_00.bbl") && !exists("rec_0004_00.mp4"),
 	      "current session's .bbl kept, its older video deleted");
 	dvr_stop(d);

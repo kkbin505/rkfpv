@@ -4,6 +4,7 @@
 // board over its WiFi hotspot, or over USB from the browser (WebUSB).
 import * as board from "./board.js";
 import { Preview } from "./preview.js";
+import { openVibe } from "./vibe.js";
 import { t, tf, applyDom, setLang, initialLang, LANGS, lang } from "./i18n.js";
 
 await setLang(initialLang());   // the words come from i18n/<lang>.json
@@ -1065,6 +1066,7 @@ async function loadDvrFiles() {
     };
     const bbl = f.name.endsWith(".bbl");   // flight controller blackbox log (bblog), for Gyroflow
     const sync = f.name.endsWith(".sync"); // where each .bbl log starts in the video (offset_ms)
+    const vibe = f.name.endsWith(".vibe"); // its vibration analysis (bbvibe), made by the Vibration button
     tr.children[1].textContent = f.name + (bbl ? "  " + t("dvr.blackbox") : sync ? "  " + t("dvr.sync") : "")
       + (f.recording ? "  " + t("dvr.recording") : "");
     tr.children[2].textContent = fmtMB(f.size);
@@ -1078,7 +1080,16 @@ async function loadDvrFiles() {
     play.target = "_blank";
     play.rel = "noopener";
     play.href = board.dvrFileUrl(f.name, false);
-    play.hidden = !direct || f.recording || bbl || sync;
+    play.hidden = !direct || f.recording || bbl || sync || vibe;
+    // blackbox log: vibration analysis (spectrogram + the video) on the board
+    const vib = document.createElement("button");
+    vib.textContent = t("dvr.vibe");
+    vib.title = t("dvr.vibeTitle");
+    vib.className = "ghost";
+    vib.hidden = !bbl || f.recording;
+    vib.onclick = () => openVibe(f.name, dvrFiles, toast).then(() => {
+      if (!dvrFiles.some((g) => g.name === f.name.replace(/\.bbl$/, ".vibe"))) loadDvrFiles();
+    });
     const del = document.createElement("button");
     del.textContent = t("btn.delete");
     del.className = "ghost danger";
@@ -1088,7 +1099,7 @@ async function loadDvrFiles() {
       const d = await fpv("dvr", "delete", f.name);
       d.ok ? loadDvrFiles() : toast(d.error, "err");
     };
-    tr.children[3].append(play, dl, del);
+    tr.children[3].append(vib, play, dl, del);
     tb.appendChild(tr);
   });
   updateDelSel();

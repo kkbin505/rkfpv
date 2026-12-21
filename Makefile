@@ -40,7 +40,7 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 SRCS     := src/main.c src/config.c src/isp.c src/rtp_h265.c src/dvr.c src/dvr_rkmuxer.c src/osd.c src/osd_ext.c src/osd_layout.c src/telem.c src/preview.c src/frametap.c
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
-all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/ftdump
+all: build/rkfpv build/mavbridge build/fpvd build/dvrhttpd build/bblog build/bbsend build/bbvibe build/ftdump
 
 # -MMD -MP: each object also depends on the headers it includes, so a
 # changed struct (config.h) rebuilds every file that uses it
@@ -59,6 +59,9 @@ build/mavbridge: src/mavbridge.c | build
 # Betaflight serial blackbox logger + its loopback test sender (no SDK libs)
 build/bblog: src/bblog.c src/bbdec.c src/bbdec.h src/serial.h | build
 	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/bblog.c src/bbdec.c
+
+build/bbvibe: src/bbvibe.c src/bbdec.c src/bbdec.h | build
+	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ src/bbvibe.c src/bbdec.c -lm
 
 build/bbsend: src/bbsend.c src/serial.h | build
 	$(CC) $(LFS) -O2 -std=gnu99 -Wall -Wextra -march=armv7-a -mfpu=neon -mfloat-abi=hard -o $@ $<
@@ -105,6 +108,9 @@ build-host/bblog: src/bblog.c src/bbdec.c src/bbdec.h src/serial.h | build-host
 build-host/test_bbdec: test/test_bbdec.c src/bbdec.c src/bbdec.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_bbdec.c src/bbdec.c
 
+build-host/bbvibe: src/bbvibe.c src/bbdec.c src/bbdec.h | build-host
+	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/bbvibe.c src/bbdec.c -lm
+
 build-host/bbsend: src/bbsend.c src/serial.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ $<
 
@@ -140,7 +146,7 @@ build-host/test_fpvcmd: test/test_fpvcmd.c src/fpvcmd.c src/fpvcmd.h | build-hos
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec
+test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/bbvibe build-host/ftdump build-host/test_frametap build-host/test_bbdec
 	./build-host/test_rtp
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
@@ -159,6 +165,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	python3 -I test/test_bbdec.py build-host/test_bbdec > build-host/t6.log 2>&1 || { cat build-host/t6.log; exit 1; }; tail -1 build-host/t6.log
 	python3 -I test/test_bblog.py build-host/bblog build-host/bbsend > build-host/t7.log 2>&1 || { cat build-host/t7.log; exit 1; }; tail -1 build-host/t7.log
 	test/test_bbsim.sh build-host/bbsim build-host/bblog > build-host/bbsim.log || { cat build-host/bbsim.log; exit 1; }; tail -1 build-host/bbsim.log
+	python3 -I test/test_bbvibe.py build-host/bbvibe build-host/bbsim > build-host/t9.log 2>&1 || { cat build-host/t9.log; exit 1; }; tail -1 build-host/t9.log
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log
 	test/test_plugins.sh > build-host/plugins.log || { cat build-host/plugins.log; exit 1; }; grep "all passed" build-host/plugins.log
 	python3 -I test/test_preview_relay.py > build-host/t8.log 2>&1 || { cat build-host/t8.log; exit 1; }; tail -1 build-host/t8.log

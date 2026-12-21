@@ -25,6 +25,12 @@
  *   -c         cut the last log: no log-end event (cable pulled / power lost)
  *   -w dir     write ref_NNN.bbl (bytes as sent) and ref_NNN.csv (values)
  *   -W ms      wait before the first log (bblog starting)     (1000)
+ *   -o file    write the log(s) to a file instead, as fast as possible (no
+ *              pacing, no waits): test input for bbvibe
+ *   -V hz:amp:axis:start:end   extra gyro vibration, a sine of amp deg/s on
+ *              axis 0..2 from start to end seconds (repeatable, up to 8)
+ *   -U         also log gyroUnfilt[0..2]: the vibration (-V) at full strength
+ *              there, and a tenth of it in gyroADC (as if filtered)
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -42,19 +48,26 @@
 #include "../src/serial.h"
 
 #define I_INTERVAL 32           /* an I frame every 32 logged iterations, as BF */
-#define NFIELDS 9
+#define MAXFIELDS 12
+/* 9 fields, 12 with -U (gyroUnfilt) */
+static int NFIELDS = 9;
 
-static const char *NAMES[NFIELDS] = {
+static const char *NAMES[MAXFIELDS] = {
 	"loopIteration", "time", "gyroADC[0]", "gyroADC[1]", "gyroADC[2]",
 	"motor[0]", "motor[1]", "motor[2]", "motor[3]",
+	"gyroUnfilt[0]", "gyroUnfilt[1]", "gyroUnfilt[2]",
 };
-static const int SIGNED[NFIELDS] = { 0, 0, 1, 1, 1, 0, 0, 0, 0 };
+static const int SIGNED[MAXFIELDS] = { 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1 };
 /* predictors: 0 none, 1 previous, 2 straight line, 6 increment */
-static const int I_PRED[NFIELDS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-static const int P_PRED[NFIELDS] = { 6, 2, 1, 1, 1, 1, 1, 1, 1 };
+static const int I_PRED[MAXFIELDS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const int P_PRED[MAXFIELDS] = { 6, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 /* encodings: 0 signed VB, 1 unsigned VB, 9 null (nothing written) */
-static const int I_ENC[NFIELDS] = { 1, 1, 0, 0, 0, 1, 1, 1, 1 };
-static const int P_ENC[NFIELDS] = { 9, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const int I_ENC[MAXFIELDS] = { 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0 };
+static const int P_ENC[MAXFIELDS] = { 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+/* -V: extra vibration */
+static struct { double hz, amp, start, end; int axis; } g_vib[8];
+static int g_nvib, g_unfilt;
 
 static int g_fd = -1;
 static int g_hz = 1000;          /* logged frames per second */
@@ -151,6 +164,21 @@ static void sample(uint32_t i, int64_t *v)
 	v[2] = (int64_t)lround(400 * sin(2 * M_PI * 1.3 * t) + 25 * sin(2 * M_PI * 97 * t));
 	v[3] = (int64_t)lround(-250 * sin(2 * M_PI * 0.7 * t + 1) + 18 * sin(2 * M_PI * 131 * t));
 	v[4] = (int64_t)lround(120 * sin(2 * M_PI * 0.4 * t + 2));
+	if (g_nvib || g_unfilt) {
+		double vib[3] = { 0, 0, 0 };
+		for (int k = 0; k < g_nvib; k++)
+			if (t >= g_vib[k].start && t < g_vib[k].end)
+				vib[g_vib[k].axis] += g_vib[k].amp * sin(2 * M_PI * g_vib[k].hz * t);
+		for (int a = 0; a < 3; a++) {
+			double base = (double)v[2 + a];
+			if (g_unfilt) {
+				v[9 + a] = (int64_t)lround(base + vib[a]);
+				v[2 + a] = (int64_t)lround(base + vib[a] * 0.1);
+			} else {
+				v[2 + a] = (int64_t)lround(base + vib[a]);
+			}
+		}
+	}
 	for (int m = 0; m < 4; m++)
 		v[5 + m] = 1400 + (int64_t)lround(300 * sin(2 * M_PI * 0.5 * t + m) +
 						  20 * sin(2 * M_PI * 60 * t + m));
@@ -158,7 +186,7 @@ static void sample(uint32_t i, int64_t *v)
 
 static void frame(uint32_t i, const int64_t *cur, const int64_t *prev, const int64_t *prev2)
 {
-	uint8_t b[NFIELDS * 5 + 1];
+	uint8_t b[MAXFIELDS * 5 + 1];
 	int n = 0;
 	int is_i = i % I_INTERVAL == 0;
 	b[n++] = is_i ? 'I' : 'P';
@@ -184,9 +212,9 @@ static void frame(uint32_t i, const int64_t *cur, const int64_t *prev, const int
 
 int main(int argc, char **argv)
 {
-	const char *link = NULL, *dev = NULL, *wdir = NULL;
+	const char *link = NULL, *dev = NULL, *wdir = NULL, *ofile = NULL;
 	int baud = 1500000, logs = 2, secs = 20, hz = 1000, gap = 3000, junk = 64, cut = 0, wait0 = 1000, opt;
-	while ((opt = getopt(argc, argv, "p:d:b:n:s:r:g:j:cw:W:")) != -1) {
+	while ((opt = getopt(argc, argv, "p:d:b:n:s:r:g:j:cw:W:o:V:U")) != -1) {
 		switch (opt) {
 		case 'p': link = optarg; break;
 		case 'd': dev = optarg; break;
@@ -199,18 +227,32 @@ int main(int argc, char **argv)
 		case 'c': cut = 1; break;
 		case 'w': wdir = optarg; break;
 		case 'W': wait0 = atoi(optarg); break;
+		case 'o': ofile = optarg; break;
+		case 'U': g_unfilt = 1; NFIELDS = 12; break;
+		case 'V':
+			if (g_nvib == 8 || sscanf(optarg, "%lf:%lf:%d:%lf:%lf", &g_vib[g_nvib].hz, &g_vib[g_nvib].amp,
+						 &g_vib[g_nvib].axis, &g_vib[g_nvib].start, &g_vib[g_nvib].end) != 5 ||
+			    g_vib[g_nvib].axis < 0 || g_vib[g_nvib].axis > 2) {
+				fprintf(stderr, "bbsim: -V hz:amp:axis(0-2):start:end, up to 8\n");
+				return 2;
+			}
+			g_nvib++;
+			break;
 		default:
 			fprintf(stderr, "usage: %s -p link | -d dev [-b baud] [-n logs] [-s secs] [-r hz] "
-					"[-g ms] [-j bytes] [-c] [-w dir] [-W ms]\n", argv[0]);
+					"[-g ms] [-j bytes] [-c] [-w dir] [-W ms] [-o file] [-V hz:amp:axis:start:end] [-U]\n", argv[0]);
 			return 2;
 		}
 	}
 	g_hz = hz;
-	if (!link == !dev || hz < 1 || hz > 32000 || secs < 1) {
-		fprintf(stderr, "bbsim: one of -p / -d, -r 1..32000, -s > 0\n");
+	if ((!!link + !!dev + !!ofile) != 1 || hz < 1 || hz > 32000 || secs < 1) {
+		fprintf(stderr, "bbsim: one of -p / -d / -o, -r 1..32000, -s > 0\n");
 		return 2;
 	}
-	if (link) {
+	if (ofile) {
+		if ((g_fd = open(ofile, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) { perror(ofile); return 1; }
+		wait0 = gap = 0;
+	} else if (link) {
 		g_fd = posix_openpt(O_RDWR | O_NOCTTY);
 		if (g_fd < 0 || grantpt(g_fd) || unlockpt(g_fd)) { perror("bbsim: pty"); return 1; }
 		struct termios t;
@@ -222,7 +264,7 @@ int main(int argc, char **argv)
 	} else if ((g_fd = serial_open(dev, baud, O_WRONLY)) < 0) {
 		return 1;
 	}
-	printf("bbsim: %d log(s) of %d s at %d Hz -> %s%s\n", logs, secs, hz, link ? link : dev,
+	printf("bbsim: %d log(s) of %d s at %d Hz -> %s%s\n", logs, secs, hz, link ? link : dev ? dev : ofile,
 	       cut ? ", last one cut" : "");
 	fflush(stdout);
 	usleep((useconds_t)wait0 * 1000);
@@ -250,7 +292,7 @@ int main(int argc, char **argv)
 		g_ref = ref;
 		uint64_t start = now_us(), b0 = g_bytes;
 		header();
-		int64_t prev[NFIELDS] = { 0 }, prev2[NFIELDS] = { 0 }, cur[NFIELDS];
+		int64_t prev[MAXFIELDS] = { 0 }, prev2[MAXFIELDS] = { 0 }, cur[MAXFIELDS];
 		uint32_t frames = (uint32_t)secs * (uint32_t)hz;
 		for (uint32_t i = 0; i < frames; i++) {
 			sample(i, cur);
@@ -263,7 +305,7 @@ int main(int argc, char **argv)
 			/* pace like the firmware: frame i leaves at i / hz seconds */
 			uint64_t due = start + (uint64_t)(i + 1) * 1000000u / (uint64_t)hz;
 			uint64_t now = now_us();
-			if (due > now)
+			if (due > now && !ofile)
 				usleep((useconds_t)(due - now));
 		}
 		int last_cut = cut && l == logs;
@@ -278,7 +320,8 @@ int main(int argc, char **argv)
 		fflush(stdout);
 		if (g_ref) { fclose(g_ref); g_ref = NULL; }
 		if (csv) fclose(csv);
-		tcdrain(g_fd);
+		if (!ofile)
+			tcdrain(g_fd);
 		usleep((useconds_t)gap * 1000);
 	}
 	if (link)

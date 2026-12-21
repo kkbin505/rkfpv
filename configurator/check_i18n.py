@@ -28,7 +28,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(REPO, "web")
 I18N = os.path.join(WEB, "i18n")
 # keys built at run time from data: t(`badge.${mode}`) and the like
-DYNAMIC = ("badge.", "osd.el.", "group.", "param.", "preset.", "dvr.state.", "mode.", "iq.where.", "restart.", "restarted.")
+DYNAMIC = ("badge.", "osd.el.", "group.", "param.", "preset.", "dvr.state.", "mode.", "iq.where.", "restart.", "restarted.", "vibe.axis.",
+           "vibe.strength.", "vibe.hint.", "vibe.warn.")
 QUOTED = re.compile(r"""["']([a-z][\w.&-]*)["']""")
 
 
