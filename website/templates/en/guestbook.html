@@ -11,7 +11,7 @@
       <label>Name<input name="name" maxlength="40" required autocomplete="nickname"></label>
       <label>Message<textarea name="message" rows="5" maxlength="1000" required></textarea><small id="gb-left"></small></label>
       <label>Email or WeChat (optional, only the maintainer sees it)<input name="contact" maxlength="100" autocomplete="email"></label>
-      <label class="gb-hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+      <label class="gb-hp" aria-hidden="true">Leave this empty<input name="hpf" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true"></label>
       <div class="cf-turnstile" data-sitekey="{{ site.guestbook.turnstile_sitekey }}" data-language="en"></div>
       <button class="btn" type="submit">Send</button>
       <p class="gb-note" id="gb-note" role="status"></p>
@@ -58,7 +58,7 @@
     e.preventDefault();
     var f = form.elements, btn = form.querySelector("button");
     var tok = (f["cf-turnstile-response"] || {}).value || "";
-    var body = { name: f.name.value, message: f.message.value, contact: f.contact.value, website: f.website.value, lang: lang, token: tok };
+    var body = { name: f.name.value, message: f.message.value, contact: f.contact.value, hpf: f.hpf.value, lang: lang, token: tok };
     btn.disabled = true; note.className = "gb-note"; note.textContent = S.sending;
     fetch("/api/guestbook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().catch(function () { return {}; }); })

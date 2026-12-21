@@ -1,4 +1,5 @@
-// Cloudflare Workers: serves dist/ that build.py makes, plus the guestbook API (worker.js, /api/* only).
+// Cloudflare Workers: serves dist/ that build.py makes, plus worker.js for /api/*
+// (the guestbook and the homepage's visit count; secrets are listed in worker.js).
 // Dashboard: Workers & Pages -> Create -> Import a repository, root directory "website". See README.md.
 {
   "name": "rkfpv",
@@ -7,7 +8,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    // only the API runs code; every page and file is served straight from dist/
+    // only these reach worker.js; every page and file is served straight from dist/
     "run_worker_first": ["/api/*"],
     // /blog/x -> /blog/x/ ; unknown paths get the nearest 404.html (/zh/... -> /zh/404.html)
     "html_handling": "auto-trailing-slash",

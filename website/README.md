@@ -66,7 +66,11 @@ Cloudflare 控制台 → Workers & Pages → Create application → Import a rep
 
 ## 留言板
 
-`/guestbook/`（`/zh/guestbook/`）匿名留言，存在 Cloudflare D1。新留言先进"待审核"，在 `/guestbook/admin/` 发布、隐藏、删除或回复后才公开。防垃圾：Cloudflare Turnstile 人机验证、隐藏字段、同一访客 10 分钟最多 3 条、待审核最多 200 条。访客 IP 只存加密哈希（HMAC），不存原文；"联系方式"只有管理页能看到。
+`/guestbook/`（`/zh/guestbook/`）匿名留言，存在 Cloudflare D1。新留言先进"待审核"，在 `/guestbook/admin/` 发布、隐藏、删除或回复后才公开。防垃圾：Cloudflare Turnstile 人机验证、隐藏字段、同一访客（IPv4 地址，或 IPv6 的 /64 网段）10 分钟最多 3 条、待审核最多 200 条。被刷屏时，管理页可以一次删掉同一访客的全部待审核留言，或者删掉全部待审核留言。
+
+隐私：不存访客 IP。限流用的是 IP 的哈希，密钥每天随机换一次、两天后删除，所以存下来的哈希连有数据库的人也还原不出 IP；留言审核（发布、隐藏、回复）后哈希也清空。"联系方式"只有管理页能看到。
+
+**先设置，再合并**：`wrangler.jsonc` 里还是占位的 D1 ID、或者 `site.json` 里还是测试用的 Turnstile key 时，正式构建会故意失败（整个网站都不会更新），免得上线一个不能用的留言板。所以下面几步要在合并之前做完。
 
 只需设置一次：
 
@@ -74,11 +78,30 @@ Cloudflare 控制台 → Workers & Pages → Create application → Import a rep
 2. 建 Turnstile：控制台 **Turnstile → Add widget**，域名填 `rkfpv.com`，模式 Managed。把 **Site Key** 填到 `site.json` 的 `guestbook.turnstile_sitekey`（公开的，可以进仓库）。
 3. 两个 secret（不进仓库）：Workers & Pages → rkfpv → **Settings → Variables and Secrets**，添加 Secret 类型的
    - `TURNSTILE_SECRET`：Turnstile 的 Secret Key
-   - `ADMIN_TOKEN`：管理页密码，随便生成一个长的（例如 `openssl rand -hex 24`）
+   - `ADMIN_TOKEN`：管理页密码，至少 16 个字符，用随机生成的（例如 `openssl rand -hex 24`）；太短时管理页和留言接口都不工作
 
 没设 secret 时接口回 503，不收任何留言。
 
-本地测试：在 `website/` 建 `.dev.vars`（已在 .gitignore 里），写入 Cloudflare 的测试密钥 `TURNSTILE_SECRET=1x0000000000000000000000000000000AA` 和 `ADMIN_TOKEN=随便`，然后 `python3 build.py && npx wrangler dev`，打开 http://127.0.0.1:8787/guestbook/ 。
+4. （建议）限流规则，防止有人用脚本刷 `/api/*` 把 Workers 免费额度（每天 10 万次请求）用完，那样当天留言板和首页访问量都会失效（网页本身不受影响）：rkfpv.com 的控制台 → **Security → WAF → Rate limiting rules → Create rule**：URI Path 以 `/api/` 开头；同一 IP 10 秒内超过 10 次；动作 Block，持续 10 秒。免费版可以建一条这样的规则。
+
+本地测试：在 `website/` 建 `.dev.vars`（已在 .gitignore 里），写入 Cloudflare 的测试密钥 `TURNSTILE_SECRET=1x0000000000000000000000000000000AA` 和 `ADMIN_TOKEN=` 加至少 16 个字符，然后 `python3 build.py && npx wrangler dev`，打开 http://127.0.0.1:8787/guestbook/ 。
+
+## 首页访问量（Cloudflare Web Analytics）
+
+首页“★ 星标 · ⬇ 下载”后面的“◉ N 次访问（近 30 天）”来自 Cloudflare Web Analytics：`worker.js` 的 `/api/visits` 用 GraphQL Analytics API 查最近 30 天的访问次数（visits），缓存 10 分钟。没配置好时这一项不显示，页面其它部分不受影响。
+
+1. **Web Analytics** 里已经有 rkfpv.com（自动设置）。打开它，地址栏里 `siteTag~in=` 后面的 32 位十六进制就是 **site tag**。
+2. **Account ID**：控制台首页右侧，或者地址栏 `dash.cloudflare.com/` 后面那一段。
+3. **API 令牌**：右上角头像 → My Profile → API Tokens → Create Token → Create Custom Token：权限 **Account → Account Analytics → Read**，Account Resources 选你的账户。只给读权限。
+4. Worker 项目 → Settings → Variables and Secrets → Add，三个都选 **Secret** 类型（从仓库部署会保留 Secret，但会清掉控制台里的普通变量）：
+   | 名字 | 值 |
+   |---|---|
+   | `CF_API_TOKEN` | 第 3 步的令牌 |
+   | `CF_ACCOUNT_ID` | 第 2 步的 Account ID |
+   | `CF_WA_SITE_TAG` | 第 1 步的 site tag |
+5. 打开 `https://rkfpv.com/api/visits` 检查：`{"ok":true,"visits":…}` 就好了；`not_configured` 是少了某个 Secret；`analytics API: …` 是 Cloudflare 返回的错误（令牌权限、ID 不对等）。
+
+令牌不要发给别人，也不要写进仓库；`.dev.vars`（本地测试用）已经在 `.gitignore` 里。
 
 ## 域名
 

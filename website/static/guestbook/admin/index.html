@@ -27,6 +27,8 @@
   .adm-acts .ok { background: #0a7a1e; color: #fff; border-color: #0a7a1e; }
   .adm-acts .bad { color: #c62828; border-color: #e6b3b3; }
   .adm-msg { color: var(--muted); }
+  .adm-flood { color: #c62828; font-weight: 600; }
+  #purge { color: #c62828; border-color: #e6b3b3; }
   .adm [hidden] { display: none; }
   #more { margin-top: 16px; }
 </style>
@@ -43,6 +45,7 @@
     <button data-s="approved">已发布 · Published</button>
     <button data-s="hidden">已隐藏 · Hidden</button>
     <button id="logout" type="button">退出 · Sign out</button>
+    <button id="purge" type="button" hidden>删除全部待审核 · Delete all pending</button>
   </div>
   <p class="adm-msg" id="msg"></p>
   <ul class="adm-list" id="list"></ul>
@@ -89,12 +92,14 @@
       if (!older) list.textContent = "";
       $("msg").textContent = d.messages.length || older ? "" : "没有留言 · Nothing here";
       $("more").hidden = !d.more;
+      $("purge").hidden = status !== "pending" || !c.pending;
       d.messages.forEach(function (m) {
         oldest = m.id;
         var li = el("li", "adm-item"), meta = el("div", "adm-meta");
         meta.appendChild(el("b", null, m.name));
         meta.appendChild(el("span", null, new Date(m.created * 1000).toLocaleString()));
         meta.appendChild(el("span", null, m.lang));
+        if (m.status === "pending" && m.sender > 1) meta.appendChild(el("span", "adm-flood", "同一访客 " + m.sender + " 条 · " + m.sender + " from this visitor"));
         if (m.contact) meta.appendChild(el("span", null, "✉ " + m.contact));
         li.appendChild(meta);
         li.appendChild(el("p", "adm-text", m.message));
@@ -103,9 +108,12 @@
         var acts = el("div", "adm-acts");
         function btn(label, cls, fn) { var b = el("button", cls, label); b.type = "button"; b.onclick = fn; acts.appendChild(b); }
         if (m.status !== "approved") btn("发布 · Publish", "ok", function () { act(m.id, "approve"); });
-        btn("保存回复并发布 · Save reply", "", function () { act(m.id, "reply", ta.value); });
+        btn("保存回复并发布 · Save reply & publish", "", function () { act(m.id, "reply", ta.value); });
         if (m.status !== "hidden") btn("隐藏 · Hide", "", function () { act(m.id, "hide"); });
         btn("删除 · Delete", "bad", function () { if (confirm("删除这条留言？ Delete this message?")) act(m.id, "delete"); });
+        if (m.status === "pending" && m.sender > 1) btn("删除这位访客的 " + m.sender + " 条 · Delete all " + m.sender + " from this visitor", "bad", function () {
+          if (confirm("删除这位访客的全部待审核留言？ Delete every pending message from this visitor?")) act(m.id, "delete_sender");
+        });
         li.appendChild(acts);
         list.appendChild(li);
       });
@@ -113,6 +121,12 @@
   }
   $("login").addEventListener("submit", function (e) { e.preventDefault(); sessionStorage.setItem(KEY, $("tok").value.trim()); $("tok").value = ""; load(); });
   $("more").addEventListener("click", function () { load(true); });
+  $("purge").addEventListener("click", function () {
+    var n = prompt("删除全部待审核留言？输入 DELETE 确认 · Delete ALL pending messages? Type DELETE to confirm");
+    if (n === "DELETE") api("POST", { action: "delete_pending" }).then(function (d) {
+      $("msg").textContent = d.ok ? "" : "失败 · Failed: " + d.error; load();
+    });
+  });
   $("logout").addEventListener("click", function () { sessionStorage.removeItem(KEY); show(false); $("msg").textContent = ""; });
   document.querySelectorAll("#tabs [data-s]").forEach(function (b) { b.addEventListener("click", function () { status = b.dataset.s; load(); }); });
   if (tok()) load(); else show(false);
