@@ -33,6 +33,15 @@
             show(s);
           }).catch(function () {});
       })();
+      // visits (Cloudflare Web Analytics, through this site's worker.js)
+      (function () {
+        var el = document.querySelector(".stat-visits"); if (!el || !window.fetch) return;
+        fetch("/api/visits").then(function (r) { return r.json(); }).then(function (v) {
+          if (!v.ok || typeof v.visits !== "number" || v.visits < 1) return;
+          el.querySelector('[data-stat="visits"]').textContent = v.visits.toLocaleString("en");
+          el.hidden = false;
+        }).catch(function () {});
+      })();
       </script>
     </div>
     <div class="hero-art hero-photo">

@@ -156,7 +156,10 @@ def stats_line(st, site, t):
     return (f'<p class="stats" data-repo="{st["repo"]}"{"" if known else " hidden"}>'
             f'<a href="{site["github"]}/stargazers">★ <b data-stat="stars">{num(st["stars"])}</b> {t["stat_stars"]}</a>'
             f'<span aria-hidden="true">·</span>'
-            f'<a href="{site["github"]}/releases">⬇ <b data-stat="downloads">{num(st["downloads"])}</b> {t["stat_downloads"]}</a></p>')
+            f'<a href="{site["github"]}/releases">⬇ <b data-stat="downloads">{num(st["downloads"])}</b> {t["stat_downloads"]}</a>'
+            # Cloudflare Web Analytics via worker.js (/api/visits): filled in by the page, hidden until then
+            f'<span class="stat-visits" hidden><span aria-hidden="true">·</span> '
+            f'<span>◉ <b data-stat="visits"></b> {t["stat_visits"]}</span></span></p>')
 
 
 def update_item(u, t, lang):
@@ -335,7 +338,7 @@ def main():
     write(os.path.join(out, "sitemap.xml"),
           '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
           + "".join(f'<url><loc>{url}{u}</loc></url>' for u in sitemap) + "</urlset>\n")
-    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {url}/sitemap.xml\n')
+    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: {url}/sitemap.xml\n')
 
     if args.base:
         prefix_links(out, "/" + args.base.strip("/"))

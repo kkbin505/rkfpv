@@ -77,6 +77,8 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 .stats a:hover { color: var(--accent); }
 .stats b { color: var(--text); font-weight: 700; }
 .stats[hidden] { display: none; }
+.stats .stat-visits { display: inline-flex; gap: 10px; }
+.stats [hidden] { display: none; }
 .specs { display: flex; gap: 40px; margin: 48px 0 0; padding-top: 28px; border-top: 1px solid var(--line); }
 .specs dt { font-size: 13px; color: var(--muted); }
 .specs dd { margin: 2px 0 0; font-weight: 700; color: var(--ink); font-size: 17px; }

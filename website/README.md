@@ -64,6 +64,23 @@ Cloudflare 控制台 → Workers & Pages → Create application → Import a rep
 - 只想在改了网站时才触发构建：Settings → Build → Build watch paths 里只包含 `website/*`。
 - 其它分支会上传预览版本，在 Deployments 里能看到预览网址。
 
+## 首页访问量（Cloudflare Web Analytics）
+
+首页“★ 星标 · ⬇ 下载”后面的“◉ N 次访问（近 30 天）”来自 Cloudflare Web Analytics：`worker.js` 的 `/api/visits` 用 GraphQL Analytics API 查最近 30 天的访问次数（visits），缓存 10 分钟。没配置好时这一项不显示，页面其它部分不受影响。
+
+1. **Web Analytics** 里已经有 rkfpv.com（自动设置）。打开它，地址栏里 `siteTag~in=` 后面的 32 位十六进制就是 **site tag**。
+2. **Account ID**：控制台首页右侧，或者地址栏 `dash.cloudflare.com/` 后面那一段。
+3. **API 令牌**：右上角头像 → My Profile → API Tokens → Create Token → Create Custom Token：权限 **Account → Account Analytics → Read**，Account Resources 选你的账户。只给读权限。
+4. Worker 项目 → Settings → Variables and Secrets → Add，三个都选 **Secret** 类型（从仓库部署会保留 Secret，但会清掉控制台里的普通变量）：
+   | 名字 | 值 |
+   |---|---|
+   | `CF_API_TOKEN` | 第 3 步的令牌 |
+   | `CF_ACCOUNT_ID` | 第 2 步的 Account ID |
+   | `CF_WA_SITE_TAG` | 第 1 步的 site tag |
+5. 打开 `https://rkfpv.com/api/visits` 检查：`{"ok":true,"visits":…}` 就好了；`not_configured` 是少了某个 Secret；`analytics API: …` 是 Cloudflare 返回的错误（令牌权限、ID 不对等）。
+
+令牌不要发给别人，也不要写进仓库；`.dev.vars`（本地测试用）已经在 `.gitignore` 里。
+
 ## 域名
 
 正式域名是 **rkfpv.com**（`site.json` 的 `url`，RSS、sitemap、canonical 都用它）。rkfpv.org 跳转过来。两个域名都在 Cloudflare 注册，DNS 也在 Cloudflare。
