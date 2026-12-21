@@ -10,6 +10,18 @@
  *   ts:score:score:fec_rec:lost:rssi:snr:ants:penalty:fec_change[:idr_code]
  * score is 1000 (bad) .. 2000 (good).
  *
+ * What we steer by (alink_signal): each ground station computes its score
+ * its own way (PixelPilot's is RSSI only), so by default (ALINK_SIG_SNR)
+ * the controller ignores it and uses the raw fields every sender fills:
+ *   snr      best-antenna SNR, dB -> picks the row, as 1000 + 30 * snr
+ *            (alink_snr_score); 0 or missing = unknown, the score is used
+ *   lost     packets FEC could not repair -> one row down at once
+ *   fec_rec  packets FEC repaired -> no step up while it is high
+ * Senders report counts over their own window (PixelPilot: the last second,
+ * every 100 ms), so one loss shows in several reports in a row: after a
+ * loss step the next ALINK_LOSS_HOLD_MS of losses are the same event.
+ * ALINK_SIG_SCORE follows the sender's score as before.
+ *
  * The profile table uses alink_drone's txprofiles.conf format, so tables
  * from the OpenIPC community load as they are.
  *
@@ -76,17 +88,26 @@ int alink_parse_profiles(const char *text, alink_profile_t *p, int max,
 /* usable video kbit/s for an MCS / GI / width / FEC (half the PHY rate) */
 int alink_capacity_kbps(int mcs, int short_gi, int bw, int fec_k, int fec_n);
 
+enum { ALINK_SIG_SNR, ALINK_SIG_SCORE };
+
+#define ALINK_SNR_SCALE 30        /* score = 1000 + 30 * SNR dB (SNR 0..33) */
+int alink_snr_score(int snr_db);
+
 typedef struct {
 	alink_profile_t prof[ALINK_MAX_PROFILES];
 	int nprof;
 	int fallback_ms;         /* no message for this long -> profile for 999 */
 	int keyframe;            /* honour keyframe requests */
+	int signal;              /* ALINK_SIG_*, set after init / reconfigure */
 
 	/* state */
 	int cur;                 /* applied profile, -1 = none yet (static config) */
 	int have_msg, paused;
 	double smoothed;
-	int last_score;
+	int last_score;          /* what picked the row (from SNR or the sender) */
+	int last_snr, last_lost, last_fec;
+	uint64_t loss_hold_until_ms, up_block_until_ms;
+	unsigned long loss_steps;
 	uint64_t last_msg_ms, last_change_ms, up_since_ms;
 	char last_idr[8];
 	uint64_t last_idr_ms;
@@ -99,11 +120,16 @@ typedef struct {
 #define ALINK_IDR_MIN_MS 1000
 #define ALINK_SMOOTH_UP 0.1
 #define ALINK_SMOOTH_DOWN 1.0
+#define ALINK_UP_MARGIN_DB 3      /* SNR mode: up only this far into the next row */
+#define ALINK_LOSS_HOLD_MS 1000   /* losses this soon after a loss step: same event */
+#define ALINK_LOSS_UP_BLOCK_MS 10000 /* no step up this long after a loss step */
+#define ALINK_FEC_HOLD 20         /* fec_rec above this (per report): no step up */
 
 typedef struct {
 	int change;              /* 1: apply prof[to] (from = previous, -1 none) */
 	int from, to;
 	int keyframe;            /* 1: request an IDR now */
+	const char *why;         /* "snr", "score", "lost", "fallback", "start" */
 } alink_action_t;
 
 void alink_init(alink_t *a, const alink_profile_t *p, int n, int fallback_ms, int keyframe);

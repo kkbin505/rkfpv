@@ -92,35 +92,51 @@ UART3 ← mavbridge ← udp:14550 ← wfb_rx -p 144 ◀──无线── 地面
 
 ## 自适应链路（adaptive link）
 
-信号变差时自动降低码率和 MCS，信号好了再升回去。地面端用的是 OpenIPC adaptive-link 的协议，所以 **PixelPilot**（Settings → Adaptive link → Enable）和 **OpenIPC 地面站镜像**（如 Radxa Zero3，自带 `alink_gs`）**不用改任何东西**。
+信号变差时自动换到更稳的 MCS，信号好了再换回去。地面端用的是 OpenIPC adaptive-link 的协议，所以 **PixelPilot**（Settings → Adaptive link → Enable）、**OpenIPC 地面站镜像**（如 Radxa Zero3，自带 `alink_gs`）和 PC 地面站（`gs/alink_gs.sh`）都能用，不用改协议。
 
 打开方式：
 
 ```sh
 fpv set link_control alink    # 重启 wfb 后生效；配置工具在 Radio 页
-fpv log rkfpv | grep alink    # 看收到的分数和切换
+fpv log rkfpv | grep alink    # 看每次切换的原因（snr / lost / fallback）和当时的数值
 ```
 
 工作过程：
-1. 地面端每秒约 10 次把链路分数（1000 差 … 2000 好）发到 `10.5.0.10:9999`，经过 wfb 隧道，无线端口 160。
+1. 地面端每秒约 10 次把链路状况发到 `10.5.0.10:9999`，经过 wfb 隧道，无线端口 160。
 2. 板子上多起一个 `wfb_rx -p 160`，交给 rkfpv。板子上不跑 `wfb_tun`，rkfpv 自己从隧道包里取出发往 9999 的消息。
 3. rkfpv 按 `/etc/txprofiles.conf` 选一档，实时设置：
    - MCS 和 FEC：通过 wfb_tx 的控制口；
    - 码率：直接设编码器，不写配置文件。
 
+看哪些数（`alink_signal = snr`，默认）：各家地面端的“分数”算法不同（PixelPilot 的分数只看 RSSI），所以默认不用分数，只用每家都会发的原始数据：
+- **SNR**（最好那根天线）决定档位，换算成 1000 + 30 × SNR 去查表；
+- **lost**（FEC 也补不回来的包）：出现就立刻降一档，之后 10 秒不升档；
+- **fec_rec**（FEC 补回来的包）：多了就不升档；
+- 地面端没发 SNR 时退回用它的分数。`alink_signal = score` 则完全按地面端的分数，和以前一样。
+
 规则：
-- 变差立即降档；变好要持续约 3 秒才升档。
+- 变差立即降档；变好要比该档下限高 3 dB、持续约 3 秒才升档。
 - 降档先降码率再降 MCS，升档反过来，任何时候码率都不超过链路能承载的。
 - 超过 `alink_fallback_ms`（默认 1 s）收不到地面端的消息，就切到 999 那一档（最稳的）。
 - 码率不超过 `alink_max_bitrate`（0 = 用 `bitrate`）。
-- 档位表和 OpenIPC 的 `txprofiles.conf` 格式相同，社区的表可以直接用。gop、power、roi、qpDelta 这几列暂时不生效。
+- 默认的表固定 FEC 8/16 和 3800 kbit/s，只换 MCS（SNR < 12 → MCS 1，12–19 → MCS 2，20–25 → MCS 3，26 以上 → MCS 4）；MCS 3/4 的门槛是初值，要飞行验证。
+- 档位表和 OpenIPC 的 `txprofiles.conf` 格式相同，社区的表可以直接用（社区的表按分数写，配 `alink_signal = score`）。gop、power、roi、qpDelta 这几列暂时不生效。
 
-桌面测试（Linux 地面站）：
+PC 地面站（Linux）自动测试：
 
 ```sh
-sudo gs/gs_start.sh
-sudo gs/alink_test.sh            # 模拟 alink_gs：1900 → 1400 → 1100 → 断 5 秒 → 1900
+sudo ALINK=1 gs/gs_start.sh      # 视频 + 每 200 ms 的统计，并启动 gs/alink_gs.sh 把 SNR / lost / fec_rec 发给板子
+sudo gs/gs_remote.sh             # 走无线发 fpv 命令（ALINK=1 gs/gs_remote.sh 也会启动 alink_gs.sh）
+gs/alink_run.py --enable         # 板子上打开 link_control = alink，然后每 3 秒记一行：
+                                 #   地面看到的 SNR / lost / fec  |  板子当前的 MCS / FEC / 码率
+                                 # 结束后取回板子的切换记录（原因和当时的数值），按 MCS 汇总，
+                                 # 数据存到 gs/build/alink_run-<时间>.csv
+gs/alink_run.py --secs 600 --restore   # 录 10 分钟，结束后把 link_control 改回原来的值
+sudo gs/alink_gs.sh stop         # 停止上报（gs_remote.sh stop 也会停）
+sudo gs/alink_test.sh            # 不看真实信号，按固定分数测试：1900 → 1400 → 1100 → 断 5 秒 → 1900
 ```
+
+测试时拿着板子走远再走回来（或飞一圈），看 MCS 是否跟着 SNR 变、切换时有没有丢包。
 
 ## 改设置：`fpv` 命令和电脑上的配置工具
 

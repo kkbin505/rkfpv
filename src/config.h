@@ -123,6 +123,7 @@ typedef struct {
 	int alink_max_bitrate;  /* kbit/s ceiling, 0 = bitrate */
 	int alink_fallback_ms;
 	int alink_keyframe;
+	int alink_signal;       /* 0 snr (ALINK_SIG_SNR), 1 score */
 	int wfb_cmd_port;       /* wfb_tx -C: MCS / FEC changes */
 } rkfpv_config_t;
 

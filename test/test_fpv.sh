@@ -134,7 +134,7 @@ check "set link_control (yaml, wireless)" "  link_control: alink" "$(grep '^  li
 check "set alink_max_bitrate" "alink_max_bitrate = 5000" "$(fpv get alink_max_bitrate)"
 fpv set link_control auto > /dev/null 2>&1 && bad "bad link_control accepted" || ok "bad link_control rejected"
 fpv set alink_fallback_ms 50 > /dev/null 2>&1 && bad "alink_fallback_ms 50 accepted" || ok "alink_fallback_ms below 200 rejected"
-check "alink keys in Radio group" "4" "$(fpv schema --json | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["params"] if p["group"]=="Radio" and (p["key"].startswith("alink_") or p["key"]=="link_control")))')"
+check "alink keys in Radio group" "5" "$(fpv schema --json | python3 -c 'import json,sys; print(sum(1 for p in json.load(sys.stdin)["params"] if p["group"]=="Radio" and (p["key"].startswith("alink_") or p["key"]=="link_control")))')"
 
 # validation: nothing written on any error
 setup

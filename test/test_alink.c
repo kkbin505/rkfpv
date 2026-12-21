@@ -132,11 +132,15 @@ static void test_profiles(const char *shipped)
 	char err[160], warn[256];
 
 	int n = alink_load_profiles(shipped, p, ALINK_MAX_PROFILES, err, sizeof(err), warn, sizeof(warn));
-	CHECK(n == 4);
-	if (n != 4)
+	CHECK(n == 5);
+	if (n != 5)
 		printf("     %s\n", err);
 	CHECK(warn[0] == '\0');                  /* shipped table needs no capping */
-	CHECK(p[0].lo == 999 && p[0].mcs == 0 && p[3].hi == 2000 && p[3].bitrate == 5000);
+	CHECK(p[0].lo == 999 && p[0].mcs == 1 && p[4].hi == 2000 && p[4].mcs == 4);
+	for (int i = 0; i < n; i++)              /* fixed FEC: no session restarts */
+		CHECK(p[i].fec_k == 8 && p[i].fec_n == 16);
+	for (int i = 2; i < n; i++)              /* fixed bitrate above the bottom row */
+		CHECK(p[i].bitrate == 3800);
 
 	/* OpenIPC README example row, unsorted, comments */
 	n = alink_parse_profiles(
@@ -304,12 +308,129 @@ static void test_controller(void)
 	CHECK(alink_find(&a, 500) == 0 && alink_find(&a, 2500) == 3 && alink_find(&a, 1301) == 2);
 }
 
+/* the shipped rows: SNR <12 MCS 1, 12-19 MCS 2, 20-25 MCS 3, 26+ MCS 4 */
+static alink_profile_t snr_table[5];
+
+static void setup_snr(alink_t *a)
+{
+	char err[160], warn[64];
+	CHECK(alink_parse_profiles(
+		"999  - 999   long 1 8 16 2500 30 20 0,0,0,0 20 0\n"
+		"1000 - 1359  long 1 8 16 2500 30 20 0,0,0,0 20 0\n"
+		"1360 - 1599  long 2 8 16 3800 30 20 0,0,0,0 20 0\n"
+		"1600 - 1779  long 3 8 16 3800 30 20 0,0,0,0 20 0\n"
+		"1780 - 2000  long 4 8 16 3800 30 20 0,0,0,0 20 0\n",
+		snr_table, 5, err, sizeof(err), warn, sizeof(warn)) == 5);
+	alink_init(a, snr_table, 5, 1000, 1);
+}
+
+/* like PixelPilot: score from RSSI (here a constant, to show it is ignored) */
+static alink_msg_t rep(int snr, int lost, int fec)
+{
+	alink_msg_t m = score(1900, "");
+	m.snr = snr;
+	m.lost = lost;
+	m.fec_rec = fec;
+	return m;
+}
+
+/* reports every 100 ms until a change; returns the report count or -1 */
+static int until_change(alink_t *a, alink_msg_t m, uint64_t *t, int max, alink_action_t *act)
+{
+	for (int i = 1; i <= max; i++) {
+		alink_on_msg(a, &m, *t += 100, act);
+		if (act->change)
+			return i;
+	}
+	return -1;
+}
+
+static void test_snr(void)
+{
+	alink_t a;
+	alink_action_t act;
+	alink_msg_t m;
+	uint64_t t = 10000;
+
+	CHECK(alink_snr_score(12) == 1360 && alink_snr_score(20) == 1600);
+	CHECK(alink_snr_score(40) == 2000 && alink_snr_score(-5) == 1000);
+
+	setup_snr(&a);
+	CHECK(a.signal == ALINK_SIG_SNR);        /* the default */
+	m = rep(16, 0, 0);
+	alink_on_msg(&a, &m, t, &act);
+	CHECK(act.change && act.to == 2 && !strcmp(act.why, "start"));
+	CHECK(a.last_score == 1480);             /* from the SNR, not the sender's 1900 */
+
+	/* SNR 22 is inside the MCS 3 row but not 3 dB into it: stay */
+	CHECK(until_change(&a, rep(22, 0, 0), &t, 60, &act) < 0 && a.cur == 2);
+	/* SNR 24: 4 dB in, up after the 3 s hold (smoothing starts near 22) */
+	int n = until_change(&a, rep(24, 0, 0), &t, 80, &act);
+	CHECK(n >= 30 && n <= 45 && act.to == 3 && !strcmp(act.why, "snr"));
+
+	/* lost packets: one row down at once, though the SNR is fine */
+	m = rep(24, 3, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 2 && !strcmp(act.why, "lost") && a.loss_steps == 1);
+	/* the same 1 s count again in the next reports: one event, not more steps */
+	for (int i = 0; i < 9; i++) {
+		alink_on_msg(&a, &m, t += 100, &act);
+		CHECK(!act.change);
+	}
+	/* still losing a second later: one more row */
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 1 && a.loss_steps == 2);
+	/* the bottom row (MCS 1): loss does not push it into the fallback row */
+	for (int i = 0; i < 20; i++) {
+		alink_on_msg(&a, &m, t += 100, &act);
+		CHECK(!act.change);
+	}
+	CHECK(a.cur == 1);
+
+	/* clean again with a strong signal: no step up for 10 s after the last
+	 * loss step, then the 3 s hold */
+	uint64_t last_loss = a.loss_hold_until_ms - ALINK_LOSS_HOLD_MS;
+	n = until_change(&a, rep(30, 0, 0), &t, 200, &act);
+	CHECK(n > 0 && t - last_loss >= ALINK_LOSS_UP_BLOCK_MS + ALINK_HOLD_UP_MS);
+	CHECK(t - last_loss <= ALINK_LOSS_UP_BLOCK_MS + ALINK_HOLD_UP_MS + 1000);
+	CHECK(act.to == 4);
+
+	/* SNR falls: down at once, straight to its row */
+	m = rep(10, 0, 0);
+	alink_on_msg(&a, &m, t += 300, &act);
+	CHECK(act.change && act.to == 1 && !strcmp(act.why, "snr"));
+
+	/* many FEC repairs hold it down; few do not */
+	CHECK(until_change(&a, rep(30, 0, ALINK_FEC_HOLD + 1), &t, 100, &act) < 0 && a.cur == 1);
+	n = until_change(&a, rep(30, 0, ALINK_FEC_HOLD), &t, 100, &act);
+	CHECK(n >= 30 && n <= 50 && act.to == 4);
+
+	/* no SNR in the report (0 / empty): the sender's score is used */
+	m = rep(0, 0, 0);
+	m.score = 1100;
+	alink_on_msg(&a, &m, t += 300, &act);
+	CHECK(act.change && act.to == 1 && !strcmp(act.why, "score"));
+
+	/* alink_signal = score: the SNR is ignored */
+	setup_snr(&a);
+	a.signal = ALINK_SIG_SCORE;
+	m = rep(5, 0, 0);                        /* score 1900, SNR 5 */
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 4);
+
+	/* parsed from PixelPilot's line: SNR, lost, fec_rec land in the fields */
+	CHECK(alink_parse((const uint8_t *)"1763700000:1650:1650:7:2:1650:18.600000:0:-1:0:\n",
+			  strlen("1763700000:1650:1650:7:2:1650:18.600000:0:-1:0:\n"), &m) == 0);
+	CHECK(m.snr == 19 && m.lost == 2 && m.fec_rec == 7);
+}
+
 int main(int argc, char **argv)
 {
 	test_parse();
 	test_tun();
 	test_profiles(argc > 1 ? argv[1] : "files/txprofiles.conf");
 	test_controller();
+	test_snr();
 	printf("alink: %d/%d ok\n", total - fails, total);
 	return fails != 0;
 }

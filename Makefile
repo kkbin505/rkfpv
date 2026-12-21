@@ -146,6 +146,7 @@ build-host/test_alink: test/test_alink.c src/alink.c | build-host
 test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/test_alink
 	./build-host/test_rtp
 	./build-host/test_alink files/txprofiles.conf
+	python3 -I test/test_alink_gs.py
 	./build-host/test_dvr 2>/dev/null
 	./build-host/test_preview > build-host/t1.log 2>&1 || { cat build-host/t1.log; exit 1; }; tail -1 build-host/t1.log
 	./build-host/test_config files/rkfpv.conf

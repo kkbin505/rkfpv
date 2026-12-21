@@ -153,6 +153,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->alink_max_bitrate = 0;
 	c->alink_fallback_ms = 1000;
 	c->alink_keyframe = 1;
+	c->alink_signal = 0;
 	c->wfb_cmd_port = 8000;
 }
 
@@ -287,6 +288,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	if (!strcmp(key, "dvr_dir")) {
 		snprintf(c->dvr_dir, sizeof c->dvr_dir, "%s", val);
 		return 0;
+	}
+	if (!strcmp(key, "alink_signal")) {
+		if (!strcmp(val, "snr")) { c->alink_signal = 0; return 0; }
+		if (!strcmp(val, "score")) { c->alink_signal = 1; return 0; }
+		return -1;
 	}
 	if (!strcmp(key, "alink_profiles")) {
 		snprintf(c->alink_profiles, sizeof(c->alink_profiles), "%s", val);

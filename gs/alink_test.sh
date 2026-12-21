@@ -17,6 +17,9 @@ IF=$(grep -o 'wl[a-z0-9]*' /proc/net/dev | while read -r i; do
 	[ "$(cat /sys/class/net/"$i"/type)" = 803 ] && echo "$i"; done | head -1)
 [ -n "$IF" ] || { echo "no monitor interface: run gs_start.sh first"; exit 1; }
 
+# the real reports (gs/alink_gs.sh) use the same uplink: stop them
+"$HERE/alink_gs.sh" stop > /dev/null
+
 # uplink like PixelPilot's: MCS 0, FEC 1/5
 "$TX" -K "$KEY" -i 7669206 -p 160 -u $PORT -k 1 -n 5 -M 0 -B 20 "$IF" > /tmp/alink_test_tx.log 2>&1 &
 TXPID=$!

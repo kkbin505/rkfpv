@@ -817,6 +817,7 @@ static int alink_open(alink_rt_t *r, const rkfpv_config_t *c)
 	if (n < 0)
 		return -1;
 	alink_init(&r->a, p, n, c->alink_fallback_ms, c->alink_keyframe);
+	r->a.signal = c->alink_signal;
 
 	struct sockaddr_in sa;
 	memset(&sa, 0, sizeof(sa));
@@ -923,7 +924,8 @@ static void alink_act(alink_rt_t *r, const rkfpv_config_t *c, const alink_action
 	alink_set_radio(r, p->mcs, p->short_gi);
 	if (!down)
 		alink_set_kbps(r, c, kbps);
-	fprintf(stderr, "alink: score %d -> %d-%d: mcs %d %s gi, fec %d/%d, %d kbps%s\n",
+	fprintf(stderr, "alink: %s (snr %d dB, lost %d, fec %d, score %d) -> %d-%d: mcs %d %s gi, fec %d/%d, %d kbps%s\n",
+		act->why ? act->why : "?", r->a.last_snr, r->a.last_lost, r->a.last_fec,
 		r->a.last_score, p->lo, p->hi, p->mcs, p->short_gi ? "short" : "long",
 		p->fec_k, p->fec_n, kbps, p->lo <= 999 ? " (no reports from the ground: fallback)" : "");
 }
@@ -1326,6 +1328,7 @@ int main(int argc, char **argv)
 				cfg.alink_max_bitrate = n.alink_max_bitrate;
 				cfg.alink_fallback_ms = n.alink_fallback_ms;
 				cfg.alink_keyframe = n.alink_keyframe;
+				cfg.alink_signal = n.alink_signal;
 				snprintf(cfg.alink_profiles, sizeof(cfg.alink_profiles), "%s", n.alink_profiles);
 				if (al_on) {
 					/* the encoder is back at the config's bitrate;
@@ -1336,6 +1339,7 @@ int main(int argc, char **argv)
 						alink_reconfigure(&al.a, p, np, cfg.alink_fallback_ms, cfg.alink_keyframe);
 					else
 						alink_reconfigure(&al.a, al.a.prof, al.a.nprof, cfg.alink_fallback_ms, cfg.alink_keyframe);
+					al.a.signal = cfg.alink_signal;
 					al.kbps = 0;
 					al.fec_k = 0;
 					al.mcs = -1;
@@ -1629,9 +1633,10 @@ int main(int argc, char **argv)
 				(unsigned long long)rtp.send_errors, ae,
 				pv.cfd >= 0 ? "on" : "off", tr, dr, ds);
 			if (al_on && al.a.have_msg && al.a.cur >= 0)
-				fprintf(stderr, "alink: score %d, %d-%d, mcs %d, %d kbps, %lu reports, last %llu ms ago\n",
+				fprintf(stderr, "alink: snr %d dB, lost %d, fec %d, score %d, %d-%d, mcs %d, %d kbps, %lu loss steps, %lu reports, last %llu ms ago\n",
+					al.a.last_snr, al.a.last_lost, al.a.last_fec,
 					al.a.last_score, al.a.prof[al.a.cur].lo, al.a.prof[al.a.cur].hi,
-					al.mcs, al.kbps ? al.kbps : cfg.bitrate_kbps, al.a.msgs,
+					al.mcs, al.kbps ? al.kbps : cfg.bitrate_kbps, al.a.loss_steps, al.a.msgs,
 					(unsigned long long)(t / 1000 - al.a.last_msg_ms));
 			t0 = t;
 			frames = bytes = max_frame = 0;
