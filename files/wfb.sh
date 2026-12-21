@@ -212,6 +212,16 @@ start_osd_telemetry() {
 	start_mavbridge
 }
 
+# Adaptive link: the ground station (PixelPilot, OpenIPC alink_gs) sends its
+# link score to 10.5.0.10:9999 through the wfb tunnel, radio port 160 like
+# OpenIPC. No wfb_tun here: rkfpv takes the tunnel batches on udp 5800 and
+# picks out the UDP packets for port 9999 itself (alink.h).
+start_alink() {
+	[ "$link_control" = "alink" ] || return 0
+	log "adaptive link: tunnel radio port 160 -> udp 5800 (rkfpv)"
+	wfb_rx -K "$wfb_key" -i "$link_id" -p 160 -R 131072 -u 5800 "$wfb_dev" > /dev/null 2>&1 &
+}
+
 start() {
 	wfb_config
 	: "${video_port:=5600}"
@@ -224,6 +234,7 @@ start() {
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
 	start_telemetry
 	start_remote
+	start_alink
 }
 
 stop() {

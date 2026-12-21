@@ -147,6 +147,14 @@ void config_defaults(rkfpv_config_t *c)
 	memcpy(c->osd_pos, osd_default_layout, sizeof c->osd_pos);
 
 	c->stats_interval = 5;
+
+	c->alink_port = 5800;
+	snprintf(c->alink_profiles, sizeof(c->alink_profiles), "/etc/txprofiles.conf");
+	c->alink_max_bitrate = 0;
+	c->alink_fallback_ms = 1000;
+	c->alink_keyframe = 1;
+	c->alink_signal = 0;
+	c->wfb_cmd_port = 8000;
 }
 
 static int parse_int(const char *v, int lo, int hi, int *out)
@@ -281,6 +289,15 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		snprintf(c->dvr_dir, sizeof c->dvr_dir, "%s", val);
 		return 0;
 	}
+	if (!strcmp(key, "alink_signal")) {
+		if (!strcmp(val, "snr")) { c->alink_signal = 0; return 0; }
+		if (!strcmp(val, "score")) { c->alink_signal = 1; return 0; }
+		return -1;
+	}
+	if (!strcmp(key, "alink_profiles")) {
+		snprintf(c->alink_profiles, sizeof(c->alink_profiles), "%s", val);
+		return 0;
+	}
 	if (!strcmp(key, "iq_dir")) {
 		snprintf(c->iq_dir, sizeof(c->iq_dir), "%s", val);
 		return 0;
@@ -324,6 +341,11 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		return 0;
 	}
 	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
+	INT_KEY("alink_port", alink_port, 0, 65535);
+	INT_KEY("alink_max_bitrate", alink_max_bitrate, 0, 50000);
+	INT_KEY("alink_fallback_ms", alink_fallback_ms, 200, 10000);
+	INT_KEY("alink_keyframe", alink_keyframe, 0, 1);
+	INT_KEY("wfb_cmd_port", wfb_cmd_port, 1, 65535);
 	return -1;
 }
 

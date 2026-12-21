@@ -9,12 +9,17 @@
 # needed), then run this with sudo.
 #   sudo gs/gs_start.sh [channel] [key]
 #   sudo ADAPTER=au gs/gs_start.sh      # pick the adapter by hand
+#   sudo LOG_MS=200 gs/gs_start.sh      # statistics every 200 ms
+#   sudo ALINK=1 gs/gs_start.sh         # also report the link to the air unit
+#                                       # (adaptive link, gs/alink_gs.sh; 200 ms statistics)
 HERE=$(cd "$(dirname "$0")" && pwd)
 CH=${1:-161}
 KEY=${2:-$HERE/../../openipc/keys/gs.key}
 KO=$HERE/build/svp8812/88XXau_wfb.ko
 RX=$(readlink -f "$HERE/build/wfb/wfb_rx")	# real path: /proc/<pid>/exe shows that one
 LOG=$HERE/build/wfb_rx.log
+[ "$ALINK" = 1 ] && : "${LOG_MS:=200}"
+: "${LOG_MS:=1000}"
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
 [ -x "$RX" ] || { echo "no $RX; run gs/build.sh first"; exit 1; }
@@ -84,9 +89,13 @@ echo "monitor, channel $CH HT20"
 for p in $(pidof wfb_rx); do
 	[ "$(readlink "/proc/$p/exe")" = "$RX" ] && kill "$p"
 done
-nohup "$RX" -K "$KEY" -i 7669206 -p 0 -c 127.0.0.1 -u 5600 -l 1000 "$IF" > "$LOG" 2>&1 &
+nohup "$RX" -K "$KEY" -i 7669206 -p 0 -c 127.0.0.1 -u 5600 -l "$LOG_MS" "$IF" > "$LOG" 2>&1 &
 sleep 0.5
 chmod 644 "$LOG"
 sleep 3
 echo "--- $LOG"
 tail -5 "$LOG"
+if [ "$ALINK" = 1 ]; then
+	echo "---"
+	KEY="$KEY" "$HERE/alink_gs.sh" start
+fi
