@@ -318,6 +318,39 @@ done
 check "selftest without UART4" "no /dev/ttyS4" \
 	"$(fpv blackbox selftest 2>&1 | sed -n 's/.*\(no \/dev\/ttyS4\).*/\1/p')"
 fpv blackbox nope > /dev/null 2>&1 && bad "blackbox bad subcommand accepted" || ok "blackbox bad subcommand rejected"
+
+# blackbox vibe (bbvibe from build-host; skipped when it is not built)
+if [ -x "$HERE/build-host/bbvibe" ] && [ -x "$HERE/build-host/bbsim" ]; then
+	mkdir -p "$T/root/mnt/dvr" "$T/bin"
+	D="$T/root/mnt/dvr"
+	ln -sf "$HERE/build-host/bbvibe" "$T/bin/bbvibe"
+	"$HERE/build-host/bbsim" -o "$D/rec_0005_00.bbl" -n 2 -s 8 -r 1000 -j 0 -V 210:60:2:0:100 > /dev/null
+	echo "log=1 offset_ms=-120.0 video_start_us=1 frame_us=2 fc_time_us=3 loop_iteration=0 header_offset_ms=0 baud=1500000" > "$D/rec_0005_00.sync"
+	vj() { PATH=$T/bin:$PATH fpv blackbox vibe "$@" --json; }
+	check "vibe: 210 Hz on yaw, offset from .sync" "True yaw 210 -120.0 rec_0005_00.vibe 1 2" \
+		"$(vj rec_0005_00.bbl | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d["peaks"][0]; print(d["ok"], p["axis"], round(p["hz"]), d["offset_ms"], d["vibe"], d["log"], d["logs"])')"
+	[ -f "$D/rec_0005_00.vibe" ] && ok "vibe: .vibe saved" || bad "vibe: no .vibe"
+	check "vibe: second time from the saved file" "True" \
+		"$(vj rec_0005_00.bbl | python3 -c 'import json,sys; print(json.load(sys.stdin).get("cached"))')"
+	check "vibe: other log analysed again" "2 None" \
+		"$(vj rec_0005_00.bbl 2 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["log"], d.get("cached"))')"
+	check "vibe: .vibe listed after its .bbl" "rec_0005_00.bbl rec_0005_00.vibe rec_0005_00.sync" \
+		"$(fpv dvr list --json | python3 -c 'import json,sys; print(" ".join(f["name"] for f in json.load(sys.stdin)["files"]))')"
+	check "vibe: text report" "210 Hz    yaw" "$(PATH=$T/bin:$PATH fpv blackbox vibe rec_0005_00.bbl | grep -o '^210 Hz    yaw')"
+	vj ../rec_0005_00.bbl > /dev/null && bad "vibe: path accepted" || ok "vibe: path rejected"
+	vj rec_0005_00.mp4 > /dev/null && bad "vibe: .mp4 accepted" || ok "vibe: non-.bbl rejected"
+	vj rec_0009_00.bbl > /dev/null && bad "vibe: missing log accepted" || ok "vibe: missing log rejected"
+	vj rec_0005_00.bbl x > /dev/null && bad "vibe: log x accepted" || ok "vibe: bad log number rejected"
+	check "vibe: log 3 of 2" "False" "$(vj rec_0005_00.bbl 3 | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
+	head -c 3000 /dev/urandom > "$D/rec_0006_00.bbl"
+	check "vibe: junk refused, no .vibe left" "False no" \
+		"$(vj rec_0006_00.bbl | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])') $([ -e "$D/rec_0006_00.vibe" ] && echo yes || echo no)"
+	[ -f "$D/rec_0005_00.vibe" ] && ok "vibe: failed runs keep the saved .vibe" || bad "vibe: .vibe lost by a failed run"
+	fpv dvr delete rec_0005_00.vibe > /dev/null && [ ! -e "$D/rec_0005_00.vibe" ] && ok "vibe: .vibe deletable" || bad "vibe: .vibe delete"
+	rm -rf "$D"
+else
+	echo "skip blackbox vibe (build-host/bbvibe not built)"
+fi
 rm -rf "$T/root/mnt" "$T/root/tmp"
 check "no partition -> no-card" "no-card" "$(fpv dvr status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
 

@@ -412,3 +412,41 @@ a.btn:hover { border-color: var(--accent); }
 #osdStage.live .osdCross::before, #osdStage.live .osdCross::after { display: none; }
 .warnbox { border-left: 4px solid var(--warn); margin-bottom: 12px; display: flex; align-items: center; gap: 12px; }
 @media (max-width: 900px) { .osdWrap { flex-direction: column; } .osdList { width: auto; } .osdStageBox { width: 100%; } }
+
+/* vibration viewer (vibe.js): video with the level box on it, spectrogram */
+dialog.vibe { width: min(1100px, 96vw); max-height: 94vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+dialog.vibe::backdrop { background: rgba(0, 0, 0, 0.55); }
+.vibe header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 2; }
+.vibe header h3 { margin: 0; font-size: 1rem; }
+.vibe header .vclose { margin-left: auto; }
+.vibe .vbody { padding: 12px 14px; }
+.vibe .vwait { color: var(--muted); }
+.vibe .vwarn { background: var(--soft-warn-bg); color: var(--soft-warn-fg); border: 1px solid var(--soft-warn-line); border-radius: 4px; padding: 6px 10px; }
+.vibe .vvideo { position: relative; background: #000; border-radius: 4px; min-height: 120px; display: flex; flex-direction: column; justify-content: center; }
+.vibe .vvideo video { width: 100%; max-height: 52vh; display: block; }
+.vibe .vnovid { color: #bbb; text-align: center; padding: 0 20px; margin-left: 200px; }
+.vibe .vov { position: absolute; left: 1.5%; top: 3%; width: 196px; padding: 6px 8px 4px; background: rgba(0, 0, 0, 0.62); color: #fff; border-radius: 4px; font-size: 12px; cursor: move; user-select: none; touch-action: none; }
+.vibe .vov[hidden] { display: none; }
+.vibe .vov-top { display: flex; align-items: baseline; gap: 4px; }
+.vibe .vov-db { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 1.6em; text-align: right; }
+.vibe .vov-axis { margin-left: auto; color: #ccc; }
+.vibe .vov-bar { height: 6px; background: rgba(255, 255, 255, 0.15); border-radius: 3px; margin: 3px 0; overflow: hidden; }
+.vibe .vov-bar i { display: block; height: 100%; width: 0; border-radius: 3px; }
+.vibe .vov-peak { min-height: 1.3em; color: #eee; }
+.vibe .vov-trace { display: block; width: 180px; height: 40px; }
+.vibe .vctl { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0 6px; }
+.vibe .voff input { width: 6.5em; margin-left: 4px; }
+.vibe .vplot { position: relative; }
+.vibe .vspec { display: block; width: 100%; height: 260px; cursor: crosshair; }
+.vibe .vtip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-size: 12px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2); }
+.vibe .vtip[hidden] { display: none; }
+.vibe .vlists { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; margin-top: 6px; }
+.vibe .vlists h4 { margin: 8px 0 6px; font-size: 0.9rem; }
+.vibe table.vpeaks { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+.vibe table.vpeaks th { text-align: left; color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); padding: 3px 6px; }
+.vibe table.vpeaks td { padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.vibe .vdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; box-shadow: 0 0 0 1px var(--line); }
+.vibe .vhints { margin: 0; padding-left: 18px; }
+.vibe .vhints li { margin-bottom: 6px; line-height: 1.4; }
+.vibe .mono { font-family: ui-monospace, Consolas, monospace; }
+@media (max-width: 760px) { .vibe .vlists { grid-template-columns: 1fr; } .vibe .vnovid { margin-left: 0; margin-top: 150px; } }

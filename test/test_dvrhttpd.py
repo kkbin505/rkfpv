@@ -225,6 +225,9 @@ def main():
         bbl = os.urandom(5000)
         with open(f"{d}/rec_0001_00.bbl", "wb") as f:      # blackbox log (bblog)
             f.write(bbl)
+        vibe = b"RKVIBE1\n" + os.urandom(3000)
+        with open(f"{d}/rec_0001_00.vibe", "wb") as f:     # its vibration analysis (bbvibe)
+            f.write(vibe)
         with open(f"{d}/rec_0003_00.bbl", "wb") as f:      # ... being written
             f.write(b"H Product")
         with open(f"{d}/notes.txt", "w") as f:
@@ -267,11 +270,14 @@ def main():
         j = json.loads(b)
         names = sorted(f["name"] for f in j["files"])
         check("list: recordings only, no symlink",
-              names == ["rec_0001_00.bbl", "rec_0001_00.mp4", "rec_0002_01.ts", "rec_0003_00.bbl",
-                        "rec_0003_00.mp4"], names)
+              names == ["rec_0001_00.bbl", "rec_0001_00.mp4", "rec_0001_00.vibe", "rec_0002_01.ts",
+                        "rec_0003_00.bbl", "rec_0003_00.mp4"], names)
         check("list: recording reported", j["recording"] == "rec_0003_00.mp4", j)
         check("list: sizes", {f["name"]: f["size"] for f in j["files"]}["rec_0001_00.mp4"] == 300000)
 
+        st, h, b = req("GET", "/dvr/rec_0001_00.vibe")
+        check(".vibe served as binary", st == 200 and b == vibe
+              and h.get("Content-Type") == "application/octet-stream", (st, h.get("Content-Type")))
         st, h, b = req("GET", "/dvr/rec_0001_00.mp4")
         check("download whole file", st == 200 and b == data and h["Content-Type"] == "video/mp4", st)
         st, h, b = req("HEAD", "/dvr/rec_0001_00.mp4")
@@ -329,7 +335,7 @@ def main():
         st, h, b = req("POST", "/api/delete-all", {"X-FPV-Confirm": "1"})
         left = sorted(os.listdir(d))
         check("delete-all: recordings gone, others kept",
-              st == 200 and json.loads(b)["deleted"] == 2 and
+              st == 200 and json.loads(b)["deleted"] == 3 and
               left == ["bblog.status", "dvr.status", "notes.txt", "rec_0003_00.bbl", "rec_0003_00.mp4",
                        "rec_0009_00.mp4"], left)
 

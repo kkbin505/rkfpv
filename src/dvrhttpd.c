@@ -137,7 +137,8 @@ static int valid_name(const char *n)
 		return 0;
 	while (isdigit((unsigned char)*p))
 		p++;
-	return !strcmp(p, ".mp4") || !strcmp(p, ".ts") || !strcmp(p, ".bbl") || !strcmp(p, ".sync");
+	return !strcmp(p, ".mp4") || !strcmp(p, ".ts") || !strcmp(p, ".bbl") || !strcmp(p, ".sync") ||
+	       !strcmp(p, ".vibe");
 }
 
 /* file= of a status file whose state= is `state`, "" if not */
@@ -354,7 +355,7 @@ static void serve_file(int fd, const char *name, const char *range, int head, in
 	}
 	long long len = size ? to - from + 1 : 0;
 	const char *ct = strstr(name, ".ts") ? "video/mp2t" :
-			 strstr(name, ".bbl") ? "application/octet-stream" :
+			 strstr(name, ".bbl") || strstr(name, ".vibe") ? "application/octet-stream" :
 			 strstr(name, ".sync") ? "text/plain; charset=utf-8" : "video/mp4";
 	char h[1280];
 	int hl;

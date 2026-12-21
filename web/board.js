@@ -241,6 +241,17 @@ export function dvrFileUrl(name, download) {
   return `${boardUrl()}/dvr/${encodeURIComponent(name)}${download ? "?dl=1" : ""}`;
 }
 
+// a small file from the card (the .vibe analysis) as bytes; null where this
+// backend cannot read card files into the page (the PC configurator)
+export async function dvrBytes(name) {
+  if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error(t("err.recName", { name }));
+  if (kind === "usb") return usb.pull(`${DVR_BOARD_DIR}/${name}`, null, () => {});
+  if (kind !== "hotspot") return null;
+  const r = await fetch(dvrFileUrl(name, false), { cache: "no-store", ...addressSpace() });
+  if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
 // Is this a browser that can reach the board from an HTTPS page at all?
 // Only Chromium has Local Network Access; userAgentData is Chromium-only.
 export function hotspotSupported() {

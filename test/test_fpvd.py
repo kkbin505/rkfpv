@@ -181,7 +181,7 @@ def main():
         for i, cmd in enumerate(["mode debug", "hotspot on", "reset", "preview on", "plugins list",
                                  "dvr format --yes", "dvr delete rec_0001_00.mp4", "dvr delete-all",
                                  "dvr device", "iq install a.json 0123", "iq rollback a.json", "iq copy-stock",
-                                 "iq history", "blackbox selftest", "hotspot status", "dvr --json format"]):
+                                 "iq history", "blackbox selftest", "blackbox vibe rec_0001_00.bbl", "hotspot status", "dvr --json format"]):
             r, _, _ = radio(f"rb{i}", cmd)
             check(f"radio: refused {cmd}", r and r["ok"] is False and "radio" in r["error"], r)
         check("radio: refused commands never ran fpv", runs() == n)

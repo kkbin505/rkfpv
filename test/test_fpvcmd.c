@@ -105,7 +105,7 @@ int main(int argc, char **argv)
 	/* ---- commands */
 	struct { const char *line; int ok; } cmds[] = {
 		{ "status", 1 }, { "version", 1 }, { "blackbox", 1 }, { "blackbox status", 1 },
-		{ "blackbox selftest", 0 }, { "blackbox selftest -r 100", 0 }, { "dvr format --yes", 1 },
+		{ "blackbox selftest", 0 }, { "blackbox selftest -r 100", 0 }, { "blackbox vibe rec_0001_01.bbl", 1 }, { "dvr format --yes", 1 },
 		{ "iq status", 1 }, { "sh", 0 }, { "reboot", 0 }, { "get --json", 0 },
 		{ "dvr --json format", 0 },
 	};
