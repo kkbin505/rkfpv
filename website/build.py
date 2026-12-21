@@ -228,6 +228,12 @@ def main():
 
     posts = {lang: load_posts(lang, args.drafts) for lang in LANGS}
     updates = load_updates()
+    # Cloudflare's always-pass test key would reject every real visitor once the real
+    # TURNSTILE_SECRET is set: a production build (Workers Builds sets WORKERS_CI) stops
+    if os.environ.get("WORKERS_CI") and site.get("guestbook", {}).get("turnstile_sitekey", "").startswith(("1x0000", "2x0000", "3x0000")):
+        sys.exit("site.json: guestbook.turnstile_sitekey is still a Cloudflare test key. Put the real Site Key in (README.md, 留言板).")
+    if os.environ.get("WORKERS_CI") and "REPLACE-WITH-D1-DATABASE-ID" in read(os.path.join(HERE, "wrangler.jsonc")):
+        sys.exit("wrangler.jsonc: the guestbook's D1 database_id is still the placeholder. Create the database first (README.md, 留言板).")
     slugs = {lang: {p["slug"] for p in posts[lang]} for lang in LANGS}
 
     if os.path.isdir(out):

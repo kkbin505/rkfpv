@@ -3,7 +3,7 @@
 //
 //   GET  /api/guestbook                approved messages, newest first (?before=<id> for older)
 //   POST /api/guestbook                {name, message, contact?, lang, token} -> pending, shown after review
-//   GET  /api/guestbook/admin          (Authorization: Bearer ADMIN_TOKEN) ?status=pending|approved|hidden
+//   GET  /api/guestbook/admin          (Authorization: Bearer ADMIN_TOKEN) ?status=pending|approved|hidden&before=<id>
 //   POST /api/guestbook/admin          {id, action: approve|hide|delete|reply, reply?}
 //
 // Bindings: DB (D1), ASSETS. Secrets: TURNSTILE_SECRET, ADMIN_TOKEN. Without them, posting and
@@ -11,6 +11,7 @@
 
 const LIMITS = { name: 40, message: 1000, contact: 100, reply: 1000 };
 const PAGE = 30;
+const ADMIN_PAGE = 100;
 const RATE = { count: 3, seconds: 600 };   // per visitor
 const MAX_PENDING = 200;                    // a flood can't fill the database
 
@@ -114,16 +115,19 @@ async function post(req, env) {
   // the address itself is never stored: a keyed hash is enough to count posts per visitor
   const ipHash = ip ? await hmacHex(env.ADMIN_TOKEN, ip) : "";
   const t = now();
-  const [recent, pending] = await env.DB.batch([
-    env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE ip_hash = ? AND created > ?").bind(ipHash, t - RATE.seconds),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE status = 'pending'"),
-  ]);
-  if (ipHash && recent.results[0].n >= RATE.count) return json({ ok: false, error: "rate" }, 429);
-  if (pending.results[0].n >= MAX_PENDING) return json({ ok: false, error: "busy" }, 503);
-
-  await env.DB.prepare("INSERT INTO messages (created, name, message, contact, lang, status, ip_hash) VALUES (?, ?, ?, ?, ?, 'pending', ?)")
-    .bind(t, name, message, contact, lang, ipHash).run();
-  return json({ ok: true, pending: true });
+  // the limits are checked inside the INSERT itself, so posts sent at the same moment
+  // can't all slip past them
+  const r = await env.DB.prepare(
+    `INSERT INTO messages (created, name, message, contact, lang, status, ip_hash)
+     SELECT ?1, ?2, ?3, ?4, ?5, 'pending', ?6
+     WHERE (?6 = '' OR (SELECT COUNT(*) FROM messages WHERE ip_hash = ?6 AND created > ?7) < ?8)
+       AND (SELECT COUNT(*) FROM messages WHERE status = 'pending') < ?9`
+  ).bind(t, name, message, contact, lang, ipHash, t - RATE.seconds, RATE.count, MAX_PENDING).run();
+  if (r.meta.changes === 1) return json({ ok: true, pending: true });
+  const recent = ipHash
+    ? await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE ip_hash = ? AND created > ?").bind(ipHash, t - RATE.seconds).first("n")
+    : 0;
+  return recent >= RATE.count ? json({ ok: false, error: "rate" }, 429) : json({ ok: false, error: "busy" }, 503);
 }
 
 async function admin(req, env, url) {
@@ -134,11 +138,12 @@ async function admin(req, env, url) {
 
   if (req.method === "GET") {
     const status = ["pending", "approved", "hidden"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "pending";
+    const before = parseInt(url.searchParams.get("before") || "0", 10);
     const { results } = await env.DB.prepare(
-      "SELECT id, created, name, message, contact, lang, status, reply, replied FROM messages WHERE status = ? ORDER BY id DESC LIMIT 200"
-    ).bind(status).all();
+      "SELECT id, created, name, message, contact, lang, status, reply, replied FROM messages WHERE status = ?1 AND (?2 = 0 OR id < ?2) ORDER BY id DESC LIMIT ?3"
+    ).bind(status, before > 0 ? before : 0, ADMIN_PAGE + 1).all();
     const counts = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM messages GROUP BY status").all();
-    return json({ ok: true, messages: results, counts: Object.fromEntries(counts.results.map((r) => [r.status, r.n])) });
+    return json({ ok: true, messages: results.slice(0, ADMIN_PAGE), more: results.length > ADMIN_PAGE, counts: Object.fromEntries(counts.results.map((r) => [r.status, r.n])) });
   }
   if (req.method !== "POST") return json({ ok: false, error: "method" }, 405);
 

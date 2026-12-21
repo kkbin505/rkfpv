@@ -27,6 +27,8 @@
   .adm-acts .ok { background: #0a7a1e; color: #fff; border-color: #0a7a1e; }
   .adm-acts .bad { color: #c62828; border-color: #e6b3b3; }
   .adm-msg { color: var(--muted); }
+  .adm [hidden] { display: none; }
+  #more { margin-top: 16px; }
 </style>
 </head>
 <body>
@@ -44,6 +46,7 @@
   </div>
   <p class="adm-msg" id="msg"></p>
   <ul class="adm-list" id="list"></ul>
+  <button class="btn ghost btn-sm" id="more" type="button" hidden>更早的 · Older</button>
 </div>
 <script>
 (function () {
@@ -59,16 +62,18 @@
       body: body ? JSON.stringify(body) : undefined,
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: "http " + r.status }; }); });
   }
-  function show(signedIn) { $("login").hidden = signedIn; $("tabs").hidden = !signedIn; if (!signedIn) $("list").textContent = ""; }
+  function show(signedIn) { $("login").hidden = signedIn; $("tabs").hidden = !signedIn; if (!signedIn) { $("list").textContent = ""; $("more").hidden = true; } }
   function act(id, action, reply) {
     api("POST", { id: id, action: action, reply: reply }).then(function (d) {
       if (!d.ok) { $("msg").textContent = "失败 · Failed: " + d.error; return; }
       load();
     });
   }
-  function load() {
+  var oldest = 0;
+  function load(older) {
+    if (!older) oldest = 0;
     $("msg").textContent = "…";
-    api("GET", null, "?status=" + status).then(function (d) {
+    api("GET", null, "?status=" + status + (oldest ? "&before=" + oldest : "")).then(function (d) {
       if (!d.ok) {
         $("msg").textContent = d.error === "auth" ? "密码不对 · Wrong token" : "错误 · Error: " + d.error;
         if (d.error === "auth") { sessionStorage.removeItem(KEY); show(false); }
@@ -80,9 +85,12 @@
         b.classList.toggle("on", b.dataset.s === status);
         b.textContent = b.textContent.replace(/ \(\d+\)$/, "") + " (" + (c[b.dataset.s] || 0) + ")";
       });
-      $("msg").textContent = d.messages.length ? "" : "没有留言 · Nothing here";
-      var list = $("list"); list.textContent = "";
+      var list = $("list");
+      if (!older) list.textContent = "";
+      $("msg").textContent = d.messages.length || older ? "" : "没有留言 · Nothing here";
+      $("more").hidden = !d.more;
       d.messages.forEach(function (m) {
+        oldest = m.id;
         var li = el("li", "adm-item"), meta = el("div", "adm-meta");
         meta.appendChild(el("b", null, m.name));
         meta.appendChild(el("span", null, new Date(m.created * 1000).toLocaleString()));
@@ -104,6 +112,7 @@
     }).catch(function () { $("msg").textContent = "连不上 · Can't reach the API"; });
   }
   $("login").addEventListener("submit", function (e) { e.preventDefault(); sessionStorage.setItem(KEY, $("tok").value.trim()); $("tok").value = ""; load(); });
+  $("more").addEventListener("click", function () { load(true); });
   $("logout").addEventListener("click", function () { sessionStorage.removeItem(KEY); show(false); $("msg").textContent = ""; });
   document.querySelectorAll("#tabs [data-s]").forEach(function (b) { b.addEventListener("click", function () { status = b.dataset.s; load(); }); });
   if (tok()) load(); else show(false);
