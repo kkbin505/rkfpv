@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import sys
+import urllib.request
 
 import markdown
 
@@ -122,6 +123,43 @@ def post_card(p, t):
 
 
 UPDATES_ON_HOME = 5
+
+# release files that count as a download: the board images (not sources, checksums, split parts)
+IMAGE_ASSET = re.compile(r"\.(img|img\.xz|zip)$")
+
+
+def github_stats(site):
+    """Stars and image downloads (all releases) from the GitHub API, baked into the
+    homepage; the page refreshes them in the browser. None when GitHub can't be reached
+    (offline build): the line then stays hidden until the browser fills it in."""
+    repo = site["github"].rstrip("/").split("github.com/")[1]
+    hdr = {"Accept": "application/vnd.github+json", "User-Agent": "rkfpv-site-build"}
+    if os.environ.get("GITHUB_TOKEN"):
+        hdr["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    def get(path):
+        req = urllib.request.Request("https://api.github.com/repos/" + repo + path, headers=hdr)
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+    try:
+        stars = get("")["stargazers_count"]
+        rels = get("/releases?per_page=100")
+        downloads = sum(a["download_count"] for r in rels for a in r["assets"] if IMAGE_ASSET.search(a["name"]))
+        return {"repo": repo, "stars": stars, "downloads": downloads}
+    except Exception as e:
+        print(f"note: GitHub stats not baked in ({e}); the page fetches them itself", file=sys.stderr)
+        return {"repo": repo, "stars": None, "downloads": None}
+
+
+def stats_line(st, site, t):
+    known = st["stars"] is not None
+    num = lambda v: "" if v is None else f"{v:,}"
+    return (f'<p class="stats" data-repo="{st["repo"]}"{"" if known else " hidden"}>'
+            f'<a href="{site["github"]}/stargazers">★ <b data-stat="stars">{num(st["stars"])}</b> {t["stat_stars"]}</a>'
+            f'<span aria-hidden="true">·</span>'
+            f'<a href="{site["github"]}/releases">⬇ <b data-stat="downloads">{num(st["downloads"])}</b> {t["stat_downloads"]}</a>'
+            # Cloudflare Web Analytics via worker.js (/api/visits): filled in by the page, hidden until then
+            f'<span class="stat-visits" hidden><span aria-hidden="true">·</span> '
+            f'<span>◉ <b data-stat="visits"></b> {t["stat_visits"]}</span></span></p>')
 
 
 def update_item(u, t, lang):
@@ -228,6 +266,7 @@ def main():
 
     posts = {lang: load_posts(lang, args.drafts) for lang in LANGS}
     updates = load_updates()
+    stats = github_stats(site)
     slugs = {lang: {p["slug"] for p in posts[lang]} for lang in LANGS}
 
     if os.path.isdir(out):
@@ -268,7 +307,8 @@ def main():
         none = f'<p class="muted">{t["no_posts"]}</p>'
         latest = "\n".join(post_card(p, t) for p in lp[:3]) or none
         page("/", f'rkfpv · {t["tagline"]}', render(tpl("index.html"), dict(common, latest_posts=latest,
-                updates="\n".join(update_item(u, t, lang) for u in updates[:UPDATES_ON_HOME]))), "nav_home")
+                updates="\n".join(update_item(u, t, lang) for u in updates[:UPDATES_ON_HOME]),
+                stats=stats_line(stats, site, t))), "nav_home")
 
         cards = "\n".join(post_card(p, t) for p in lp) or none
         page("/blog/", f'{t["blog_title"]} · rkfpv', render(tpl("blog.html"), dict(common, post_cards=cards)),
@@ -298,7 +338,7 @@ def main():
     write(os.path.join(out, "sitemap.xml"),
           '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
           + "".join(f'<url><loc>{url}{u}</loc></url>' for u in sitemap) + "</urlset>\n")
-    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {url}/sitemap.xml\n')
+    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: {url}/sitemap.xml\n')
 
     if args.base:
         prefix_links(out, "/" + args.base.strip("/"))

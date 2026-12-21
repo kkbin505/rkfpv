@@ -41,7 +41,10 @@
     "c_discord": "Discord",
     "upd_release": "Release",
     "upd_video": "Video",
-    "upd_pr": "Merged"
+    "upd_pr": "Merged",
+    "stat_stars": "stars on GitHub",
+    "stat_visits": "visits in the last 30 days",
+    "stat_downloads": "image downloads"
   },
   "zh": {
     "lang": "zh",
@@ -85,6 +88,9 @@
     "c_discord": "Discord",
     "upd_release": "发布",
     "upd_video": "视频",
-    "upd_pr": "合并"
+    "upd_pr": "合并",
+    "stat_stars": "个 GitHub 星标",
+    "stat_visits": "次访问（近 30 天）",
+    "stat_downloads": "次镜像下载"
   }
 }

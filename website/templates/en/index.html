@@ -8,6 +8,41 @@
         <a class="btn" href="{{ site.github }}">View on GitHub</a>
         <a class="btn ghost" href="#start">Get started</a>
       </div>
+      {{ stats }}
+      <script>
+      // stars and image downloads, fresh from GitHub (the build baked in a copy); cached for 10 min
+      (function () {
+        var el = document.querySelector(".stats"); if (!el || !window.fetch) return;
+        var repo = el.dataset.repo, key = "rkfpv-stats", c;
+        function show(s) {
+          el.querySelector('[data-stat="stars"]').textContent = s.stars.toLocaleString("en");
+          el.querySelector('[data-stat="downloads"]').textContent = s.downloads.toLocaleString("en");
+          el.hidden = false;
+        }
+        try { c = JSON.parse(sessionStorage.getItem(key)); } catch (e) {}
+        if (c && Date.now() - c.at < 600000) return show(c);
+        var api = "https://api.github.com/repos/" + repo;
+        Promise.all([fetch(api).then(function (r) { return r.json(); }),
+                     fetch(api + "/releases?per_page=100").then(function (r) { return r.json(); })])
+          .then(function (v) {
+            var d = 0;
+            v[1].forEach(function (r) { r.assets.forEach(function (a) { if (/\.(img|img\.xz|zip)$/.test(a.name)) d += a.download_count; }); });
+            var s = { stars: v[0].stargazers_count, downloads: d, at: Date.now() };
+            if (typeof s.stars !== "number") return;
+            try { sessionStorage.setItem(key, JSON.stringify(s)); } catch (e) {}
+            show(s);
+          }).catch(function () {});
+      })();
+      // visits (Cloudflare Web Analytics, through this site's worker.js)
+      (function () {
+        var el = document.querySelector(".stat-visits"); if (!el || !window.fetch) return;
+        fetch("/api/visits").then(function (r) { return r.json(); }).then(function (v) {
+          if (!v.ok || typeof v.visits !== "number" || v.visits < 1) return;
+          el.querySelector('[data-stat="visits"]').textContent = v.visits.toLocaleString("en");
+          el.hidden = false;
+        }).catch(function () {});
+      })();
+      </script>
     </div>
     <div class="hero-art hero-photo">
       <img src="/img/whoop-front.jpg" alt="A 75 mm whoop with an rkfpv air unit: Luckfox Pico Mini, SC3336 camera and two antennas" width="1400" height="1050">
