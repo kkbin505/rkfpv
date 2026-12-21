@@ -26,6 +26,10 @@ void osd_cross(osd_t *o, int x, int y, int s)
 {
 	(void)o; char b[64]; snprintf(b, sizeof b, "cross %d %d %d;", x, y, s); logf_(b);
 }
+void osd_line(osd_t *o, int x0, int y0, int x1, int y1)
+{
+	(void)o; char b[64]; snprintf(b, sizeof b, "line %d %d %d %d;", x0, y0, x1, y1); logf_(b);
+}
 void osd_text(osd_t *o, int x, int y, const char *t)
 {
 	(void)o; char b[96]; snprintf(b, sizeof b, "text %d %d [%s];", x, y, t); logf_(b);
@@ -68,11 +72,20 @@ int main(void)
 	P(&e, "box 1 1 10 10\nclear\ntext 0 0 after", 2200);
 	check("clear drops what came before it", e.n == 1 && e.s[0].kind == OSD_EXT_TEXT_SHAPE);
 
+	/* lines: both ends scaled per canvas, any direction, ends off screen */
+	P(&e, "line 100 200 300 400\nline 900 100 -500 1500\nline 500 500 500 500\n", 2300);
+	check("three lines", e.n == 3 && e.s[0].kind == OSD_EXT_LINE);
+	check("lines scaled to the link canvas",
+	      !strcmp(draw(&link, &e, 2300), "line 128 144 384 288;line 1152 72 -640 1080;line 640 360 640 360;"));
+	check("lines scaled to the dvr canvas",
+	      !strcmp(draw(&dvr, &e, 2300), "line 192 214 576 428;line 1728 107 -960 1608;line 960 536 960 536;"));
+
 	unsigned long long b0 = e.bad_lines;
-	P(&e, "box 1 2 3\nbox 1 2 3 4 5\nbox 1 2 0 4\nbox a b c d\nline 1 2 3 4\n"
+	P(&e, "box 1 2 3\nbox 1 2 3 4 5\nbox 1 2 0 4\nbox a b c d\nline 1 2 3\nline 1 2 3 4 5\n"
+	      "line 1 2 3 99999\nlines 1 2 3 4\n"
 	      "cross 1 2\ntext 5\ntext 5 6\nboxx 1 2 3 4\nbox 99999 1 2 3\nclear now\n"
 	      "  # comment\n\n\r\nbox -50 -50 100 100\r\n", 3000);
-	check("bad lines skipped and counted", e.bad_lines - b0 == 11);
+	check("bad lines skipped and counted", e.bad_lines - b0 == 14);
 	check("good line among bad ones kept, negative allowed", e.n == 1 && e.s[0].x == -50);
 
 	char big[64 * 20 + 100] = "";

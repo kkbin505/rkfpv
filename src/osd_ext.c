@@ -13,8 +13,8 @@ void osd_ext_init(osd_ext_t *e)
 	memset(e, 0, sizeof *e);
 }
 
-/* next integer in [*p, end), within the grid (a little outside is allowed so
- * boxes can be clipped at the edges) */
+/* next integer in [*p, end), up to ten grids either way (outside the grid is
+ * allowed so boxes and lines can be clipped at the edges) */
 static int num(const char **p, const char *end, int *v)
 {
 	const char *s = *p;
@@ -90,6 +90,12 @@ static int parse_line(osd_ext_t *e, const char *s, const char *end)
 			return -1;
 		sh.kind = OSD_EXT_CROSS;
 		sh.x = a; sh.y = b; sh.w = c;
+	} else if (word(s, end, "line", &p)) {
+		if (num(&p, end, &a) || num(&p, end, &b) || num(&p, end, &c) || num(&p, end, &d) ||
+		    !only_blanks(p, end))
+			return -1;
+		sh.kind = OSD_EXT_LINE;
+		sh.x = a; sh.y = b; sh.w = c; sh.h = d;
 	} else if (word(s, end, "text", &p)) {
 		if (num(&p, end, &a) || num(&p, end, &b))
 			return -1;
@@ -178,6 +184,9 @@ void osd_ext_draw(osd_t *o, const osd_ext_t *e, uint64_t now_ms, int ttl_ms)
 			break;
 		case OSD_EXT_CROSS:
 			osd_cross(o, x, y, s->w * H / OSD_EXT_GRID);
+			break;
+		case OSD_EXT_LINE:
+			osd_line(o, x, y, s->w * W / OSD_EXT_GRID, s->h * H / OSD_EXT_GRID);
 			break;
 		case OSD_EXT_TEXT_SHAPE:
 			osd_text(o, x, y, s->text);
