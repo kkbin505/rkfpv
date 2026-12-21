@@ -41,7 +41,10 @@
     "c_discord": "Discord",
     "upd_release": "Release",
     "upd_video": "Video",
-    "upd_pr": "Merged"
+    "upd_pr": "Merged",
+    "nav_guestbook": "Guestbook",
+    "guestbook_title": "Guestbook",
+    "guestbook_desc": "Leave a message for the rkfpv project: hello, ideas, what you're building."
   },
   "zh": {
     "lang": "zh",
@@ -85,6 +88,9 @@
     "c_discord": "Discord",
     "upd_release": "发布",
     "upd_video": "视频",
-    "upd_pr": "合并"
+    "upd_pr": "合并",
+    "nav_guestbook": "留言",
+    "guestbook_title": "留言板",
+    "guestbook_desc": "给 rkfpv 留言：打招呼、提想法、说说你在做什么。"
   }
 }

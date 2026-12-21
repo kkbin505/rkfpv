@@ -254,7 +254,7 @@ def main():
                        description=html.escape(description or t["description"]),
                        og_type=og_type, canonical=url + full, alternates=alternates,
                        other_lang=to["html_lang"], other_lang_url=other_full,
-                       nav_home="", nav_blog="", nav_contact="")
+                       nav_home="", nav_blog="", nav_guestbook="", nav_contact="")
             if nav:
                 ctx[nav] = ' aria-current="page"'
             rel = full.strip("/")
@@ -290,6 +290,8 @@ def main():
             page(f'/blog/{p["slug"]}/', f'{p["title"]} · rkfpv', body, "nav_blog",
                  description=p["summary"] or None, og_type="article", other_path=other_path)
 
+        page("/guestbook/", f'{t["guestbook_title"]} · rkfpv', render(tpl("guestbook.html"), common), "nav_guestbook",
+             description=t["guestbook_desc"])
         page("/contact/", f'{t["contact_title"]} · rkfpv', render(tpl("contact.html"), common), "nav_contact",
              description=t["contact_desc"])
         page("/404.html", f'{t["notfound_title"]} · rkfpv', render(tpl("404.html"), common), None)
@@ -298,7 +300,7 @@ def main():
     write(os.path.join(out, "sitemap.xml"),
           '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
           + "".join(f'<url><loc>{url}{u}</loc></url>' for u in sitemap) + "</urlset>\n")
-    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nSitemap: {url}/sitemap.xml\n')
+    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nDisallow: /guestbook/admin/\nDisallow: /api/\nSitemap: {url}/sitemap.xml\n')
 
     if args.base:
         prefix_links(out, "/" + args.base.strip("/"))
