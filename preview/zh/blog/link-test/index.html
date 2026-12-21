@@ -48,6 +48,7 @@
 <ul>
 <li>Luckfox Pico Mini A（RV1103）+ SC3336 摄像头，rkfpv v0.1.0-alpha.1</li>
 <li>网卡：RTL8812EU，25 dBm（<code>txpower_8812eu 50</code>）</li>
+<li>天线：偶极子天线（俗称猪尾巴）</li>
 <li>视频：1280×720 30 fps，H.265，CBR 3500 kbit/s，每 30 帧一个关键帧（每秒一个）</li>
 <li>无线：20 MHz，MCS 2</li>
 <li>FEC 8/16（每组 8 个数据包 + 8 个冗余包），slice 1300 字节</li>
@@ -55,11 +56,11 @@
 <p>FEC 8/16 和 slice 不是 alpha.1 的默认值（默认 8/12、不开 slice）。之前一次飞行用这个组合以后，整帧卡住的问题就没了，下一版打算把它改成默认。</p>
 <p><strong>地面站</strong></p>
 <ul>
-<li>Linux 电脑 + RTL8812AU 网卡，wfb-ng，两根天线</li>
+<li>Linux 电脑 + RTL8812AU 网卡，wfb-ng</li>
+<li>两根天线：一根 2.4G/5.8G 双频天线，一根四叶草天线</li>
 <li><code>wfb_rx</code> 每秒写一行统计：收到多少包、丢了多少、FEC 修复了多少，以及每根天线的 RSSI / SNR。下面的数字都来自这个日志。</li>
 </ul>
-<!-- TODO：在哪里飞、离地面站多远、有没有遮挡、两边用的什么天线 -->
-
+<p><strong>距离：</strong> 离地面站最远约 150 米。</p>
 <h2 id="_2">丢包</h2>
 <p>Mini A 飞了 5 趟，有信号的时间一共 702 秒：</p>
 <table>
@@ -199,7 +200,7 @@
 <li><strong>−65 到 −72 dBm、SNR 15–20 dB：</strong> 依然干净，但 FEC 在加班。该往回飞了。</li>
 <li><strong>低于 −75 dBm 左右、SNR 10 dB 左右：</strong> 会开始丢包、画面出现破损</li>
 </ul>
-<p><strong>这是一次近距离测试。</strong> 大部分时间飞机都离地面站不远，所以这些数字只能说明在这个距离上链路很干净，说明不了最远能飞多远。那要单独测：一直往外飞，直到图传开始花。</p>
+<p><strong>这是一次近距离测试。</strong> 最远只飞到约 150 米，所以这些数字只能说明在这个距离上链路很干净，说明不了最远能飞多远。那要单独测：一直往外飞，直到图传开始花。</p>
 <h2 id="_5">帧延迟：看分布，而不只是最好的那一次</h2>
 <blockquote>
 <p><strong>先说清楚：</strong> 这一节里所有的延迟数字都是<strong>相对帧延迟</strong>，也就是同一段录像里，每一帧比最快的那一帧晚到了多少。它<strong>不是</strong>玻璃到玻璃（glass-to-glass）的延迟。</p>

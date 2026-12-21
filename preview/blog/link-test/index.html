@@ -48,6 +48,7 @@
 <ul>
 <li>Luckfox Pico Mini A (RV1103) with the SC3336 camera, rkfpv v0.1.0-alpha.1</li>
 <li>WiFi card: RTL8812EU at 25 dBm (<code>txpower_8812eu 50</code>)</li>
+<li>Antenna: a dipole (the usual "pigtail")</li>
 <li>Video: 1280×720 at 30 fps, H.265, CBR 3500 kbit/s, keyframe every 30 frames (once a second)</li>
 <li>Radio: 20 MHz, MCS 2</li>
 <li>FEC 8/16 (8 data packets + 8 recovery packets per block), slices of 1300 bytes</li>
@@ -55,11 +56,11 @@
 <p>FEC 8/16 and slices are not the alpha.1 defaults (8/12, no slices). They are the combination that stopped the whole-frame freezes in an earlier flight, and they're planned as the defaults for the next release.</p>
 <p><strong>Ground station</strong></p>
 <ul>
-<li>Linux PC with an RTL8812AU card, wfb-ng, two antennas</li>
+<li>Linux PC with an RTL8812AU card, wfb-ng</li>
+<li>Two antennas: a 2.4/5.8 GHz dual-band antenna and a cloverleaf</li>
 <li><code>wfb_rx</code> writes one line of statistics per second: packets, lost packets, packets repaired by FEC, and RSSI / SNR per antenna. Everything below comes from that log.</li>
 </ul>
-<!-- TODO: where you flew, how far from the ground station, obstacles, antennas on both sides -->
-
+<p><strong>Distance:</strong> up to about 150 m from the ground station.</p>
 <h2 id="packet-loss">Packet loss</h2>
 <p>Five flights with the Mini A, 702 seconds with signal:</p>
 <table>
@@ -199,7 +200,7 @@
 <li><strong>−65 to −72 dBm, SNR 15–20 dB:</strong> still clean, but FEC is working harder. Time to turn back.</li>
 <li><strong>below about −75 dBm, SNR around 10 dB:</strong> expect lost packets and broken frames</li>
 </ul>
-<p><strong>This was a short-range test.</strong> Most of the time the quad was close to the ground station, so these numbers say the link is clean at this distance. They don't say where the range ends. That needs a separate test, flying out until it breaks up.</p>
+<p><strong>This was a short-range test.</strong> The farthest point was about 150 m, so these numbers say the link is clean at this distance. They don't say where the range ends. That needs a separate test, flying out until it breaks up.</p>
 <h2 id="frame-delay-the-distribution-not-the-best-case">Frame delay: the distribution, not the best case</h2>
 <blockquote>
 <p><strong>Read this first:</strong> every delay number in this section is a <strong>relative frame delay</strong>: how much later a frame arrived than the fastest frame in the same recording. It is <strong>not</strong> glass-to-glass latency.</p>
