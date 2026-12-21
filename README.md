@@ -214,7 +214,7 @@ In host mode the WiFi card's 5 V comes from the board's USB-C VBUS, with no swit
 | `src/mavbridge.c` | MAVLink serial ↔ UDP bridge, packed per frame, no dependencies |
 | `src/fpvd.c` | UDP command service, runs `fpv` subcommands only |
 | `src/frametap.c` / `frametap.h` | frame tap: a small grey copy of the picture in shared memory for other programs |
-| `src/osd_ext.c` | other programs draw boxes and text on the OSD over UDP |
+| `src/osd_ext.c` | other programs draw boxes, text and lines on the OSD over UDP |
 | `files/fpv` | the settings command on the board (get / set / status …) |
 | `files/fpv-plugins` | starts and stops add-on programs in `/etc/fpv/plugins.d/` with the video |
 | `configurator/`, `web/` | configurator UI |

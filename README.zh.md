@@ -193,7 +193,7 @@ host 模式下 RTL8812AU 的 5V 取自板子 USB-C 的 VBUS，板上没有开关
 | `src/mavbridge.c` | 串口 ↔ UDP 的 MAVLink 转发，按帧打包，不依赖其他库 |
 | `src/fpvd.c` | UDP 命令服务，只执行 `fpv` 子命令 |
 | `src/frametap.c` / `frametap.h` | 帧接口：画面灰度小图放进共享内存，给其他程序读 |
-| `src/osd_ext.c` | 其他程序通过 UDP 往 OSD 上画框和文字 |
+| `src/osd_ext.c` | 其他程序通过 UDP 往 OSD 上画框、文字和线 |
 | `files/fpv` | 板子上的设置命令（get / set / status …） |
 | `files/fpv-plugins` | 跟着视频启停 `/etc/fpv/plugins.d/` 里的扩展程序 |
 | `configurator/` | 电脑上的配置界面 |

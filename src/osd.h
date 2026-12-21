@@ -25,6 +25,9 @@ void osd_cross(osd_t *o, int cx, int cy, int size);
 /* outline rectangle, top-left x y, outer size w x h: 2 px white between
  * 1 px black edges, like the font */
 void osd_box(osd_t *o, int x, int y, int w, int h);
+/* straight line between two pixels, same look as the box; the ends may be
+ * far outside the canvas (clipped first) */
+void osd_line(osd_t *o, int x0, int y0, int x1, int y1);
 int osd_commit(osd_t *o);               /* show what was drawn; 0 = ok */
 
 int osd_width(const osd_t *o);
