@@ -9,9 +9,10 @@
  *   rkcam [-c /etc/rkfpv.conf] [-d /dev/videoN] [-i iqdir] [-n] [-s key=value ...] [-v]
  *
  * Settings come from rkfpv.conf (same keys and parser as rkfpv): size, fps,
- * rc, bitrate, max_bitrate, gop, pkt_size, pt, dst, port, stats, mirror,
+ * rc, bitrate, max_bitrate, gop, stat_time, slice_bytes, intra_refresh, pkt_size, pt, dst, port, stats, mirror,
  * flip and the isp_* image controls. -s overrides one key. SIGHUP reloads
- * the file and applies the encoder keys (rc, bitrate, max_bitrate, gop) and
+ * the file and applies the encoder keys (rc, bitrate, max_bitrate, gop,
+ * stat_time) and
  * the isp_* controls live; the rest needs a restart.
  *
  * The ISP: rkaiq runs inside rkcam (src/isp.c, the same code as rkfpv on the
@@ -185,6 +186,25 @@ static void set_rc(MppEncCfg cfg, const rkfpv_config_t *c)
 		mpp_enc_cfg_set_s32(cfg, "rc:bps_min", bps / 16 * 15);
 	}
 	mpp_enc_cfg_set_s32(cfg, "rc:gop", c->gop);
+	/* rate-control window (stat_time): short = smaller per-second peaks */
+	mpp_enc_cfg_set_s32(cfg, "rc:stats_time", c->stat_time);
+}
+
+/* slices and rolling intra refresh (venc_adv), set once at the start like
+ * rkfpv: slice_bytes = most bytes per slice (1300 = one per radio packet,
+ * so a lost packet costs a strip, not the frame); intra_refresh = macroblock
+ * rows refreshed per frame (instead of an IDR every gop) */
+static void set_adv(MppEncCfg cfg, const rkfpv_config_t *c)
+{
+	if (c->slice_bytes > 0) {
+		mpp_enc_cfg_set_u32(cfg, "split:mode", MPP_ENC_SPLIT_BY_BYTE);
+		mpp_enc_cfg_set_u32(cfg, "split:arg", (RK_U32)c->slice_bytes);
+	}
+	if (c->intra_refresh > 0) {
+		mpp_enc_cfg_set_u32(cfg, "rc:refresh_en", 1);
+		mpp_enc_cfg_set_u32(cfg, "rc:refresh_mode", MPP_ENC_RC_INTRA_REFRESH_ROW);
+		mpp_enc_cfg_set_u32(cfg, "rc:refresh_num", (RK_U32)c->intra_refresh);
+	}
 }
 
 static void usage(void)
@@ -300,10 +320,13 @@ int main(int argc, char **argv)
 	mpp_enc_cfg_set_s32(cfg, "rc:fps_out_denorm", 1);
 	mpp_enc_cfg_set_s32(cfg, "codec:type", MPP_VIDEO_CodingHEVC);
 	set_rc(cfg, &c);
+	set_adv(cfg, &c);
 	if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg)) {
 		fprintf(stderr, "rkcam: encoder config rejected\n");
 		return 1;
 	}
+	if (c.slice_bytes > 0 || c.intra_refresh > 0)
+		fprintf(stderr, "rkcam: slices %d bytes, intra refresh %d rows\n", c.slice_bytes, c.intra_refresh);
 	MppEncHeaderMode hm = MPP_ENC_HEADER_MODE_EACH_IDR;	/* VPS/SPS/PPS before every IDR */
 	mpi->control(ctx, MPP_ENC_SET_HEADER_MODE, &hm);
 
@@ -409,6 +432,7 @@ int main(int argc, char **argv)
 				c.bitrate_kbps = nc.bitrate_kbps;
 				c.max_bitrate_kbps = nc.max_bitrate_kbps;
 				c.gop = nc.gop;
+				c.stat_time = nc.stat_time;
 				c.stats_interval = nc.stats_interval ? nc.stats_interval : c.stats_interval;
 			}
 			if (use_isp) {
