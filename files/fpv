@@ -1230,8 +1230,9 @@ iq_field() {
 	[ -f "$ISP_STATUS" ] && sed -n "s/^$1=//p" "$ISP_STATUS" | head -1
 }
 
-iq_files_json() {   # <dir> -> [{"name","size"},...]
-	ls -ln "$1" 2>/dev/null | awk 'NF >= 9 && $9 ~ /\.json$/ {
+iq_files_json() {   # <dir> [stock] -> [{"name","size"},...]; stock: IQ_FILES only
+	if [ "${2:-}" = stock ]; then (cd "$1" 2>/dev/null && ls -ln $IQ_FILES 2>/dev/null)
+	else ls -ln "$1" 2>/dev/null; fi | awk 'NF >= 9 && $9 ~ /\.json$/ {
 		printf "%s{\"name\":\"%s\",\"size\":%s}", sep, $9, $5; sep = "," }'
 }
 
@@ -1273,14 +1274,14 @@ iq_cmd() {
 			printf '{"ok":true,"configured":"%s","in_use":"%s","fallback":%s,"note":"%s","tries":"%s","sensor":"%s","stock":[' \
 				"$conf" "$used" "$([ "$fb" = 1 ] && echo true || echo false)" "$(jesc "$note")" \
 				"${tries:-0}" "$(jesc "$(iq_field sensor)")"
-			iq_files_json "$IQ_STOCK"
+			iq_files_json "$IQ_STOCK" stock
 			printf '],"custom":['
 			iq_files_json "$IQ_CUSTOM"
 			printf ']}\n'
 		else
 			echo "configured: $conf"
 			[ -n "$used" ] && echo "in use:     $used${fb:+$([ "$fb" = 1 ] && echo "  (FALLBACK: $note)")}"
-			echo "stock:  $(ls "$IQ_STOCK" 2>/dev/null | grep '\.json$' | tr '\n' ' ')"
+			echo "stock:  $(cd "$IQ_STOCK" 2>/dev/null && ls $IQ_FILES 2>/dev/null | grep '\.json$' | tr '\n' ' ')"
 			echo "custom: $(ls "$IQ_CUSTOM" 2>/dev/null | grep '\.json$' | tr '\n' ' ')"
 		fi ;;
 	copy-stock)
