@@ -25,7 +25,7 @@ BINS="rkcam $(make -s print-common-progs)"
 for b in $BINS; do cp "build-z3w/$b" "$P/"; done
 cp files/fpv files/wfb.sh zero3w/fpv-air "$P/"
 echo "$BINS fpv wfb.sh fpv-air" > "$P/bins"
-cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service "$P/"
+cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service zero3w/rkfpv-cmd.service "$P/"
 cp boards/zero3w.conf "$P/board.conf"
 # defaults: the shared files + the profile's BOARD_DEFAULTS
 boards/defaults.sh boards/zero3w.conf "$P"

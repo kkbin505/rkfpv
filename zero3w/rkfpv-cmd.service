@@ -1,0 +1,15 @@
+[Unit]
+Description=rkfpv command service (fpvd): fpv commands from the ground station over wfb-ng
+After=network.target
+
+[Service]
+# -b 127.0.0.1: the UDP port 7000 only on the board itself (adb forward),
+# never on a LAN the board may be on. -r: the radio path (wfb.sh
+# start_remote, remote_enabled = true): wfb_rx -p 145 -> 7003, replies to
+# 7004 -> wfb_tx -p 17; only the commands that keep the link up.
+ExecStart=/usr/bin/fpvd -p 7000 -b 127.0.0.1 -r 7003:127.0.0.1:7004
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

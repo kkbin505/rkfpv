@@ -33,16 +33,17 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
 grep -qa "ZERO 3" /proc/device-tree/model 2>/dev/null || die "not a Radxa ZERO 3 board ($(tr -d '\0' < /proc/device-tree/model 2>/dev/null))"
 
-UNITS="rkfpv-link.service rkfpv-video.service"
+UNITS="rkfpv-link.service rkfpv-video.service rkfpv-cmd.service"
 
 if [ "$1" = --rollback ]; then
 	[ -f "$BK/manifest" ] || die "no backup in $BK"
-	systemctl disable --now rkfpv-video rkfpv-link 2>/dev/null || true
+	systemctl disable --now rkfpv-video rkfpv-link rkfpv-cmd 2>/dev/null || true
 	while read -r f; do
 		if [ -e "$BK/files$f" ]; then cp -a "$BK/files$f" "$f"
 		else rm -f "$f"; fi
 	done < "$BK/manifest"
-	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
+	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service \
+		/etc/systemd/system/rkfpv-cmd.service
 	[ -f "$BK/adb-user.added" ] && userdel -f shell 2>/dev/null && rm -f "$BK/adb-user.added"
 	systemctl daemon-reload
 	[ -f "$BK/rkfpv-air.enabled" ] && systemctl enable rkfpv-air
@@ -203,8 +204,9 @@ systemctl disable rkfpv-air 2>/dev/null || true
 # by hand then), so not at boot
 systemctl disable rkaiq_3A 2>/dev/null || true
 systemctl stop rkaiq_3A 2>/dev/null || true
-systemctl enable rkfpv-link rkfpv-video
+systemctl enable rkfpv-link rkfpv-video rkfpv-cmd
 systemctl start rkfpv-link rkfpv-video
+systemctl restart rkfpv-cmd
 
 echo
 echo "installed. Check: fpv status / fpv log fpv / journalctl -u rkfpv-video"
