@@ -434,6 +434,79 @@ def part4(bblog, d):
     check("bblog -T logged the decode result", b"decoded: " in err and b"no OSD telemetry from it" in err, err.decode()[-600:])
 
 
+def part5(bblog, d):
+    """-o -: no card. Nothing is saved, even with a recording named in
+    dvr.status, but the log is decoded for the OSD and arm / disarm still
+    reach rkfpv (S99fpv runs it this way when no card is mounted)."""
+    import importlib.util
+    import signal
+    import socket
+    spec = importlib.util.spec_from_file_location("bbenc", os.path.join(os.path.dirname(__file__), "test_bbdec.py"))
+    bbenc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bbenc)
+
+    w = os.path.join(d, "p5")                   # bblog's cwd too: a relative write would land here
+    os.makedirs(w)
+    dvr = os.path.join(w, "dvr5.status")
+    st = os.path.join(w, "bblog5.status")
+    pidf = os.path.join(w, "rkfpv.pid")
+    with open(dvr, "w") as f:
+        f.write("state=recording file=rec_0009_00.mp4 bytes=1 drops=0 free_mb=100 start_us=1\n")
+    with open(pidf, "w") as f:
+        f.write(f"{os.getpid()}\n")
+    events = []
+    old_a = signal.signal(signal.SIGRTMIN, lambda s, f: events.append("arm"))
+    old_d = signal.signal(signal.SIGRTMIN + 1, lambda s, f: events.append("disarm"))
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(0.05)
+    port = rx.getsockname()[1]
+    master, slave = pty.openpty()
+    tty.setraw(master)
+    p = subprocess.Popen([os.path.abspath(bblog), "-d", os.ttyname(slave), "-b", "1500000", "-o", "-", "-s", dvr,
+                          "-S", st, "-P", pidf, "-T", str(port), "-t", "500"], cwd=w, stderr=subprocess.PIPE)
+    got, mid = [], {}
+
+    def drain(sec):
+        t = time.time() + sec
+        while time.time() < t:
+            try:
+                got.append(rx.recv(4096))
+            except socket.timeout:
+                pass
+    try:
+        time.sleep(0.3)
+        data, _ = bbenc.make_log(random.Random(23), frames=1500)
+        rng = random.Random(6)
+        i = 0
+        while i < len(data):
+            k = rng.randint(200, 600)
+            os.write(master, data[i:i + k])
+            i += k
+            drain(0.03)
+            cur = status(st)                    # written once a second while the log runs
+            if not mid and cur.get("state") not in (None, "idle"):
+                mid.update(cur)
+        drain(1.2)
+    finally:
+        p.terminate()
+        _, err = p.communicate(timeout=3)
+        os.close(master)
+        os.close(slave)
+        rx.close()
+        signal.signal(signal.SIGRTMIN, old_a)
+        signal.signal(signal.SIGRTMIN + 1, old_d)
+    frames = [f for pkt in got for f in mav_frames(pkt)]
+    check("-o -: OSD telemetry without a card", len(frames) > 10, f"{len(frames)}")
+    check("-o -: arm and disarm still signalled", events[:2] == ["arm", "disarm"], f"{events}")
+    check("-o -: status says not saved, no card",
+          mid.get("state") == "not-saved" and mid.get("why") == "no-card" and mid.get("file") == "-", f"{mid}")
+    extra = sorted(set(os.listdir(w)) - {"dvr5.status", "bblog5.status", "rkfpv.pid"})
+    check("-o -: no file written", not extra, f"{extra}")
+    check("bblog -o - exits cleanly", p.returncode == 0, err.decode()[-800:])
+    check("bblog -o - says so", b"no card: logs not saved, decoded for the OSD" in err, err.decode()[-400:])
+
+
 def main():
     bblog, bbsend = sys.argv[1], sys.argv[2]
     d = tempfile.mkdtemp(prefix="bblog")
@@ -442,6 +515,7 @@ def main():
         part2(bblog, bbsend, d)
         part3(bblog, d)
         part4(bblog, d)
+        part5(bblog, d)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     if fails:

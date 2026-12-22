@@ -16,6 +16,8 @@
  *     /tmp/dvr.status). A second arm in the same segment is appended to the
  *     same file: a .bbl holds any number of logs back to back.
  *   - no recording running (no card, DVR stopped): the log is not saved.
+ *   - -o -: no card at all; nothing is ever saved, but the log is still
+ *     decoded for the OSD (-T) and arm / disarm still go to rkfpv (-P).
  *   - -s -: no DVR pairing, logs go to <dir>/log_001.bbl, log_002.bbl, ...
  *     (the loopback self test).
  *
@@ -553,6 +555,11 @@ static void headless_check(bb_t *b, size_t n)
 static void open_log(bb_t *b)
 {
 	char path[512];
+	if (!b->dir) {                  /* -o -: never write (log_start stops sooner) */
+		b->f = NULL;
+		b->why = "no-card";
+		return;
+	}
 	snprintf(path, sizeof path, "%s/%s", b->dir, b->name);
 	b->f = fopen(path, "ab");
 	if (!b->f) {
@@ -579,6 +586,16 @@ static void log_start(bb_t *b, int64_t t_hdr)
 	b->video_start = -1;
 	bbd_init(&g_dec, NULL, NULL);
 	b->dec_warned = 0;
+	if (!b->dir) {
+		/* no card: no file to wait for; decode only (put) */
+		b->name[0] = '\0';
+		b->why = "no-card";
+		signal_rkfpv(b, SIGRTMIN, "arm");
+		fprintf(stderr, "bblog: log %llu started, no card: decoded only, not saved\n",
+			(unsigned long long)b->logs);
+		write_status(b);
+		return;
+	}
 	if (b->dvr_status && b->pidfile) {
 		/* arm: rkfpv starts a new file; hold the bytes until it exists */
 		recording_file(b->dvr_status, b->prev_file, sizeof b->prev_file);
@@ -771,6 +788,7 @@ static void usage(const char *p)
 		"  -d dev       flight-controller blackbox UART     (/dev/ttyS4)\n"
 		"  -b baud      115200 .. 2000000                    (1500000)\n"
 		"  -o dir       where the .bbl files go              (/mnt/dvr)\n"
+		"               '-': no card, save nothing (decode for -T only)\n"
 		"  -s file      rkfpv's DVR status, names the files  (/tmp/dvr.status)\n"
 		"               '-': no DVR, log_001.bbl, log_002.bbl, ...\n"
 		"  -S file      own status, key=value                (/tmp/bblog.status)\n"
@@ -798,7 +816,7 @@ int main(int argc, char **argv)
 		switch (opt) {
 		case 'd': dev = optarg; break;
 		case 'b': baud = atoi(optarg); break;
-		case 'o': b.dir = optarg; break;
+		case 'o': b.dir = strcmp(optarg, "-") ? optarg : NULL; break;
 		case 's': b.dvr_status = strcmp(optarg, "-") ? optarg : NULL; break;
 		case 'S': b.status = *optarg ? optarg : NULL; break;
 		case 'P': b.pidfile = *optarg ? optarg : NULL; break;
@@ -831,8 +849,12 @@ int main(int argc, char **argv)
 	int fd = serial_open(dev, baud, O_RDONLY | O_NONBLOCK);
 	if (fd < 0)
 		return 1;
-	fprintf(stderr, "bblog: %s @ %d -> %s (%s)\n", dev, baud, b.dir,
-		b.dvr_status ? "named after the recording" : "log_NNN.bbl");
+	if (b.dir)
+		fprintf(stderr, "bblog: %s @ %d -> %s (%s)\n", dev, baud, b.dir,
+			b.dvr_status ? "named after the recording" : "log_NNN.bbl");
+	else
+		fprintf(stderr, "bblog: %s @ %d, no card: logs not saved%s\n", dev, baud,
+			b.tfd >= 0 ? ", decoded for the OSD" : "");
 	write_status(&b);
 
 	static uint8_t w[TAIL + CHUNK];
