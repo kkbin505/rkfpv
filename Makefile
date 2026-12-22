@@ -41,9 +41,9 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 # for the ZERO 3W): config, RTP, ISP (rkaiq), OSD drawing / layout / loop,
 # telemetry. A video feature written here reaches both (docs/porting.md).
 VIDEO_SHARED := src/config.c src/rtp_h265.c src/isp.c src/osd.c src/osd_run.c src/osd_ext.c \
-		src/osd_layout.c src/telem.c src/frametap.c
+		src/osd_layout.c src/telem.c src/frametap.c src/dvr.c src/dvr_run.c src/preview.c
 # rkfpv = the Luckfox backend (rockit: VI, VENC, RGN) + Luckfox-only features
-SRCS     := src/main.c src/osd_rgn.c src/dvr.c src/dvr_rkmuxer.c src/preview.c $(VIDEO_SHARED)
+SRCS     := src/main.c src/osd_rgn.c src/dvr_rkmuxer.c $(VIDEO_SHARED)
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
 # ---- programs ----
@@ -135,11 +135,11 @@ build-z3w/inc/rockchip: | build-z3w
 # rkcam = the ZERO 3W's video backend (V4L2 + MPP, encoder OSD) around the
 # shared video code
 # VIDEO_SHARED (top of the file): the same files rkfpv is built from
-RKCAM_SRCS   := src/rkcam.c src/osd_mpp.c $(VIDEO_SHARED)
+RKCAM_SRCS   := src/rkcam.c src/osd_mpp.c src/dvr_lavf.c $(VIDEO_SHARED)
 build-z3w/rkcam: $(RKCAM_SRCS) $(wildcard src/*.h) | build-z3w/inc/rockchip
 	@[ -f "$(Z3W_RKAIQ)/usr/lib/librkaiq.so" ] || { echo "Z3W_RKAIQ: no librkaiq.so in $(Z3W_RKAIQ)/usr/lib (zero3w/README.md)"; exit 1; }
 	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc $(Z3W_AIQ_CFLAGS) -o $@ $(RKCAM_SRCS) \
-		-L$(Z3W_MPP_LIB) -L$(Z3W_RKAIQ)/usr/lib -Wl,--allow-shlib-undefined -lrockchip_mpp -lrkaiq
+		-L$(Z3W_MPP_LIB) -L$(Z3W_RKAIQ)/usr/lib -Wl,--allow-shlib-undefined -lrockchip_mpp -lrkaiq -lavformat -lavcodec -lavutil -lpthread
 
 # every COMMON_PROGS program, for both targets
 define common_prog

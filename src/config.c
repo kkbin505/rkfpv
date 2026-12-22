@@ -106,6 +106,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_overwrite = 1;
 	c->dvr_ts = 0;
 	c->dvr_buffer_kb = 1024;
+	c->dvr_need_mount = 1;
 	c->dvr_width = 0;       /* "link": record the radio stream, no 2nd encoder */
 	c->dvr_height = 0;
 	c->dvr_rc = RC_VBR;     /* quality where the scene needs it; the card has room */
@@ -311,6 +312,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_min_free", dvr_min_free, 10, 1000000);
 	INT_KEY("dvr_overwrite", dvr_overwrite, 0, 1);
 	INT_KEY("dvr_buffer_kb", dvr_buffer_kb, 256, 16384);
+	INT_KEY("dvr_need_mount", dvr_need_mount, 0, 1);
 	INT_KEY("dvr_bitrate", dvr_bitrate_kbps, 500, 50000);
 	INT_KEY("dvr_gop", dvr_gop, 1, 600);
 	INT_KEY("dvr_osd", dvr_osd, 0, 1);

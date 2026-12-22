@@ -57,18 +57,26 @@ BB_DEV=/dev/ttyS4
 #   VIDEO_PROC   the video program (pidof / SIGHUP / dvr signals)
 #   INIT_PATH    service script: restart-video, restart-link, restart-all, ...
 #   CAPS         what the board can do; a table row with a capability in its
+#                (dvr_enc: the recording's own encoder, dvr_size and its settings)
 #                last column, and that capability's command, exist only then
 #   VIDEO_MODES  name:sensor:size:fps for each video_mode choice
 #   SENSOR_RULES cross-checks of sensor / size / fps: sc3336 | none
 #   USE_SUDO     1: run as root through `sudo -n` (a shell user that is not root)
 #   BOARD_ROWS   table rows that replace (same key) or extend the table
+#   DVR_STORAGE  part: recordings on a partition / card of their own,
+#                mounted on DVR_DIR (fpv dvr format makes it); dir: DVR_DIR
+#                is a directory on the system disk, nothing to format
+#   PREVIEW_ALWAYS 1: the video program always serves the wired preview
+#                (it runs as a service in every mode), preview on/off do nothing
 VIDEO_PROC=rkfpv
 INIT_PATH=/etc/init.d/S99fpv
-CAPS="venc_adv pool frame_tap osd dvr blackbox hotspot isp iq telemetry remote preview"
+CAPS="venc_adv pool frame_tap osd dvr dvr_enc blackbox hotspot isp iq telemetry remote preview"
 VIDEO_MODES="720p30:auto:1280x720:30 1080p30:auto:1920x1080:30 1296p30:auto:2304x1296:30 648p60:1152x648:1152x648:60"
 SENSOR_RULES=sc3336
 USE_SUDO=0
 BOARD_ROWS=
+DVR_STORAGE=part
+PREVIEW_ALWAYS=0
 BOARD_CONF=${FPV_BOARD_CONF:-$R/etc/fpv/board.conf}
 HAVE_PROFILE=0
 [ -f "$BOARD_CONF" ] && { . "$BOARD_CONF"; HAVE_PROFILE=1; }
@@ -192,12 +200,12 @@ dvr_arm_tail|rkfpv||int|0|60|5|venc|DVR|dvr_trigger = arm: keep recording this m
 dvr_segment|rkfpv||int|10|3600|600|venc|DVR|Seconds per file; the next file starts at the next keyframe|dvr
 dvr_min_free|rkfpv||int|10|100000|300|venc|DVR|MB to keep free on the card|dvr
 dvr_overwrite|rkfpv||bool|0|1|1|venc|DVR|When full: 1 = delete the oldest recordings, 0 = stop recording|dvr
-dvr_size|rkfpv||enum|link,1920x1080,1280x720,2304x1296||link|video|DVR|Recording resolution. link = record the radio stream (no extra RAM); a size = second encoder on the ISP main path (needs much more RAM/CMA)|dvr
-dvr_bitrate|rkfpv||int|1000|20000|8000|venc|DVR|Recording bitrate, kbit/s (the radio stream is set on the Video tab)|dvr
-dvr_rc|rkfpv||enum|vbr,cbr||vbr|venc|DVR|Recording rate control: vbr spends bits where the scene needs them|dvr
-dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 holds one GOP in RAM (bitrate x GOP): keep about 1 s|dvr
+dvr_size|rkfpv||enum|link,1920x1080,1280x720,2304x1296||link|video|DVR|Recording resolution. link = record the radio stream (no extra RAM); a size = second encoder on the ISP main path (needs much more RAM/CMA)|dvr_enc
+dvr_bitrate|rkfpv||int|1000|20000|8000|venc|DVR|Recording bitrate, kbit/s (the radio stream is set on the Video tab)|dvr_enc
+dvr_rc|rkfpv||enum|vbr,cbr||vbr|venc|DVR|Recording rate control: vbr spends bits where the scene needs them|dvr_enc
+dvr_gop|rkfpv||int|1|120|30|venc|DVR|Recording keyframe interval, frames. MP4 holds one GOP in RAM (bitrate x GOP): keep about 1 s|dvr_enc
 dvr_format|rkfpv||enum|mp4,ts||mp4|venc|DVR|mp4 = fragmented MP4 (plays after a power cut), ts = MPEG-TS; from the next file|dvr
-dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)|dvr
+dvr_osd|rkfpv||bool|0|1|1|video|DVR|OSD in the recording. 0 = clean recording for Gyroflow, the radio stream keeps its OSD. Needs the recording's own encoder (dvr_size not link)|dvr_enc
 blackbox|rkfpv||bool|0|1|0|video|DVR|Read the flight controller's Betaflight blackbox (UART4 RX, BF: blackbox_device = SERIAL): saved as rec_SSSS_NN.bbl next to the recording it belongs to, for Gyroflow (needs a recording card), and decoded for the OSD (blackbox_osd, works without a card)|blackbox
 blackbox_baud|rkfpv||enum|115200,230400,460800,500000,921600,1000000,1500000,2000000||1500000|video|DVR|Blackbox UART baud rate: the same as the flight controller's blackbox port. Check it with 'fpv blackbox selftest'|blackbox
 blackbox_osd|rkfpv||bool|0|1|1|video|DVR|OSD telemetry from the blackbox log: battery voltage, current, mAh, RSSI and flight mode while armed, for an FC with no UART left for MAVLink (Betaflight: log the Battery and RSSI fields). Needs blackbox = 1; works without a recording card. Turn off if MAVLink on UART3 also feeds the OSD|blackbox
@@ -910,8 +918,9 @@ cmd_reset() {
 # ---------------------------------------------------------------- DVR
 
 dvr_mounted() {
-	# tests (FPV_ROOT) have no real mount; on the board it must be the partition
-	if [ -n "$R" ]; then [ -d "$DVR_DIR" ]; else mountpoint -q "$DVR_DIR"; fi
+	# tests (FPV_ROOT) have no real mount; on the board it must be the
+	# partition, unless the board records into a directory (DVR_STORAGE=dir)
+	if [ -n "$R" ] || [ "$DVR_STORAGE" = dir ]; then [ -d "$DVR_DIR" ]; else mountpoint -q "$DVR_DIR"; fi
 }
 
 # key=value from rkfpv's status line ("state=recording file=... bytes=...")
@@ -957,6 +966,7 @@ dvr_is_ext4() {   # <dev>: ext2/3/4 superblock magic 0xef53
 dvr_state() {
 	if running "$VIDEO_PROC" && [ -f "$DVR_STATUS" ]; then dvr_field state
 	elif dvr_mounted; then echo stopped
+	elif [ "$DVR_STORAGE" = dir ]; then echo no-card
 	else
 		set -- $(dvr_device)
 		if [ -n "${1:-}" ] && ! dvr_is_ext4 "$1"; then echo unformatted; else echo no-card; fi
@@ -964,6 +974,7 @@ dvr_state() {
 }
 
 dvr_format() {
+	[ "$DVR_STORAGE" = dir ] && die "dvr: this board records into $DVR_DIR on its system disk: nothing to format"
 	[ "${1:-}" = --yes ] || die "fpv dvr format --yes: makes the recording card ext4 and ERASES everything on it"
 	set -- $(dvr_device)
 	dev=${1:-}
@@ -1383,11 +1394,16 @@ preview_cmd() {
 	mode=$(cat "$R/tmp/mode.status" 2>/dev/null)
 	case "$sub" in
 	on|off)
+		if [ "$PREVIEW_ALWAYS" = 1 ]; then
+			[ "$(preview_port)" != 0 ] || die "preview: preview_port = 0 in rkfpv.conf"
+			running "$VIDEO_PROC" || die "preview: the video is not running (fpv log $VIDEO_PROC)"
+		else
 		case "$mode" in debug|off|hotspot) ;;
 		*) die "preview: only in debug mode (PC on USB) or hotspot mode (mode: ${mode:-unknown})" ;;
 		esac
 		[ "$(preview_port)" != 0 ] || die "preview: preview_port = 0 in rkfpv.conf"
-		"$INIT" "preview-$sub" > /dev/null 2>&1 || die "preview $sub failed (fpv log fpv)" ;;
+		"$INIT" "preview-$sub" > /dev/null 2>&1 || die "preview $sub failed (fpv log fpv)"
+		fi ;;
 	status) ;;
 	*) die "preview: on | off | status" ;;
 	esac

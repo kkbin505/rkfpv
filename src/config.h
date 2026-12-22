@@ -88,6 +88,8 @@ typedef struct {
 	int dvr_overwrite;      /* delete oldest files when full */
 	int dvr_ts;             /* 1: .ts, 0: fragmented .mp4 */
 	int dvr_buffer_kb;      /* ring between stream loop and card writer */
+	int dvr_need_mount;     /* 1: dvr_dir must be a mount point of its own (Luckfox: the
+				 * dvr partition); 0: any directory (ZERO 3W: on the root fs) */
 	/* separate DVR stream (VI main path -> its own encoder); width 0 =
 	 * record the link stream instead */
 	int dvr_width, dvr_height;

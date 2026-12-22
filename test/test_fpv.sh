@@ -568,7 +568,7 @@ cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze osd osd_ext_port osd_ext_ttl_ms osd_layout camera" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format camera" "$zkeys"
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
@@ -581,9 +581,20 @@ check "zero3w: 60 fps without binning" "size = 1280x720|fps = 60" "$(zf get size
 zf set video_mode 648p60 > /dev/null && bad "zero3w: 648p60 accepted" || ok "zero3w: SC3336 modes refused"
 zf set size 1152x648 > /dev/null && bad "zero3w: 1152x648 accepted" || ok "zero3w: SC3336 sizes refused"
 zf set fps 61 > /dev/null && bad "zero3w: fps 61 accepted" || ok "zero3w: fps above 60 refused"
-zf get dvr > /dev/null && bad "zero3w: dvr visible" || ok "zero3w: hidden keys are unknown"
-zf set dvr 1 > /dev/null && bad "zero3w: dvr settable" || ok "zero3w: hidden keys cannot be set"
-for c in "dvr status" "dvr format --yes" "blackbox status" "iq status" "hotspot status" "preview on" "pool status"; do
+zf get blackbox > /dev/null && bad "zero3w: blackbox visible" || ok "zero3w: hidden keys are unknown"
+zf set blackbox 1 > /dev/null && bad "zero3w: blackbox settable" || ok "zero3w: hidden keys cannot be set"
+zf get dvr_size > /dev/null && bad "zero3w: dvr_size visible" || ok "zero3w: no second encoder: dvr_size hidden"
+check "zero3w: dvr settable, min_free for the system disk" "dvr = 1|dvr_min_free = 2000" \
+	"$(zf set dvr 1 > /dev/null; zf get dvr dvr_min_free | tr '\n' '|' | sed 's/|$//')"
+check "zero3w: dvr without /mnt/dvr: no-card" "no-card" "$(zf dvr status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+mkdir -p "$T/root/mnt/dvr"
+check "zero3w: dvr directory: stopped" "stopped" "$(zf dvr status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"
+r=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" dvr format --yes 2>&1) && bad "zero3w: dvr format ran" ||
+	case "$r" in *"system disk"*) ok "zero3w: dvr format refused (a directory)" ;; *) bad "zero3w: dvr format: $r" ;; esac
+r=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" preview on 2>&1) && bad "zero3w: preview on without video" ||
+	case "$r" in *"not running"*) ok "zero3w: preview on needs the video" ;; *) bad "zero3w: preview on: $r" ;; esac
+check "zero3w: preview on starts nothing" "" "$(cat "$T/init.log")"
+for c in "blackbox status" "iq status" "hotspot status" "pool status"; do
 	zf $c > /dev/null && bad "zero3w: '$c' runs" || ok "zero3w: '$c' refused"
 done
 r=$(zf set camera imx290)
@@ -598,7 +609,7 @@ echo 'stats: 60.0 fps, 3497 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | 
 check "zero3w: status reads rkcam stats" "60.0 3497" \
 	"$(zf status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["fps"], d["kbps"])')"
 check "zero3w: status names rkcam" 1 "$(zf status | grep -c '^rkcam:')"
-check "zero3w: status has no dvr line" 0 "$(zf status | grep -c '^dvr:')"
+check "zero3w: status has a dvr line" 1 "$(zf status | grep -c '^dvr:')"
 # a capability added to the profile brings its settings and command with it
 sed 's/^CAPS=.*/CAPS="osd dvr"/' "$HERE/boards/zero3w.conf" > "$T/caps.conf"
 zc() { FPV_BOARD_CONF=$T/caps.conf FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }

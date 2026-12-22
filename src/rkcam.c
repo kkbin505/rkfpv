@@ -28,6 +28,15 @@
  * times a second, every frame_tap_scale-th pixel: frametap.c, the same
  * writer and file as rkfpv, so the same readers work.
  *
+ * DVR (dvr = 1): the radio stream, recorded into dvr_dir (dvr_lavf.c:
+ * fragmented MP4 or TS through FFmpeg), with the same control loop as rkfpv
+ * (dvr_run.c): SIGUSR1 / SIGUSR2 start / stop, /tmp/dvr.status, arm /
+ * disarm from bblog (SIGRTMIN, +1) or the telemetry (dvr_trigger = arm).
+ * The ZERO 3W records into a directory of its root filesystem: fpv-air
+ * passes dvr_need_mount=0 and dvr_min_free keeps the system's room.
+ * Preview (preview_port, 127.0.0.1 only): the stream for the configurator's
+ * wired preview, as rkfpv (preview.c).
+ *
  * Exit codes: 3 = camera / stream stalled (restart the pipeline), 4 = rkaiq
  * did not start (IQ file?), 1 = other error.
  *
@@ -35,10 +44,13 @@
  *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms | exp 8.3 ms gain 2.1x
  */
 #include "config.h"
+#include "dvr.h"
+#include "dvr_run.h"
 #include "frametap.h"
 #include "isp.h"
 #include "osd_mpp.h"
 #include "osd_run.h"
+#include "preview.h"
 #include "rtp_h265.h"
 
 #include <dirent.h>
@@ -71,6 +83,10 @@
 static volatile sig_atomic_t stop, reload;
 static void on_stop(int s) { (void)s; stop = 1; }
 static void on_hup(int s) { (void)s; reload = 1; }
+/* fpv dvr start / stop, bblog's arm / disarm */
+static void on_dvr(int s) { dvr_run_signal(s); }
+
+extern const dvr_writer dvr_lavf;
 
 static int xioctl(int fd, unsigned long req, void *arg)
 {
@@ -213,6 +229,11 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sa.sa_handler = on_hup;
 	sigaction(SIGHUP, &sa, NULL);
+	sa.sa_handler = on_dvr;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGUSR2, &sa, NULL);
+	sigaction(SIGRTMIN, &sa, NULL);
+	sigaction(SIGRTMIN + 1, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
 
 	rtp_h265_t rtp;
@@ -290,8 +311,25 @@ int main(int argc, char **argv)
 	osd_t *osd = c.osd ? osd_mpp_create(ctx, mpi, w, h) : NULL;
 	if (c.osd && !osd)
 		fprintf(stderr, "rkcam: no OSD (the video runs without it)\n");
+	/* DVR: the radio stream; nothing allocated with dvr = 0 */
+	static dvr_run_t drun;
+	const char *dvr_off = "off";
+	dvr_t *dvr = NULL;
+	if (dvr_run_wanted(&c, &dvr_off)) {
+		dvr = dvr_run_make(&c, &dvr_lavf, w, h, fps, c.bitrate_kbps);
+		if (!dvr)
+			fprintf(stderr, "dvr: cannot start (out of memory?)\n");
+		else if (c.dvr_width > 0)
+			fprintf(stderr, "dvr: dvr_size %dx%d: no second encoder on this board, recording the radio stream\n",
+				c.dvr_width, c.dvr_height);
+	}
+	dvr_run_begin(&drun, &c, dvr, dvr_off);
+	preview_t pv;
+	preview_open(&pv, "127.0.0.1", c.preview_port);
+
 	static osd_run_t orun;          /* ~5 KB: not on the stack */
-	osd_run_open(&orun, osd != NULL, 0, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
+	/* the telemetry is also dvr_trigger = arm's arm source */
+	osd_run_open(&orun, osd != NULL, dvr && c.dvr_trigger, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
 	uint64_t osd_worst = 0;
 
 	/* frame tap: the CPU reads the Y plane of the same buffers */
@@ -378,7 +416,12 @@ int main(int argc, char **argv)
 				c.isp = nc.isp;
 			}
 			memcpy(c.osd_pos, nc.osd_pos, sizeof c.osd_pos);	/* next OSD redraw */
+			dvr_run_reload(&drun, &nc, orun.telem_fd >= 0);
 		}
+		dvr_run_poll(&drun, &orun, now_us());
+		preview_poll(&pv);
+		if (preview_take_idr_request(&pv) | dvr_want_idr(dvr))
+			mpi->control(ctx, MPP_ENC_SET_IDR_FRAME, NULL);
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		int r = poll(&p, 1, 2000);
 		if (r == 0) {
@@ -438,7 +481,12 @@ int main(int argc, char **argv)
 			xioctl(fd, VIDIOC_QBUF, &b);
 			size_t len = mpp_packet_get_length(pkt);
 			uint32_t ts = (uint32_t)(n * 90000ULL / fps);
-			rtp_h265_send(&rtp, mpp_packet_get_pos(pkt), len, ts, 1);
+			const uint8_t *data = mpp_packet_get_pos(pkt);
+			rtp_h265_send(&rtp, data, len, ts, 1);
+			preview_push(&pv, data, len, 1);
+			/* the capture time (CLOCK_MONOTONIC, as bblog's .sync expects) */
+			dvr_push(dvr, data, len, (uint64_t)b.timestamp.tv_sec * 1000000u +
+				 (uint64_t)b.timestamp.tv_usec, 1);
 			mpp_packet_deinit(&pkt);
 			bytes += len;
 			if (len > max_frame)
@@ -452,7 +500,9 @@ int main(int argc, char **argv)
 		osd_run_poll(&orun, now_us());
 		if (osd && osd_run_due(&orun, now_us())) {
 			osd_view_t v;
-			osd_run_view(&orun, &v, "", (unsigned long)n, now_us(), w, h, c.osd_pos);
+			char rec[16];
+			dvr_run_rec_label(&drun, rec, sizeof rec);
+			osd_run_view(&orun, &v, rec, (unsigned long)n, now_us(), w, h, c.osd_pos);
 			uint64_t d = osd_run_draw(osd, &v, now_us);
 			if (d > osd_worst) {
 				osd_worst = d;
@@ -472,11 +522,13 @@ int main(int argc, char **argv)
 			float ems, egain;
 			if (use_isp && !isp_exposure(&ems, &egain))
 				snprintf(ae, sizeof ae, " | exp %.1f ms gain %.1fx", ems, egain);
+			char ds[300];
+			dvr_run_state(&drun, ds, sizeof ds);
 			fprintf(stderr, "stats: %.1f fps, %.0f kbps, max frame %llu B, %.0f pkt/s, "
-				"send errors %llu | latency avg %.1f max %.1f ms%s\n",
+				"send errors %llu | latency avg %.1f max %.1f ms%s | preview %s | dvr %s\n",
 				frames / s, bytes * 8 / s / 1000, (unsigned long long)max_frame,
 				(rtp.pkts_sent - pkts0) / s, (unsigned long long)rtp.send_errors,
-				frames ? lat_sum / frames : 0, lat_max, ae);
+				frames ? lat_sum / frames : 0, lat_max, ae, pv.cfd >= 0 ? "on" : "off", ds);
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;
@@ -484,6 +536,11 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (dvr) {
+		dvr_destroy(dvr);       /* finishes the current file */
+		dvr_run_end(&drun);
+	}
+	preview_close(&pv);
 	xioctl(fd, VIDIOC_STREAMOFF, &type);
 	for (unsigned i = 0; i < rb.count; i++)
 		if (mbuf[i])

@@ -53,6 +53,7 @@ zero3w/mkpkg.sh [KDIR]     # -> build-z3w/rkfpv-zero3w.tar.gz
 What it needs:
 - **An aarch64 cross compiler** and **Rockchip MPP headers and library.** The default is an OpenIPC `sbc-groundstations` Buildroot output for `radxa_zero3`, set with `Z3W_OUT`.
 - **A Debian bookworm arm64 sysroot** (`Z3W_SYSROOT`). With a newer glibc, the binaries won't start on Radxa OS: they would need `GLIBC_2.38`.
+- **FFmpeg's libavformat, libavcodec and libavutil** (the DVR writes its files with them) in the sysroot: the headers from `libavformat-dev` (`usr/include/aarch64-linux-gnu/libav*`) and the `.so` files from the board (`adb pull /usr/lib/aarch64-linux-gnu/libavformat.so.59` and the same for `libavcodec.so.59`, `libavutil.so.57`, with `libavformat.so` links to them in `usr/lib/aarch64-linux-gnu/`). Radxa OS has them installed.
 - **Radxa OS's rkaiq** (`Z3W_RKAIQ`): `usr/include/rkaiq/` and `usr/lib/librkaiq.so` from the `camera-engine-rkaiq` package (6.8.0-rk3568). Copy them from a board (`adb pull /usr/include/rkaiq`, `adb pull /usr/lib/librkaiq.so`) or from the image (`debugfs -R "rdump /usr/include/rkaiq <dir>/usr/include"`).
 - **`KDIR`** (optional): the board kernel's headers. With it, the package also carries `imx462.ko`, the driver for both sensors.
 

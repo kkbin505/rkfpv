@@ -55,6 +55,7 @@
 
 #include "config.h"
 #include "dvr.h"
+#include "dvr_run.h"
 #include "isp.h"
 #include "osd.h"
 #include "osd_rgn.h"
@@ -76,25 +77,16 @@
 
 static volatile sig_atomic_t g_quit;
 static volatile sig_atomic_t g_reload;
-static volatile sig_atomic_t g_dvr_cmd;   /* 1 start, 2 stop */
-/* bblog's arm events: every arm bumps g_bb_arms; g_bb_state is the last
- * event (1 armed, 2 disarmed), so a disarm + arm (one log ending at the next
- * header) and an arm + disarm (a very short log) are both kept in order */
-static volatile sig_atomic_t g_bb_arms, g_bb_disarms, g_bb_state;
 
 extern const dvr_writer dvr_rkmuxer;
-#define DVR_STATUS "/tmp/dvr.status"
 #define ISP_STATUS "/tmp/isp.status"
 #define IQ_STOCK "/oem/usr/share/iqfiles"
-#define BBLOG_STATUS "/tmp/bblog.status"
 
 #define EXIT_STARTUP 1                  /* pipeline could not be set up */
 #define EXIT_STALL 3                    /* no frames: restart me */
 #define STALL_S 3                       /* no frame this long (s) once running ... */
 #define STALL_START_S 10                /* ... or before the first frame */
 #define STARTUP_ALARM_S 30              /* the whole setup (rkaiq can hang on a bad IQ) */
-#define TELEM_FRESH_MS 3000             /* telemetry older than this: unknown */
-#define ARM_GRACE_US 2000000            /* telemetry armed, bblog idle: wait for its log */
 
 static const char *g_pidfile;
 static int g_got_first;                 /* the first frame was encoded */
@@ -137,29 +129,6 @@ static int log_due(uint64_t *last, uint64_t now, uint64_t period_us)
 	return 1;
 }
 
-/* bblog's state (its status file, rewritten every second): 1 inside a log
- * (the FC is armed), 0 idle, -1 unknown (not running, stale, stopping) */
-static int bblog_state(void)
-{
-	struct stat st;
-	if (stat(BBLOG_STATUS, &st) || time(NULL) - st.st_mtime > 2)
-		return -1;
-	FILE *f = fopen(BBLOG_STATUS, "r");
-	if (!f)
-		return -1;
-	char s[24] = "";
-	int n = fscanf(f, "state=%23s", s);
-	fclose(f);
-	if (n != 1)
-		return -1;
-	if (!strcmp(s, "idle"))
-		return 0;
-	if (!strcmp(s, "logging") || !strcmp(s, "starting") || !strcmp(s, "not-saved") ||
-	    !strcmp(s, "headless"))
-		return 1;
-	return -1;
-}
-
 /* Where the stream loop is, for the SIGSEGV report below. */
 static volatile int g_stage;          /* 1 GetStream, 2 send, 3 Release */
 static volatile unsigned long g_nframes, g_last_len, g_last_off, g_last_cnt;
@@ -195,45 +164,8 @@ static void on_signal(int sig)
 {
 	if (sig == SIGHUP)
 		g_reload = 1;
-	else if (sig == SIGUSR1)
-		g_dvr_cmd = 1;
-	else if (sig == SIGUSR2)
-		g_dvr_cmd = 2;
-	else if (sig == SIGRTMIN) {
-		g_bb_arms++;
-		g_bb_state = 1;
-	} else if (sig == SIGRTMIN + 1) {
-		g_bb_disarms++;
-		g_bb_state = 2;
-	} else
+	else if (!dvr_run_signal(sig))
 		g_quit = 1;
-}
-
-/* only record onto the DVR partition itself: an unmounted /mnt/dvr is a
- * plain directory on the root filesystem, which recording would fill */
-static int is_mountpoint(const char *dir)
-{
-	char parent[160];
-	struct stat a, b;
-	snprintf(parent, sizeof parent, "%s/..", dir);
-	if (stat(dir, &a) || stat(parent, &b) || !S_ISDIR(a.st_mode))
-		return 0;
-	return a.st_dev != b.st_dev;
-}
-
-static void write_dvr_status(dvr_t *d, const char *why_off)
-{
-	char line[300];
-	if (d)
-		dvr_status(d, line, sizeof line);
-	else
-		snprintf(line, sizeof line, "state=%s", why_off);
-	FILE *f = fopen(DVR_STATUS ".tmp", "w");
-	if (!f)
-		return;
-	fprintf(f, "%s\n", line);
-	fclose(f);
-	rename(DVR_STATUS ".tmp", DVR_STATUS);
 }
 
 /* ---- IQ file with fallback ----------------------------------------------
@@ -668,20 +600,6 @@ static void *tap_thread(void *arg)
 
 /* ---- main -------------------------------------------------------------- */
 
-static dvr_t *make_dvr(const rkfpv_config_t *cfg, const enc_params_t *rec)
-{
-	dvr_config dc;
-	memset(&dc, 0, sizeof dc);
-	snprintf(dc.dir, sizeof dc.dir, "%s", cfg->dvr_dir);
-	dc.segment_s = cfg->dvr_segment;
-	dc.min_free_mb = cfg->dvr_min_free;
-	dc.overwrite = cfg->dvr_overwrite;
-	dc.ts = cfg->dvr_ts;
-	dc.ring_bytes = (size_t)cfg->dvr_buffer_kb * 1024;
-	dc.stream = (dvr_stream_info){ rec->width, rec->height, rec->fps, rec->bitrate_kbps, cfg->dvr_ts };
-	return dvr_create(&dc, &dvr_rkmuxer, 1);
-}
-
 static void usage(const char *p)
 {
 	fprintf(stderr,
@@ -793,10 +711,11 @@ int main(int argc, char **argv)
 	int tap_started = 0;
 	dvr_t *dvr = NULL;
 	const char *dvr_off = "off";
+	static dvr_run_t drun;
 	/* dvr = 0: no DVR at all, nothing allocated (no second encoder, no
 	 * ring buffer, no muxer). Memory on the 64 MB board is too tight to
 	 * keep it around "just in case". */
-	int dvr_card = cfg.dvr ? is_mountpoint(cfg.dvr_dir) : 0;
+	int dvr_card = dvr_run_wanted(&cfg, &dvr_off);
 	enc_params_t lp = link_params(&cfg), dp = dvr_params(&cfg);
 	MPP_CHN_S src = { .enModId = RK_ID_VI, .s32DevId = VI_DEV, .s32ChnId = cfg.vi_chn };
 	MPP_CHN_S dst = { .enModId = RK_ID_VENC, .s32DevId = 0, .s32ChnId = VENC_CHN };
@@ -873,14 +792,9 @@ int main(int argc, char **argv)
 	if (!st.pstPack)
 		goto out;
 
-	if (!cfg.dvr) {
-		dvr_off = "disabled";
-		fprintf(stderr, "dvr: disabled (dvr = 0)\n");
-	} else if (!dvr_card) {
-		dvr_off = "no-card";
-		fprintf(stderr, "dvr: %s is not a mounted partition, recording disabled\n", cfg.dvr_dir);
-	} else {
-		dvr = make_dvr(&cfg, dual ? &dp : &lp);
+	if (dvr_card) {
+		const enc_params_t *rp = dual ? &dp : &lp;
+		dvr = dvr_run_make(&cfg, &dvr_rkmuxer, rp->width, rp->height, rp->fps, rp->bitrate_kbps);
 		if (dual && dvr) {
 			cap.dvr = dvr;
 			cap.max_len = (size_t)dp.width * dp.height * 2;
@@ -902,26 +816,12 @@ int main(int argc, char **argv)
 			RK_MPI_VENC_DestroyChn(DVR_VENC);
 			RK_MPI_VI_DisableChn(VI_PIPE, DVR_VI_CHN);
 			dvr_bound = dvr_venc_up = dvr_vi_up = dual = 0;
-			dvr = make_dvr(&cfg, &lp);
+			dvr = dvr_run_make(&cfg, &dvr_rkmuxer, lp.width, lp.height, lp.fps, lp.bitrate_kbps);
 		}
 		if (!dvr)
 			fprintf(stderr, "dvr: cannot start (out of memory?)\n");
-		else if (cfg.dvr_idle)
-			fprintf(stderr, "dvr: board on a PC: not recording (dvr_usb = 0), 'fpv dvr start' records\n");
-		else if (!cfg.dvr_trigger)
-			dvr_start(dvr);
-		else
-			fprintf(stderr, "dvr: dvr_trigger = arm, waiting for the flight controller to arm\n");
 	}
-	write_dvr_status(dvr, dvr_off);
-	uint64_t t_dvr_status = now_us();
-	unsigned dvr_opened = 0;
-	int armed = 0;                  /* the FC, as far as we know */
-	uint64_t dvr_stop_at = 0;       /* dvr_trigger = arm: stop then, after disarm */
-	/* from 0: an arm bblog sent while we were starting is not lost */
-	sig_atomic_t bb_arms_seen = 0, bb_disarms_seen = 0;
-	int bbst = -1, bb_in_log_polls = 0, bb_idle_polls = 0, arm_polls = 0;
-	uint64_t t_arm_poll = 0, tel_armed_since = 0;
+	dvr_run_begin(&drun, &cfg, dvr, dvr_off);
 
 	if (cfg.frame_tap) {
 		tap.chn = link_vi;
@@ -1008,116 +908,14 @@ int main(int argc, char **argv)
 				cfg.gop = n.gop;
 				cfg.stat_time = n.stat_time;
 				memcpy(cfg.osd_pos, n.osd_pos, sizeof cfg.osd_pos);   /* next OSD redraw */
-				dvr_reconfig(dvr, n.dvr_segment, n.dvr_min_free, n.dvr_overwrite, n.dvr_ts);
-				if (dvr && n.dvr_trigger != cfg.dvr_trigger) {
-					/* always -> arm: record only while armed from now on */
-					if (n.dvr_trigger && !armed)
-						dvr_stop(dvr);
-					else if (!n.dvr_trigger && !dvr_recording(dvr) && !cfg.dvr_idle)
-						dvr_start(dvr);
-					dvr_stop_at = 0;
-				}
-				if (n.dvr_trigger && orun.telem_fd < 0)
-					fprintf(stderr, "reload: dvr_trigger = arm from telemetry needs a restart\n");
+				dvr_run_reload(&drun, &n, orun.telem_fd >= 0);
 				cfg.dvr_trigger = n.dvr_trigger;
 				cfg.dvr_arm_tail = n.dvr_arm_tail;
 				cfg.blackbox = n.blackbox;
 			}
 		}
-		/* arm / disarm: bblog's signals and status, or telemetry */
-		int ev = 0;                     /* 1 arm, 2 disarm */
-		const char *why = "";
-		uint64_t now = now_us();
-		int tel = -1;                   /* telemetry armed flag, -1 none / stale */
-		if (orun.telem_fd >= 0 && orun.telem.have_hb && now / 1000 - orun.telem.last_ms < TELEM_FRESH_MS)
-			tel = orun.telem.armed;
-		if (tel != 1 || armed)
-			tel_armed_since = 0;
-		else if (!tel_armed_since)
-			tel_armed_since = now;
-		if (cfg.blackbox && now - t_arm_poll >= 1000000u) {
-			t_arm_poll = now;
-			bbst = bblog_state();
-			bb_in_log_polls = bbst == 1 && !armed ? bb_in_log_polls + 1 : 0;
-			bb_idle_polls = bbst != 1 && armed ? bb_idle_polls + 1 : 0;
-			arm_polls++;
-		}
-		if (g_bb_arms != bb_arms_seen) {
-			bb_arms_seen = g_bb_arms;
-			ev = 1;
-			why = "blackbox log started";
-		} else if (g_bb_disarms != bb_disarms_seen) {
-			bb_disarms_seen = g_bb_disarms;
-			/* a log that ended at the next header (disarm + arm) is no disarm;
-			 * nor is a log end while the telemetry still says armed */
-			if (g_bb_state == 2 && armed && tel != 1) {
-				ev = 2;
-				why = "blackbox log ended";
-			}
-		} else if (cfg.blackbox) {
-			if (!armed && bbst == 1 && bb_in_log_polls >= (arm_polls == 1 ? 1 : 2)) {
-				/* rkfpv (re)started in the middle of a log: the arm signal
-				 * came before us. Twice in a row (once at the start): a
-				 * log just starting has signalled us already. */
-				ev = 1;
-				why = "bblog is in a log";
-			} else if (!armed && cfg.dvr_trigger && tel == 1 && bbst != 1 &&
-				   (bbst < 0 || now - tel_armed_since >= ARM_GRACE_US)) {
-				ev = 1;
-				why = bbst < 0 ? "telemetry (bblog not running)" : "telemetry (no blackbox log)";
-			} else if (armed && bbst != 1 && tel != 1 &&
-				   ((bbst == 0 && bb_idle_polls >= 2) || (bbst < 0 && tel == 0))) {
-				/* unknown (bblog gone, no telemetry): stay armed, record */
-				ev = 2;
-				why = bbst == 0 ? "bblog idle" : "telemetry (bblog not running)";
-			}
-		} else if (cfg.dvr_trigger && orun.telem_fd >= 0 && orun.telem.armed != armed) {
-			ev = orun.telem.armed ? 1 : 2;
-			why = "telemetry";
-		}
-		if (ev == 1) {
-			armed = 1;
-			dvr_stop_at = 0;
-			bb_in_log_polls = 0;
-			if (dvr) {
-				/* on a PC (dvr_idle) an arm splits a recording started by
-				 * hand, but does not start one */
-				dvr_arm(dvr, cfg.dvr_trigger && !cfg.dvr_idle);
-				fprintf(stderr, "dvr: armed (%s): %s\n", why, dvr_recording(dvr) ?
-					"new file from the next keyframe" : "DVR stopped, nothing recorded");
-			}
-		} else if (ev == 2) {
-			armed = 0;
-			bb_idle_polls = 0;
-			dvr_disarm(dvr);
-			if (dvr && cfg.dvr_trigger && dvr_recording(dvr)) {
-				dvr_stop_at = now_us() + (uint64_t)cfg.dvr_arm_tail * 1000000u;
-				if (!dvr_stop_at)
-					dvr_stop_at = 1;
-				fprintf(stderr, "dvr: disarmed (%s): recording stops in %d s\n", why, cfg.dvr_arm_tail);
-			} else if (dvr)
-				fprintf(stderr, "dvr: disarmed (%s)\n", why);
-		}
-		if (dvr_stop_at && now_us() >= dvr_stop_at) {
-			dvr_stop_at = 0;
-			if (!armed)
-				dvr_stop(dvr);
-		}
-		/* a new file: tell bblog its name and first frame at once */
-		if (dvr && dvr_files_opened(dvr) != dvr_opened) {
-			dvr_opened = dvr_files_opened(dvr);
-			write_dvr_status(dvr, dvr_off);
-		}
-		if (g_dvr_cmd) {
-			int c = g_dvr_cmd;
-			g_dvr_cmd = 0;
-			if (!dvr)
-				fprintf(stderr, "dvr: %s requested, but DVR is %s\n", c == 1 ? "start" : "stop", dvr_off);
-			else if (c == 1)
-				dvr_start(dvr);
-			else
-				dvr_stop(dvr);
-		}
+		/* arm / disarm, fpv dvr start / stop, the status file */
+		dvr_run_poll(&drun, &orun, now_us());
 
 		preview_poll(&pv);
 		if (preview_take_idr_request(&pv))
@@ -1196,10 +994,6 @@ int main(int argc, char **argv)
 
 		if (!dual && dvr_want_idr(dvr))
 			RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
-		if (now_us() - t_dvr_status >= 1000000u) {
-			write_dvr_status(dvr, dvr_off);
-			t_dvr_status = now_us();
-		}
 
 		if (!g_got_first) {
 			g_got_first = 1;
@@ -1216,14 +1010,8 @@ int main(int argc, char **argv)
 
 		osd_run_poll(&orun, now_us());
 		if ((osd_link || osd_dvr) && osd_run_due(&orun, now_us())) {
-			char ds[300] = "", rec[16] = "";
-			if (dvr) {
-				dvr_status(dvr, ds, sizeof ds);
-				if (strstr(ds, "state=recording"))
-					snprintf(rec, sizeof rec, "REC");
-				else if (strstr(ds, "state=full"))
-					snprintf(rec, sizeof rec, "CARD FULL");
-			}
+			char rec[16];
+			dvr_run_rec_label(&drun, rec, sizeof rec);
 			osd_view_t v;
 			osd_run_view(&orun, &v, rec, g_nframes, now_us(), cfg.width, cfg.height, cfg.osd_pos);
 			uint64_t d1 = osd_run_draw(osd_link, &v, now_us);
@@ -1248,10 +1036,7 @@ int main(int argc, char **argv)
 			if (isp_up && !isp_exposure(&exp_ms, &gain))
 				snprintf(ae, sizeof(ae), ", exp %.1f ms, gain %.1fx", exp_ms, gain);
 			char ds[300];
-			if (dvr)
-				dvr_status(dvr, ds, sizeof ds);
-			else
-				snprintf(ds, sizeof ds, "state=%s", dvr_off);
+			dvr_run_state(&drun, ds, sizeof ds);
 			char dr[64] = "";
 			if (dual) {
 				unsigned long long df = g_dvr_frames, db = g_dvr_bytes;
@@ -1307,7 +1092,7 @@ out:
 	if (dvr) {
 		fprintf(stderr, "rkfpv: dvr close\n");
 		dvr_destroy(dvr);       /* finishes the current file */
-		write_dvr_status(NULL, "off");
+		dvr_run_end(&drun);
 	}
 	if (bound) {
 		fprintf(stderr, "rkfpv: unbind\n");

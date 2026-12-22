@@ -96,6 +96,9 @@ video_run() {
 	[ -e "$ISP_FALLBACK" ] || systemctl stop rkaiq_3A 2>/dev/null
 	cam_attach
 	sensor_mode || exit 3
+	# DVR: a directory on the system disk (boards/zero3w.conf DVR_STORAGE=dir),
+	# not a partition of its own; dvr_min_free keeps the system's room
+	mkdir -p "$R/mnt/dvr"
 	log "video: $(val video_mode) ($(val size) at $(val fps) fps), $(val rc) $(val bitrate) kbit/s"
 	if [ -e "$ISP_FALLBACK" ]; then
 		# rkaiq_3A_server reads the sensor format when it starts
@@ -103,11 +106,11 @@ video_run() {
 		sleep 2
 		sensor_flip
 		log "video: ISP in rkaiq_3A_server (fallback until reboot), no isp_* controls"
-		exec "$RKCAM" -n -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+		exec "$RKCAM" -n -c "$CONF" -s dvr_need_mount=0 2>> "$LOGDIR/rkfpv.log"
 	fi
 	# not exec: rkcam's exit code decides the fallback. systemd stops the
 	# whole unit (both processes); `fpv set` signals rkcam by name
-	"$RKCAM" -c "$CONF" 2>> "$LOGDIR/rkfpv.log"
+	"$RKCAM" -c "$CONF" -s dvr_need_mount=0 2>> "$LOGDIR/rkfpv.log"
 	rc=$?
 	if [ $rc = 4 ]; then
 		touch "$ISP_FALLBACK"

@@ -29,11 +29,13 @@ Everything else is shared: `files/fpv`, `files/wfb.sh`, the web configurator, `f
 | `SENSOR_RULES` | cross-checks of sensor / size / fps: `sc3336` or `none` |
 | `USE_SUDO` | 1: `fpv` re-runs itself through `sudo -n` (adb shell user is not root) |
 | `BOARD_ROWS` | table rows that replace a row (same key) or add one (e.g. `camera`) |
+| `DVR_STORAGE` | `part`: recordings on a partition or card of their own (`fpv dvr format`); `dir`: a directory on the system disk (ZERO 3W), nothing to format |
+| `PREVIEW_ALWAYS` | 1: the video program serves the wired preview whenever it runs; `preview on/off` start nothing |
 
 Without a profile, `fpv` uses the Luckfox values. When code needs a new board fact, add a profile variable with the Luckfox value as default, not an `if board = ...`.
 
 ### 2. Settings and commands declare the capability they need
-The parameter table's last column names a capability: `osd`, `dvr`, `blackbox`, `frame_tap`, `isp`, `iq`, `hotspot`, `telemetry`, `remote`, `pool`, `venc_adv`, `preview`. An empty column means every board.
+The parameter table's last column names a capability: `osd`, `dvr`, `blackbox`, `frame_tap`, `isp`, `iq`, `hotspot`, `telemetry`, `remote`, `pool`, `venc_adv`, `preview`, `dvr_enc` (the recording's own encoder: `dvr_size` and its settings). An empty column means every board.
 
 - A row exists on a board only when the board's `CAPS` lists its capability. Hidden rows are gone from `get`, `set` and `schema`, so the configurator drops them by itself.
 - The commands `dvr`, `blackbox`, `iq`, `hotspot`, `preview` and `pool` are refused without their capability, before they touch anything. (`dvr format` must never run its device probing on a board whose storage it doesn't know.)
@@ -49,11 +51,11 @@ The parameter table's last column names a capability: `osd`, `dvr`, `blackbox`, 
 | `isp.c` ISP controls (rkaiq uapi2) | SDK rkaiq (ISP3.2) | Radxa OS rkaiq 6.8 (ISP2.1) |
 | `osd.c` drawing, `osd_layout.c` what goes where, `osd_run.c` telemetry / shapes / redraw timing, `osd_ext.c`, `telem.c` | `osd_rgn.c`: rockit region, 2 bits per pixel | `osd_mpp.c`: MPP encoder OSD, 8-bit palette |
 | `frametap.c` frame tap writer (`/dev/shm/rkfpv-frame`) | its own thread pulls a VI frame | the capture buffer's Y plane, before encoding |
-| | DVR, preview (Luckfox only so far) | |
+| `dvr.c` recording (ring, segments, card space), `dvr_run.c` its control loop (start / stop signals, status file, arm / disarm), `preview.c` wired preview | `dvr_rkmuxer.c`: librkmuxer; a second encoder on the ISP main path (`dvr_size`) | `dvr_lavf.c`: FFmpeg's libavformat; records the radio stream |
 
 - **A backend only supplies the chip calls.** For the OSD that is an `osd_backend_t`: give a canvas (`begin`), show it (`commit`). Everything drawn is the same on every board; `test/test_osd` checks that the 8-bit canvas gives the same picture as the 2-bit one, pixel for pixel.
 - **Where an ISP generation has its own API** (DRC v12 / v10), the shared code uses the one that answers at start, never `#ifdef BOARD`.
-- **New video features are written in shared files**, added to `VIDEO_SHARED`, and need at most a small backend hook. DVR (container writing from encoded frames) and preview are next: they are still `rkfpv`-only and have to move into shared files before the ZERO 3W gets them.
+- **New video features are written in shared files**, added to `VIDEO_SHARED`, and need at most a small backend hook. The DVR shows the pattern: the backend makes the `dvr_t` with its container writer (`dvr_writer`), pushes encoded frames and requests an IDR when `dvr_want_idr()` asks; everything else is `dvr_run.c`.
 
 ### 4. Service logic in portable shell; init systems only call it
 - Scripts are POSIX `sh` and run under busybox `ash` and `dash`. No bashisms.
