@@ -16,7 +16,9 @@
  * the isp_* controls live; the rest needs a restart.
  *
  * The ISP: rkaiq runs inside rkcam (src/isp.c, the same code as rkfpv on the
- * Luckfox boards), with the IQ files in -i (default /etc/iqfiles), so
+ * Luckfox boards), with the stock IQ files in -i (default /etc/iqfiles) or
+ * iq_dir's custom copy (fpv iq, /userdata/iq) with rkfpv's fallback to the
+ * stock files (iq.c, /tmp/isp.status), so
  * rkaiq_3A_server must not run. It starts before the stream and also sets
  * mirror / flip. -n: no rkaiq here (rkaiq_3A_server runs it; no isp_*
  * controls), the fallback fpv-air uses after exit code 4.
@@ -48,6 +50,7 @@
 #include "dvr.h"
 #include "dvr_run.h"
 #include "frametap.h"
+#include "iq.h"
 #include "isp.h"
 #include "osd_mpp.h"
 #include "osd_run.h"
@@ -267,7 +270,10 @@ int main(int argc, char **argv)
 	/* rkaiq before the stream starts (it prepares the ISP for the sensor
 	 * mode); mirror / flip through rkaiq, which also fixes the Bayer order */
 	if (use_isp) {
-		int r = isp_start(iq_dir, fps, c.mirror, c.flip, c.sensor_w, c.sensor_h);
+		/* iq_dir: the stock files (or the Luckfox path of a shared
+		 * default) or the custom copy */
+		const char *dir = c.iq_dir[0] && strcmp(c.iq_dir, "/oem/usr/share/iqfiles") ? c.iq_dir : iq_dir;
+		int r = iq_start(dir, iq_dir, fps, c.mirror, c.flip, c.sensor_w, c.sensor_h);
 		if (r) {
 			fprintf(stderr, "rkcam: rkaiq did not start (%s)\n",
 				r == ISP_ERR_SENSOR ? "no sensor" : "IQ file in the IQ dir?");
@@ -412,6 +418,7 @@ int main(int argc, char **argv)
 		c.bitrate_kbps, c.gop, c.pt, c.dst_ip, c.dst_port, rb.count);
 
 	uint64_t n = 0, frames = 0, bytes = 0, max_frame = 0, pkts0 = 0;
+	int got_first = 0;
 	double t0 = now_ms(), lat_sum = 0, lat_max = 0;
 	int idle = 0, rc = 0;
 	while (!stop) {
@@ -516,6 +523,10 @@ int main(int argc, char **argv)
 			if (len > max_frame)
 				max_frame = len;
 			frames++;
+			if (!got_first) {
+				got_first = 1;
+				iq_first_frame();      /* the custom IQ got the video running */
+			}
 		} else {
 			xioctl(fd, VIDIOC_QBUF, &b);
 		}
@@ -565,6 +576,8 @@ int main(int argc, char **argv)
 		dvr_run_end(&drun);
 	}
 	preview_close(&pv);
+	if (!got_first && stop && rc == 0)
+		iq_stopped_early();
 	xioctl(fd, VIDIOC_STREAMOFF, &type);
 	for (unsigned i = 0; i < rb.count; i++)
 		if (mbuf[i])

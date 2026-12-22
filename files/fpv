@@ -66,6 +66,8 @@ BB_DEV=/dev/ttyS4
 #   DVR_STORAGE  part: recordings on a partition / card of their own,
 #                mounted on DVR_DIR (fpv dvr format makes it); dir: DVR_DIR
 #                is a directory on the system disk, nothing to format
+#   IQ_STOCK     the stock IQ files (read only); IQ_FILES: which of them
+#                fpv iq copy-stock copies (the board's sensors, not every file)
 #   PREVIEW_ALWAYS 1: the video program always serves the wired preview
 #                (it runs as a service in every mode), preview on/off do nothing
 VIDEO_PROC=rkfpv
@@ -77,6 +79,7 @@ USE_SUDO=0
 BOARD_ROWS=
 DVR_STORAGE=part
 PREVIEW_ALWAYS=0
+IQ_FILES="*.json"
 BOARD_CONF=${FPV_BOARD_CONF:-$R/etc/fpv/board.conf}
 HAVE_PROFILE=0
 [ -f "$BOARD_CONF" ] && { . "$BOARD_CONF"; HAVE_PROFILE=1; }
@@ -1283,7 +1286,7 @@ iq_cmd() {
 	copy-stock)
 		mkdir -p "$IQ_CUSTOM" || die "cannot create $IQ_CUSTOM"
 		n=0
-		for f in "$IQ_STOCK"/*.json; do
+		for f in $(cd "$IQ_STOCK" 2>/dev/null && ls $IQ_FILES 2>/dev/null | sed "s|^|$IQ_STOCK/|"); do
 			[ -f "$f" ] || continue
 			b=${f##*/}
 			[ -e "$IQ_CUSTOM/$b" ] && continue       # never overwrite an edited file

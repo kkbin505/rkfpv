@@ -57,6 +57,7 @@
 #include "dvr.h"
 #include "dvr_run.h"
 #include "isp.h"
+#include "iq.h"
 #include "osd.h"
 #include "osd_rgn.h"
 #include "frametap.h"
@@ -79,7 +80,6 @@ static volatile sig_atomic_t g_quit;
 static volatile sig_atomic_t g_reload;
 
 extern const dvr_writer dvr_rkmuxer;
-#define ISP_STATUS "/tmp/isp.status"
 #define IQ_STOCK "/oem/usr/share/iqfiles"
 
 #define EXIT_STARTUP 1                  /* pipeline could not be set up */
@@ -168,100 +168,7 @@ static void on_signal(int sig)
 		g_quit = 1;
 }
 
-/* ---- IQ file with fallback ----------------------------------------------
- * A custom IQ directory (e.g. /userdata/iq) must never cost the video:
- *  - rkaiq fails to start with it -> start again with the stock IQ;
- *  - it crashed or hung rkfpv twice in a row (<dir>/.tries, cleared at the
- *    first encoded frame) -> use the stock IQ for this start. */
-static char g_iq_used[160], g_iq_note[96];
-static int g_iq_fallback;
-/* this start counted in <dir>/.tries; the count before it, restored when the
- * start ends for a reason that is not the IQ file's (stopped before the
- * first frame, no sensor) */
-static int g_iq_counted, g_iq_tries_prev;
-
-static void iq_tries_path(const char *dir, char *out, size_t n)
-{
-	snprintf(out, n, "%s/.tries", dir);
-}
-
-static int iq_tries_read(const char *dir)
-{
-	char p[200];
-	int n = 0;
-	iq_tries_path(dir, p, sizeof p);
-	FILE *f = fopen(p, "r");
-	if (f) {
-		if (fscanf(f, "%d", &n) != 1)
-			n = 0;
-		fclose(f);
-	}
-	return n;
-}
-
-static void iq_tries_write(const char *dir, int n)
-{
-	char p[200];
-	iq_tries_path(dir, p, sizeof p);
-	if (n <= 0) {
-		unlink(p);
-		return;
-	}
-	FILE *f = fopen(p, "w");
-	if (f) {
-		fprintf(f, "%d\n", n);
-		fflush(f);
-		fsync(fileno(f));
-		fclose(f);
-	}
-}
-
-static void write_isp_status(const char *configured)
-{
-	FILE *f = fopen(ISP_STATUS ".tmp", "w");
-	if (!f)
-		return;
-	fprintf(f, "sensor=%s\niq_dir=%s\nconfigured=%s\nfallback=%d\nnote=%s\n",
-		isp_sensor_name(), g_iq_used, configured, g_iq_fallback, g_iq_note);
-	fclose(f);
-	rename(ISP_STATUS ".tmp", ISP_STATUS);
-}
-
-static int isp_start_safe(const rkfpv_config_t *c)
-{
-	int custom = strcmp(c->iq_dir, IQ_STOCK) != 0;
-	snprintf(g_iq_used, sizeof g_iq_used, "%s", c->iq_dir);
-	if (custom) {
-		int tries = iq_tries_read(c->iq_dir);
-		if (tries >= 2) {
-			fprintf(stderr, "iq: custom IQ in %s failed %d starts in a row, using stock\n",
-				c->iq_dir, tries);
-			snprintf(g_iq_note, sizeof g_iq_note, "custom IQ failed %d starts in a row", tries);
-			g_iq_fallback = 1;
-			snprintf(g_iq_used, sizeof g_iq_used, "%s", IQ_STOCK);
-		} else {
-			iq_tries_write(c->iq_dir, tries + 1);
-			g_iq_counted = 1;
-			g_iq_tries_prev = tries;
-		}
-	}
-	int r = isp_start(g_iq_used, c->fps, c->mirror, c->flip, c->sensor_w, c->sensor_h);
-	if (r == 0)
-		return 0;
-	if (r == ISP_ERR_SENSOR) {      /* no camera: not the IQ file */
-		if (g_iq_counted)
-			iq_tries_write(c->iq_dir, g_iq_tries_prev);
-		g_iq_counted = 0;
-		return -1;
-	}
-	if (!custom || g_iq_fallback)
-		return -1;
-	fprintf(stderr, "iq: custom failed, using stock\n");
-	snprintf(g_iq_note, sizeof g_iq_note, "rkaiq could not start with the custom IQ");
-	g_iq_fallback = 1;
-	snprintf(g_iq_used, sizeof g_iq_used, "%s", IQ_STOCK);
-	return isp_start(g_iq_used, c->fps, c->mirror, c->flip, c->sensor_w, c->sensor_h);
-}
+/* IQ file with fallback: iq.c (shared with rkcam) */
 
 static uint64_t now_us(void)
 {
@@ -723,8 +630,8 @@ int main(int argc, char **argv)
 	MPP_CHN_S ddst = { .enModId = RK_ID_VENC, .s32DevId = 0, .s32ChnId = DVR_VENC };
 
 	if (cfg.iq_dir[0]) {
-		int isp_rc = isp_start_safe(&cfg);
-		write_isp_status(cfg.iq_dir);
+		int isp_rc = iq_start(cfg.iq_dir, IQ_STOCK, cfg.fps, cfg.mirror, cfg.flip,
+				      cfg.sensor_w, cfg.sensor_h);
 		if (isp_rc)
 			goto out;
 		isp_up = 1;
@@ -998,8 +905,7 @@ int main(int argc, char **argv)
 		if (!g_got_first) {
 			g_got_first = 1;
 			/* the custom IQ got the pipeline running: not a bad file */
-			if (!g_iq_fallback && strcmp(cfg.iq_dir, IQ_STOCK))
-				iq_tries_write(cfg.iq_dir, 0);
+			iq_first_frame();
 			/* the frames' timestamps are CLOCK_MONOTONIC (bblog's .sync
 			 * relies on it): this should be a few tens of ms */
 			fprintf(stderr, "rkfpv: first frame after %llu ms (%llu B), camera timestamp %lld ms old\n",
@@ -1073,10 +979,8 @@ out:
 	remove_pidfile();
 	/* stopped before the first frame (not a crash, not a hang): this start
 	 * says nothing about the custom IQ file */
-	if (g_iq_counted && !g_got_first && g_quit && !stalled) {
-		iq_tries_write(cfg.iq_dir, g_iq_tries_prev);
-		g_iq_counted = 0;
-	}
+	if (!g_got_first && g_quit && !stalled)
+		iq_stopped_early();
 	/* each step is logged so a crash during teardown shows where it was */
 	osd_run_close(&orun);
 	osd_destroy(osd_link);

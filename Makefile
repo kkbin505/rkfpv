@@ -41,7 +41,7 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 # for the ZERO 3W): config, RTP, ISP (rkaiq), OSD drawing / layout / loop,
 # telemetry. A video feature written here reaches both (docs/porting.md).
 VIDEO_SHARED := src/config.c src/rtp_h265.c src/isp.c src/osd.c src/osd_run.c src/osd_ext.c \
-		src/osd_layout.c src/telem.c src/frametap.c src/dvr.c src/dvr_run.c src/preview.c
+		src/osd_layout.c src/telem.c src/frametap.c src/dvr.c src/dvr_run.c src/preview.c src/iq.c
 # rkfpv = the Luckfox backend (rockit: VI, VENC, RGN) + Luckfox-only features
 SRCS     := src/main.c src/osd_rgn.c src/dvr_rkmuxer.c $(VIDEO_SHARED)
 OBJS     := $(SRCS:src/%.c=build/%.o)

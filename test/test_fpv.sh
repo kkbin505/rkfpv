@@ -568,7 +568,7 @@ cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format camera" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze iq_dir osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format camera" "$zkeys"
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
@@ -594,7 +594,14 @@ r=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" dvr format --yes 2>&1) && bad "
 r=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" preview on 2>&1) && bad "zero3w: preview on without video" ||
 	case "$r" in *"not running"*) ok "zero3w: preview on needs the video" ;; *) bad "zero3w: preview on: $r" ;; esac
 check "zero3w: preview on starts nothing" "" "$(cat "$T/init.log")"
-for c in "blackbox status" "iq status" "hotspot status" "pool status"; do
+check "zero3w: iq_dir default = Radxa OS stock" "iq_dir = /etc/iqfiles" "$(zf get iq_dir)"
+mkdir -p "$T/root/etc/iqfiles"
+for f in imx462_WS-IMX462-A_default.json imx290_x.json ov5647_OKDO-5MP_default.json gc2053_default_JX8006.json; do echo '{}' > "$T/root/etc/iqfiles/$f"; done
+zf iq copy-stock > /dev/null
+check "zero3w: iq copy-stock copies only this board's cameras" "imx290_x.json imx462_WS-IMX462-A_default.json" "$(ls "$T/root/userdata/iq" | grep json | tr '\n' ' ' | sed 's/ $//')"
+zf set iq_dir /userdata/iq > /dev/null && ok "zero3w: iq_dir custom settable" || bad "zero3w: iq_dir /userdata/iq refused"
+zf set iq_dir /oem/usr/share/iqfiles > /dev/null && bad "zero3w: Luckfox IQ path accepted" || ok "zero3w: Luckfox IQ path refused"
+for c in "blackbox status" "hotspot status" "pool status"; do
 	zf $c > /dev/null && bad "zero3w: '$c' runs" || ok "zero3w: '$c' refused"
 done
 r=$(zf set camera imx290)
