@@ -177,6 +177,28 @@ static int sensor_set_size(int w, int h, int *got_w, int *got_h)
 	return -1;
 }
 
+/* rk_aiq_uapi2_setColorSpace() numbers */
+#define CSPACE_BT709_FULL 2
+
+static const char *cspace_name(int c)
+{
+	static const char *const n[] = { "BT.601 full", "BT.601 limited", "BT.709 full", "BT.709 limited" };
+	return c >= 0 && c < 4 ? n[c] : "other";
+}
+
+/* The encoder tags the stream BT.709 full range, but the IQ files' RGB->YUV
+ * matrix (csm) is BT.601: players decoded with the wrong matrix (greys right,
+ * red towards orange, green too dark). Make the picture match the tag. */
+static void set_color_space(void)
+{
+	int before = -1, after = -1;
+	rk_aiq_uapi2_getColorSpace(g_ctx, &before);
+	XCamReturn r = rk_aiq_uapi2_setColorSpace(g_ctx, CSPACE_BT709_FULL);
+	rk_aiq_uapi2_getColorSpace(g_ctx, &after);
+	fprintf(stderr, "isp: color space %s (%d) -> %s (%d)%s\n", cspace_name(before), before,
+		cspace_name(after), after, r == XCAM_RETURN_NO_ERROR ? "" : " FAILED");
+}
+
 int isp_start(const char *iq_dir, int fps, int mirror, int flip,
 	      int sensor_w, int sensor_h)
 {
@@ -234,6 +256,7 @@ int isp_start(const char *iq_dir, int fps, int mirror, int flip,
 	if (mirror || flip)
 		rk_aiq_uapi2_setMirrorFlip(g_ctx, mirror, flip, 4);
 
+	set_color_space();
 	read_baseline();
 	g_have_applied = 0;
 	return 0;
