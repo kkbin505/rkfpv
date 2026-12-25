@@ -35,6 +35,13 @@ brighter (top of the picture 52 instead of 43) until the video restarted.
 At start rkfpv logs the IQ file's values (`isp: IQ AE evbias ...`,
 `isp: IQ DRC ...`), including which DRC API the ISP answered.
 
+## Color space
+
+The stream is tagged BT.709, full range. The stock IQ file converts RGB to YUV
+with the BT.601 matrix, so rkfpv sets BT.709 full range at every start,
+whatever the IQ file's `csm` block says. The log has the value before and
+after (`isp: color space ... -> ...`); after must be `BT.709 full (2)`.
+
 ## Outdoor test
 
 Same place and route for every clip, DVR on, sky and shaded ground in the
