@@ -4,14 +4,9 @@ English | [中文](README.zh.md)
 
 Open-source HD digital FPV for Rockchip RV1103 / RV1106 boards (Luckfox Pico Mini, Pico Pro). rkfpv replaces OpenIPC's closed-source `majestic` streamer with its own code on top of the Rockchip SDK:
 
-https://youtu.be/k6Tk9y6QGR4?si=juw96zTF-f5BXai9
-
-<iframe width="560" height="315" src="https://www.youtube.com/embed/k6Tk9y6QGR4?si=juw96zTF-f5BXai9" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-
 
 ```
 sensor → AIQ (ISP) → VI → VENC (H.265) → RTP/UDP → wfb_tx -u 5600 → radio
-
 
 ```
 
