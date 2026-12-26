@@ -7,6 +7,9 @@ Open-source HD digital FPV for Rockchip RV1103 / RV1106 boards (Luckfox Pico Min
 https://youtu.be/k6Tk9y6QGR4?si=juw96zTF-f5BXai9
 ```
 sensor → AIQ (ISP) → VI → VENC (H.265) → RTP/UDP → wfb_tx -u 5600 → radio
+
+<iframe width="560" height="315" src="https://www.youtube.com/embed/k6Tk9y6QGR4?si=juw96zTF-f5BXai9" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+
 ```
 
 The ground side stays as it is: it receives H.265 RTP on UDP 5600 exactly as with OpenIPC, so PixelPilot, a Linux laptop or CoreELEC work unchanged.
