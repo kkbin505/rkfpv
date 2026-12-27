@@ -331,7 +331,8 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		return strcmp(val, "auto") && strcmp(val, "24") ? -1 : 0;
 	/* fpv-air's key on the Radxa ZERO 3W (device-tree overlay at boot) */
 	if (!strcmp(key, "camera"))
-		return strcmp(val, "imx462") && strcmp(val, "imx290") ? -1 : 0;
+		return strcmp(val, "imx462") && strcmp(val, "imx290") &&
+			strcmp(val, "ov9281") ? -1 : 0;
 	return -1;
 }
 

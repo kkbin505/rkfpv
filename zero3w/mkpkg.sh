@@ -4,8 +4,9 @@
 #   zero3w/mkpkg.sh [KDIR]
 #
 # -> build-z3w/rkfpv-zero3w.tar.gz with the programs (make zero3w), scripts,
-# default settings, systemd units, the camera overlays and, when KDIR (the
-# board kernel's headers or build tree) is given, imx462.ko for that kernel.
+# default settings, systemd units, the camera overlays, the OV9281 IQ maker
+# and, when KDIR (the board kernel's headers or build tree) is given,
+# imx462.ko and ov9281.ko for that kernel.
 # Make variables (Z3W_OUT, Z3W_SYSROOT, ...) pass through the environment.
 #
 # On the board:
@@ -30,15 +31,20 @@ cp boards/zero3w.conf "$P/board.conf"
 # defaults: the shared files + the profile's BOARD_DEFAULTS
 boards/defaults.sh boards/zero3w.conf "$P"
 
-for o in imx462 imx290; do
-	dtc -@ -q -I dts -O dtb -o "$P/radxa-zero3-$o.dtbo" rk356x/imx462/radxa-zero3-$o.dts
+# camera:driver directory, one overlay radxa-zero3-<camera>.dts each
+for c in imx462:imx462 imx290:imx462 ov9281:ov9281; do
+	dtc -@ -q -I dts -O dtb -o "$P/radxa-zero3-${c%:*}.dtbo" "rk356x/${c#*:}/radxa-zero3-${c%:*}.dts"
 done
+cp rk356x/ov9281/mkiq.py "$P/"
 if [ -n "$KDIR" ]; then
-	K=build-z3w/kmod
-	rm -rf "$K"; mkdir -p "$K"
-	cp rk356x/imx462/imx462.c rk356x/imx462/Makefile "$K/"
-	make -C "$KDIR" M="$PWD/$K" ARCH=arm64 CROSS_COMPILE="${Z3W_CROSS:-$(make -s -f Makefile --eval 'p: ; @echo $(Z3W_CROSS)' p)}" modules
-	cp "$K/imx462.ko" "$P/"
+	cross=${Z3W_CROSS:-$(make -s -f Makefile --eval 'p: ; @echo $(Z3W_CROSS)' p)}
+	for m in imx462 ov9281; do
+		K=build-z3w/kmod-$m
+		rm -rf "$K"; mkdir -p "$K"
+		cp rk356x/$m/$m.c rk356x/$m/Makefile "$K/"
+		make -C "$KDIR" M="$PWD/$K" ARCH=arm64 CROSS_COMPILE="$cross" modules
+		cp "$K/$m.ko" "$P/"
+	done
 fi
 
 {

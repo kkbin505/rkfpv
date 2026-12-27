@@ -61,6 +61,8 @@ BB_DEV=/dev/ttyS4
 #                last column, and that capability's command, exist only then
 #   VIDEO_MODES  name:sensor:size:fps for each video_mode choice
 #   SENSOR_RULES cross-checks of sensor / size / fps: sc3336 | none
+#   CAMERA_MAX   camera:WxH for each `camera` that reads less than the largest
+#                size (the ISP does not scale up)
 #   USE_SUDO     1: run as root through `sudo -n` (a shell user that is not root)
 #   BOARD_ROWS   table rows that replace (same key) or extend the table
 #   DVR_STORAGE  part: recordings on a partition / card of their own,
@@ -75,6 +77,7 @@ INIT_PATH=/etc/init.d/S99fpv
 CAPS="venc_adv pool frame_tap osd dvr dvr_enc blackbox hotspot isp iq telemetry remote preview"
 VIDEO_MODES="720p30:auto:1280x720:30 1080p30:auto:1920x1080:30 1296p30:auto:2304x1296:30 648p60:1152x648:1152x648:60"
 SENSOR_RULES=sc3336
+CAMERA_MAX=
 USE_SUDO=0
 BOARD_ROWS=
 DVR_STORAGE=part
@@ -605,17 +608,29 @@ cmd_set() {
 	# values over the current config)
 	fk=$(get_value fec_k); fn=$(get_value fec_n)
 	sen=$(get_value sensor); sz=$(get_value size); fr=$(get_value fps)
-	cam=0; remote_on=0
+	cam=0; remote_on=0; cm=
+	[ -n "$CAMERA_MAX" ] && cm=$(get_value camera)
 	i=1; while [ $i -le $# ]; do
 		eval "k=\${$i}"; eval "v=\${$((i + 1))}"
 		case "$k" in
 			fec_k) fk=$v ;; fec_n) fn=$v ;;
 			sensor) sen=$v; cam=1 ;; size) sz=$v; cam=1 ;; fps) fr=$v; cam=1 ;;
+			camera) cm=$v; cam=1 ;;
 			remote_enabled) [ "$v" = true ] && remote_on=1 ;;
 		esac
 		i=$((i + 2))
 	done
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
+	# a camera that reads less than size: the ISP would have to scale up
+	if [ $cam = 1 ] && [ -n "$cm" ]; then
+		for c in $CAMERA_MAX; do
+			[ "${c%%:*}" = "$cm" ] || continue
+			mx=${c#*:}
+			if [ "${sz%x*}" -gt "${mx%x*}" ] || [ "${sz#*x}" -gt "${mx#*x}" ]; then
+				die "camera $cm reads $mx: size $sz is larger (fpv set video_mode 720p60 camera $cm)"
+			fi
+		done
+	fi
 	# 60 fps mode: the binned sensor mode gives 1152x648 only, and the full
 	# sensor mode runs up to 30 fps. Checked when one of the three changes
 	# (video_mode sets all three: fpv set video_mode 648p60)

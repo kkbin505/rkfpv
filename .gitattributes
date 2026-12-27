@@ -6,3 +6,5 @@ files/* text eol=lf
 *.yaml text eol=lf
 *.key binary
 *.ko binary
+zero3w/fpv-air text eol=lf
+zero3w/*.service text eol=lf

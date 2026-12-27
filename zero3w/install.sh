@@ -17,8 +17,9 @@
 #     rkfpv-air.service disabled (kept installed)
 #   - /etc/sudoers.d/rkfpv-fpv: `sudo -n /usr/bin/fpv` without a password,
 #     so `adb shell fpv set ...` (configurator) can write the settings
-#   - camera driver and overlays when the package has them (imx462.ko for
-#     this kernel; radxa-zero3-imx290.dtbo is added disabled)
+#   - camera drivers and overlays when the package has them (imx462.ko and
+#     ov9281.ko for this kernel; overlays not in use are added disabled), and
+#     the OV9281's IQ file, made from the IMX462 one (mkiq.py) if missing
 set -e
 cd "$(dirname "$0")"
 
@@ -28,6 +29,10 @@ BK=/userdata/zero3w-backup
 UART_DTBO=rk3568-uart3-m0.dtbo
 KVER=$(uname -r)
 DTBO=/boot/dtbo
+CAMERAS="imx462 imx290 ov9281"
+IQ_DIR=/etc/iqfiles
+OV9281_IQ=$IQ_DIR/ov9281_RPI-OV9281_default.json
+IMX462_IQ=$IQ_DIR/imx462_WS-IMX462-A_default.json
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
@@ -65,11 +70,12 @@ for b in $BINS; do targets="$targets /usr/bin/$b"; done
 targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/board.conf /etc/fpv/defaults/rkfpv.conf
 	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
 	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
-	$DTBO/radxa-zero3-imx462.dtbo $DTBO/radxa-zero3-imx462.dtbo.disabled
-	$DTBO/radxa-zero3-imx290.dtbo $DTBO/radxa-zero3-imx290.dtbo.disabled
-	$DTBO/$UART_DTBO $DTBO/$UART_DTBO.disabled"
-for m in /lib/modules/$KVER/extra/imx462.ko /lib/modules/$KVER/updates/imx462.ko; do
-	targets="$targets $m"
+	$DTBO/$UART_DTBO $DTBO/$UART_DTBO.disabled $OV9281_IQ"
+for o in $CAMERAS; do
+	targets="$targets $DTBO/radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled"
+done
+for m in imx462 ov9281; do
+	targets="$targets /lib/modules/$KVER/extra/$m.ko /lib/modules/$KVER/updates/$m.ko"
 done
 if [ ! -f "$BK/manifest" ]; then
 	mkdir -p "$BK/files"
@@ -140,19 +146,21 @@ else
 	rm -f /etc/sudoers.d/rkfpv-fpv.tmp; echo "warning: sudo rule not installed"
 fi
 
-# 5. camera driver and overlays (only what the package carries)
-if [ -f imx462.ko ]; then
-	if modinfo -F vermagic imx462.ko | grep -q "^$KVER "; then
+# 5. camera drivers and overlays (only what the package carries)
+for m in imx462 ov9281; do
+	[ -f $m.ko ] || continue
+	if modinfo -F vermagic $m.ko | grep -q "^$KVER "; then
 		d=/lib/modules/$KVER/extra
-		[ -f /lib/modules/$KVER/updates/imx462.ko ] && d=/lib/modules/$KVER/updates
-		install -m 644 imx462.ko "$d/"
+		[ -f /lib/modules/$KVER/updates/$m.ko ] && d=/lib/modules/$KVER/updates
+		mkdir -p "$d"
+		install -m 644 $m.ko "$d/"
 		depmod -a
-		echo "camera driver: $d/imx462.ko (imx462 + imx290)"
+		echo "camera driver: $d/$m.ko"
 	else
-		echo "warning: imx462.ko is not for kernel $KVER: driver not updated"
+		echo "warning: $m.ko is not for kernel $KVER: driver not updated"
 	fi
-fi
-for o in imx462 imx290; do
+done
+for o in $CAMERAS; do
 	[ -f radxa-zero3-$o.dtbo ] || continue
 	if [ -f $DTBO/radxa-zero3-$o.dtbo ]; then
 		install -m 644 radxa-zero3-$o.dtbo $DTBO/
@@ -161,6 +169,16 @@ for o in imx462 imx290; do
 		install -m 644 radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled
 	fi
 done
+# the OV9281 IQ file (mono: colour steps off) is derived from the IMX462 one,
+# which Radxa OS does not ship under that name: made once, then left alone
+if [ -f mkiq.py ] && [ ! -f $OV9281_IQ ]; then
+	if [ -f $IMX462_IQ ] && command -v python3 > /dev/null; then
+		python3 mkiq.py $IMX462_IQ $OV9281_IQ.tmp && mv -f $OV9281_IQ.tmp $OV9281_IQ &&
+			echo "OV9281 IQ file: $OV9281_IQ" || { rm -f $OV9281_IQ.tmp; echo "warning: OV9281 IQ file not made"; }
+	else
+		echo "warning: no $IMX462_IQ (or python3): no OV9281 IQ file; rkaiq cannot run camera ov9281"
+	fi
+fi
 
 # 5b. FC UART overlay (MAVLink telemetry). Radxa OS ships it disabled; it is
 # enabled like rsetup does (rename) and added to every fdtoverlays line

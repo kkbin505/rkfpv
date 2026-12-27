@@ -65,6 +65,10 @@ int main(int argc, char **argv) {
 	bad |= config_set(&d, "frame_tap_scale", "4") || d.frame_tap_scale != 4;
 	bad |= config_set(&d, "frame_tap_scale", "0") == 0;
 	bad |= config_set(&d, "blackbox", "1") || d.blackbox != 1;
+	/* fpv-air's camera key: accepted (and ignored) for the ZERO 3W cameras */
+	bad |= config_set(&d, "camera", "ov9281") != 0;
+	bad |= config_set(&d, "camera", "imx290") != 0;
+	bad |= config_set(&d, "camera", "ov5647") == 0;
 	bad |= config_set(&d, "blackbox_baud", "2000000") || d.blackbox_baud != 2000000;
 	bad |= config_set(&d, "blackbox_baud", "3000000") == 0;
 	/* only the rates bblog's serial_baud() can set */

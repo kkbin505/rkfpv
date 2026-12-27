@@ -27,6 +27,7 @@ Everything else is shared: `files/fpv`, `files/wfb.sh`, the web configurator, `f
 | `CAPS` | capabilities the board has (rule 2) |
 | `VIDEO_MODES` | `name:sensor:size:fps` for each `video_mode` choice |
 | `SENSOR_RULES` | cross-checks of sensor / size / fps: `sc3336` or `none` |
+| `CAMERA_MAX` | `camera:WxH` for each `camera` choice that reads less than the largest `size` (the ISP does not scale up); empty = no check |
 | `USE_SUDO` | 1: `fpv` re-runs itself through `sudo -n` (adb shell user is not root) |
 | `BOARD_ROWS` | table rows that replace a row (same key) or add one (e.g. `camera`) |
 | `DVR_STORAGE` | `part`: recordings on a partition or card of their own (`fpv dvr format`); `dir`: a directory on the system disk (ZERO 3W), nothing to format |

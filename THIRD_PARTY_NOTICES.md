@@ -89,6 +89,15 @@ Everything under `rk356x/imx462/` is under **GPL-2.0**, not MIT. It has its own 
 | `radxa-zero3-imx462.dts`, `radxa-zero3-imx290.dts` | `radxa-zero3-rpi-camera-v2.dts` from radxa-pkg/radxa-overlays | GPL-2.0 |
 | `Makefile`, `install.sh`, `check.sh`, `README.md` | written for rkfpv, GPL-2.0 like the rest of the folder | GPL-2.0 |
 
+### RK3566 camera support: `rk356x/ov9281/` (GPL-2.0)
+Everything under `rk356x/ov9281/` is under **GPL-2.0**, not MIT, with its own `LICENSE` file. Like `rk356x/imx462/`, it is a separate kernel module and overlay for Radxa ZERO 3 boards; rkfpv's own programs don't link against it.
+
+| File | Derived from | License |
+|---|---|---|
+| `ov9281.c` | Rockchip's `drivers/media/i2c/ov9281.c` (radxa/kernel, linux-6.1-stan-rkr4.1; Copyright (C) 2017 Fuzhou Rockchip Electronics Co., Ltd.), changes listed at its top | GPL-2.0 |
+| `radxa-zero3-ov9281.dts` | `radxa-zero3-imx462.dts` / `radxa-zero3-rpi-camera-v2.dts` from radxa-pkg/radxa-overlays | GPL-2.0 |
+| `Makefile`, `mkiq.py`, `README.md` | written for rkfpv, GPL-2.0 like the rest of the folder | GPL-2.0 |
+
 ## Downloaded at build time (not in this repository)
 `luckfox/build-deps.sh` and `gs/build.sh` fetch these at pinned revisions and build them. They are separate programs and kernel modules: rkfpv talks to wfb-ng over UDP and does not link against any of them.
 
