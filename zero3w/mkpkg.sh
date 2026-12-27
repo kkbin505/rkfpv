@@ -4,7 +4,7 @@
 #   zero3w/mkpkg.sh [KDIR]
 #
 # -> build-z3w/rkfpv-zero3w.tar.gz with the programs (make zero3w), scripts,
-# default settings, systemd units, the camera overlays, the OV9281 IQ maker
+# default settings, systemd units, the web page, the camera overlays, the OV9281 IQ maker
 # and, when KDIR (the board kernel's headers or build tree) is given,
 # imx462.ko and ov9281.ko for that kernel.
 # Make variables (Z3W_OUT, Z3W_SYSROOT, ...) pass through the environment.
@@ -24,9 +24,12 @@ mkdir -p "$P"
 # scripts; `bins` tells install.sh what goes to /usr/bin
 BINS="rkcam $(make -s print-common-progs)"
 for b in $BINS; do cp "build-z3w/$b" "$P/"; done
-cp files/fpv files/wfb.sh zero3w/fpv-air "$P/"
-echo "$BINS fpv wfb.sh fpv-air" > "$P/bins"
-cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service zero3w/rkfpv-cmd.service "$P/"
+cp files/fpv files/wfb.sh files/fpv-plugins zero3w/fpv-air "$P/"
+echo "$BINS fpv wfb.sh fpv-plugins fpv-air" > "$P/bins"
+cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service zero3w/rkfpv-cmd.service \
+	zero3w/rkfpv-wifi.service "$P/"
+# the web configurator's own files: http://<board>/ works offline
+python3 configurator/build_site.py --board "$P/web" > /dev/null
 cp boards/zero3w.conf "$P/board.conf"
 # defaults: the shared files + the profile's BOARD_DEFAULTS
 boards/defaults.sh boards/zero3w.conf "$P"

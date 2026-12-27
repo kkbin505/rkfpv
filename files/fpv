@@ -61,8 +61,8 @@ BB_DEV=/dev/ttyS4
 #                last column, and that capability's command, exist only then
 #   VIDEO_MODES  name:sensor:size:fps for each video_mode choice
 #   SENSOR_RULES cross-checks of sensor / size / fps: sc3336 | none
-#   CAMERA_MAX   camera:WxH for each `camera` that reads less than the largest
-#                size (the ISP does not scale up)
+#   CAMERA_MAX   camera:WxH[@fps] for each `camera` that reads less than the
+#                largest size (the ISP does not scale up) or not every fps
 #   USE_SUDO     1: run as root through `sudo -n` (a shell user that is not root)
 #   BOARD_ROWS   table rows that replace (same key) or extend the table
 #   DVR_STORAGE  part: recordings on a partition / card of their own,
@@ -72,6 +72,10 @@ BB_DEV=/dev/ttyS4
 #                fpv iq copy-stock copies (the board's sensors, not every file)
 #   PREVIEW_ALWAYS 1: the video program always serves the wired preview
 #                (it runs as a service in every mode), preview on/off do nothing
+#   BB_DEV       the blackbox UART (bblog)
+#   HOTSPOT      button: the BOOT button turns the link's card into the
+#                hotspot (S99fpv); wifi: the board's own WiFi runs it next
+#                to the link (fpv-air wifi-run, /tmp/hotspot.status)
 VIDEO_PROC=rkfpv
 INIT_PATH=/etc/init.d/S99fpv
 CAPS="venc_adv pool frame_tap osd dvr dvr_enc blackbox hotspot isp iq telemetry remote preview"
@@ -83,13 +87,16 @@ BOARD_ROWS=
 DVR_STORAGE=part
 PREVIEW_ALWAYS=0
 IQ_FILES="*.json"
+HOTSPOT=button
 BOARD_CONF=${FPV_BOARD_CONF:-$R/etc/fpv/board.conf}
 HAVE_PROFILE=0
 [ -f "$BOARD_CONF" ] && { . "$BOARD_CONF"; HAVE_PROFILE=1; }
 INIT=${FPV_INIT:-$R$INIT_PATH}
 has_cap() { case " $CAPS " in *" $1 "*) return 0 ;; esac; return 1; }
 WFB_CMD_PORT=8000
+# the link's WiFi card: the interface wfb.sh started on (ZERO 3W: wlx<MAC>)
 WLAN=wlan0
+[ -s "$R/var/run/wfb_dev" ] && read -r WLAN < "$R/var/run/wfb_dev"
 # OpenIPC's public default drone.key (docs/keys.md)
 OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 
@@ -621,13 +628,18 @@ cmd_set() {
 		i=$((i + 2))
 	done
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
-	# a camera that reads less than size: the ISP would have to scale up
+	# a camera that reads less than size (the ISP would have to scale up),
+	# or not that fast
 	if [ $cam = 1 ] && [ -n "$cm" ]; then
 		for c in $CAMERA_MAX; do
 			[ "${c%%:*}" = "$cm" ] || continue
-			mx=${c#*:}
+			mx=${c#*:}; mf=
+			case "$mx" in *@*) mf=${mx#*@}; mx=${mx%@*} ;; esac
 			if [ "${sz%x*}" -gt "${mx%x*}" ] || [ "${sz#*x}" -gt "${mx#*x}" ]; then
 				die "camera $cm reads $mx: size $sz is larger (fpv set video_mode 720p60 camera $cm)"
+			fi
+			if [ -n "$mf" ] && [ "$fr" -gt "$mf" ]; then
+				die "camera $cm runs up to $mf fps: fps $fr is faster (fpv set video_mode 720p60 camera $cm)"
 			fi
 		done
 	fi
@@ -1378,9 +1390,30 @@ iq_keep() {
 
 # ---------------------------------------------------------------- hotspot
 
+# HOTSPOT=wifi (ZERO 3W): the board's own WiFi, fpv-air wifi-run's status
+hotspot_wifi_status() {
+	f() { tr ' ' '\n' < "$R/tmp/hotspot.status" 2>/dev/null | sed -n "s/^$1=//p"; }
+	st=$(f state); why=$(f why); cl=$(f clients); addr=$(f address)
+	[ "$why" = - ] && why=
+	ssid=$(get_value hotspot_ssid); pass=$(get_value hotspot_pass)
+	if [ "$JSON" = 1 ]; then
+		printf '{"ok":true,"switch":"none","mode":"%s","state":"%s","why":"%s","hotspot_mode":"%s","ssid":"%s","pass":"%s","channel":"%s","clients":%s,"address":"%s"}\n' \
+			"${st:-off}" "${st:-off}" "$(jesc "$why")" "$(get_value hotspot_mode)" "$(jesc "$ssid")" "$(jesc "$pass")" \
+			"$(get_value hotspot_channel)" "${cl:-0}" "${addr:-}"
+	else
+		echo "wifi:     ${st:-off (rkfpv-wifi not running?)}${why:+ ($why)}   (hotspot_mode = $(get_value hotspot_mode))"
+		[ -n "$addr" ] && echo "web:      http://$addr/"
+		echo "ssid:     $ssid"
+		echo "password: $pass"
+		echo "channel:  $(get_value hotspot_channel)"
+		if [ "$st" = on ]; then echo "clients:  ${cl:-0}"; fi
+	fi
+}
+
 hotspot_cmd() {
 	case "${1:-status}" in
 	status)
+		[ "$HOTSPOT" = wifi ] && { hotspot_wifi_status; return; }
 		sw=$(sed -n 's/.*switch=\([a-z]*\).*/\1/p' "$R/tmp/switch.status" 2>/dev/null)
 		mode=$(cat "$R/tmp/mode.status" 2>/dev/null)
 		clients=0

@@ -11,7 +11,9 @@
  * rkfpv changes (Radxa ZERO 3W, 2-lane Raspberry Pi style modules):
  *  - 1280x720 (centred window, the first mode) and 1280x800, both 60 fps;
  *    module parameter max_fps=120 for 120 fps. rkaiq runs the sensor at the
- *    shortest vblank the driver allows, so that is the 60 fps one
+ *    shortest vblank the driver allows unless it is told a fixed frame rate
+ *    (rkfpv / rkcam: isp.c, the fps setting); zero3w/install.sh loads it with
+ *    max_fps=120 (/etc/modprobe.d/rkfpv-ov9281.conf)
  *  - hts in units of the reported pixel rate, so rkaiq's exposure times are
  *    right (register HTS 728 counts an 80 MHz clock, the pixel rate is 160)
  *  - longest exposure is VTS - 25 lines (as mainline ov9282.c)

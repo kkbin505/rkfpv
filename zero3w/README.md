@@ -4,8 +4,8 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 
 **Status: first port.**
 - Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...), the OSD and the frame tap (`frame_tap`: a grey copy of the picture in `/dev/shm/rkfpv-frame` for programs on the board, same format as on the Mini, see `docs/extending.md`).
-- Not on this board yet: DVR, blackbox, hotspot, and IQ file management (`fpv iq`).
-- Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
+- Also: DVR (the radio stream, on the system disk), IQ files (`fpv iq`), the blackbox, the hotspot and web page, and add-on programs (`/etc/fpv/plugins.d`); see below.
+- Not on this board yet: a second encoder for the recording (`dvr_size`). Its capability is missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and the configurator shows only what works.
 
 ## How it fits together
 | Luckfox (Mini, Pico Pro) | ZERO 3W |
@@ -22,7 +22,7 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 - **The sensor** always reads its full picture: 1920×1080 on the IMX462 and IMX290, 1280×720 on the OV9281. The ISP scales that picture down to `size`, so 720p keeps the whole field of view. The IMX462 and IMX290 have no binning.
 - **`camera`** (`imx462`, `imx290` or `ov9281`) selects the device-tree overlay and so the IQ file (`/etc/iqfiles/imx462_*`, `imx290_*` or `ov9281_*`).
   - `fpv set camera imx290` enables `radxa-zero3-imx290.dtbo` and disables the other overlays.
-  - **OV9281** (mono, global shutter, `rk356x/ov9281/`): 720p only, because the ISP does not scale up. `fpv set` refuses a 1080p `size` with it, so switch with `fpv set video_mode 720p60 camera ov9281`. The picture is grey: its IQ file has every colour step off, and the `isp_*` colour controls do nothing.
+  - **OV9281** (mono, global shutter, `rk356x/ov9281/`): 720p only, because the ISP does not scale up. `fpv set` refuses a 1080p `size` with it, so switch with `fpv set video_mode 720p60 camera ov9281`. Up to 120 fps (`video_mode 720p120`, OV9281 only): the installer loads its driver with `max_fps=120` (`/etc/modprobe.d/rkfpv-ov9281.conf`, from the next boot) and rkaiq runs it at the `fps` setting. At 120 fps the longest exposure is about 8 ms. The picture is grey: its IQ file has every colour step off, and the `isp_*` colour controls do nothing.
   - It also updates `/boot/extlinux/extlinux.conf`, keeping a backup in `.fpv-bak`. The change takes effect at the next boot.
 - **Link supervisor:** `rkfpv-link.service` brings the radio up and restarts it when the WiFi card drops off USB, the same checks as S99fpv.
 - **`fpv mode debug`** (`/userdata/fpv.off`) keeps both services from starting at boot.
@@ -45,6 +45,20 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
 - Mirror / flip go through rkaiq (it also fixes the Bayer order).
 - **Fallback:** if rkaiq does not start in rkcam (exit code 4, e.g. a broken IQ file), `fpv-air` marks `/run/rkfpv-isp-server` and the next start runs `rkaiq_3A_server` as before, with rkcam `-n` (no `isp_*` controls) until the next boot. `fpv log fpv` says so.
 - `fpv status` shows the current exposure and gain in the stats line.
+
+## WiFi: home network, hotspot, web page
+The board's own WiFi (`wlan0`, AIC8800 on SDIO) is separate from the link's USB card (`wlx<MAC>`; `wfb.sh` finds the card by its USB path, never `wlan0`). `rkfpv-wifi.service` (`fpv-air wifi-run`) runs it, with `hotspot_mode`:
+- **auto** (default): at home the board joins a network NetworkManager knows (set it up once with `nmcli dev wifi connect ...`) and the web configurator is at `http://<board address>/`. With no known network for 45 s it opens the hotspot (`hotspot_ssid` / `hotspot_pass`, WPA2, made on first boot; `fpv hotspot status` shows them): `http://10.0.0.1/`.
+- **on**: always the hotspot. **off**: never.
+- Never while the flight controller is armed: rkcam writes the MAVLink arm state to `/tmp/fc.status`; the hotspot closes at arm and opens again at disarm. Telemetry lost: it stays as it was. No MAVLink at all: never armed.
+- DHCP only on the hotspot (Radxa OS's own dnsmasq has port 53): phones keep their mobile data, and do not pop up the page by themselves; open `http://10.0.0.1/`.
+- On the home network anyone on that network can open the page and change settings, as with the USB cable. Use `hotspot_mode on` where that matters.
+
+## Blackbox
+`bblog` reads the Betaflight serial blackbox on UART4-M1: header **pin 16 = RX** (to the FC's TX), pin 18 = TX (only for `fpv blackbox selftest`: wire 18 to 16). `/dev/ttyS4` as on the Mini (`BB_DEV` in `boards/zero3w.conf`); the installer enables the `rk3568-uart4-m1` overlay (next boot). With `blackbox = 1` it starts with rkcam and saves `rec_*.bbl` next to the recordings in `/mnt/dvr`.
+
+## Add-on programs
+`/etc/fpv/plugins.d/S<NN><name>` scripts (see `files/fpv-plugins`) start after the video and stop before it (`rkfpv-video.service` ExecStartPost / ExecStop), with `FPV_MODE=fpv`.
 
 ## Build (PC)
 ```sh

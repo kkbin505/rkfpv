@@ -57,12 +57,21 @@ for prof in boards/*.conf; do
 		build-host/test_config "$T/$b/rkfpv.conf" > "$T/cfg" 2>&1 && ok "$b: config parser accepts rkfpv.conf" ||
 			bad "$b: config parser: $(tail -3 "$T/cfg")"
 	fi
-	# every video mode of the profile can be set
+	# every video mode of the profile can be set (a mode only some cameras
+	# can run, CAMERA_MAX: together with one of those cameras)
 	mkdir -p "$T/r$b/etc/fpv" "$T/r$b/tmp"
 	cp "$T/$b/rkfpv.conf" "$T/$b/wfb.yaml" "$T/r$b/etc/"
 	modes=$(. "./$prof"; for m in $VIDEO_MODES; do echo "${m%%:*}"; done)
+	cams=$(. "./$prof"; for c in $CAMERA_MAX; do echo "${c%%:*}"; done)
+	bset() { FPV_ROOT=$T/r$b FPV_BOARD_CONF=$HERE/$prof FPV_INIT=/bin/true sh files/fpv set "$@" > /dev/null 2>&1; }
 	for m in $modes; do
-		FPV_ROOT=$T/r$b FPV_BOARD_CONF=$HERE/$prof FPV_INIT=/bin/true sh files/fpv set video_mode "$m" > /dev/null 2>&1 &&
+		set_ok=0
+		bset video_mode "$m" && set_ok=1
+		for c in $cams; do
+			[ $set_ok = 1 ] && break
+			bset video_mode "$m" camera "$c" && set_ok=1
+		done
+		[ $set_ok = 1 ] &&
 			[ "$(FPV_ROOT=$T/r$b FPV_BOARD_CONF=$HERE/$prof sh files/fpv get video_mode 2>/dev/null)" = "video_mode = $m" ] ||
 			bad "$b: video_mode $m"
 	done

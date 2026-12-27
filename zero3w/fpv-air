@@ -11,6 +11,9 @@
 #                                        as the fallback when that fails)
 #   fpv-air link-run                     rkfpv-link.service: radio up, then
 #                                        restart it when the WiFi card drops off USB
+#   fpv-air wifi-run                     rkfpv-wifi.service: the board's own WiFi
+#                                        (home network or hotspot) and the web page
+#   fpv-air blackbox-start               bblog again (after fpv blackbox selftest)
 #
 # Boot mode: `fpv mode debug` (/userdata/fpv.off) keeps both units from
 # starting (ConditionPathExists in the units).
@@ -28,6 +31,13 @@ MEDIA="media-ctl -d /dev/media0"
 # the camera modules with an overlay radxa-zero3-<name>.dtbo (`camera` setting)
 CAMERAS="imx462 imx290 ov9281"
 CAM_RE="radxa-zero3-($(echo $CAMERAS | tr ' ' '|'))\.dtbo"
+# rkcam's pid while video-run runs it: bblog -P tells it about arm / disarm
+RKCAM_PID=$R/run/rkcam.pid
+BBLOG=${FPV_BBLOG:-$R/usr/bin/bblog}
+# the blackbox UART: the board profile's BB_DEV (UART4-M1: header pin 16 RX,
+# pin 18 TX = /dev/ttyS4, the Mini's device name too)
+BB_DEV=$(sed -n 's/^BB_DEV=//p' "$R/etc/fpv/board.conf" 2>/dev/null | tail -1)
+BB_DEV=${BB_DEV:-/dev/ttyS4}
 # set when rkaiq inside rkcam failed to start (exit 4): until the next boot
 # the ISP runs in rkaiq_3A_server again and rkcam without isp_* controls
 ISP_FALLBACK=/run/rkfpv-isp-server
@@ -96,6 +106,39 @@ sensor_flip() {
 		log "mirror / flip not set"
 }
 
+# rkcam [options] in the background, bblog next to it; rkcam's exit code
+rkcam_run() {
+	"$RKCAM" "$@" -c "$CONF" -s dvr_need_mount=0 2>> "$LOGDIR/rkfpv.log" &
+	pid=$!
+	echo "$pid" > "$RKCAM_PID"
+	blackbox_start
+	wait "$pid"
+	rc=$?
+	rm -f "$RKCAM_PID"
+	return $rc
+}
+
+# ---------------------------------------------------------------- blackbox
+# Betaflight serial blackbox -> rec_SSSS_NN.bbl next to the recording, and
+# decoded for the OSD (blackbox_osd), as on the Mini (S99fpv start_blackbox).
+# Runs with rkcam, in the video unit: it stops with the video.
+blackbox_start() {
+	[ "$(val blackbox)" = 1 ] || return 0
+	[ -x "$BBLOG" ] || return 0
+	pidof bblog > /dev/null && return 0
+	if [ ! -c "$R$BB_DEV" ]; then
+		log "blackbox: no $BB_DEV (UART4-M1 overlay off: zero3w/install.sh enables it, then reboot), not started"
+		return 0
+	fi
+	baud=$(val blackbox_baud)
+	# -T: OSD telemetry decoded from the log, to rkcam's telemetry port
+	tel=
+	[ "$(val blackbox_osd)" = 0 ] || tel="-T 14560"
+	[ -f "$LOGDIR/bblog.log" ] && mv -f "$LOGDIR/bblog.log" "$LOGDIR/bblog.prev.log"
+	"$BBLOG" -d "$BB_DEV" -b "${baud:-1500000}" -o "$R/mnt/dvr" -P "$RKCAM_PID" $tel >> "$LOGDIR/bblog.log" 2>&1 &
+	log "blackbox: logging $BB_DEV @ ${baud:-1500000} to /mnt/dvr"
+}
+
 video_run() {
 	mkdir -p "$LOGDIR"
 	# the previous run's log stays one start back (fpv log rkfpv-prev)
@@ -114,11 +157,12 @@ video_run() {
 		sleep 2
 		sensor_flip
 		log "video: ISP in rkaiq_3A_server (fallback until reboot), no isp_* controls"
-		exec "$RKCAM" -n -c "$CONF" -s dvr_need_mount=0 2>> "$LOGDIR/rkfpv.log"
+		rkcam_run -n
+		exit $?
 	fi
-	# not exec: rkcam's exit code decides the fallback. systemd stops the
-	# whole unit (both processes); `fpv set` signals rkcam by name
-	"$RKCAM" -c "$CONF" -s dvr_need_mount=0 2>> "$LOGDIR/rkfpv.log"
+	# rkcam's exit code decides the fallback. systemd stops the whole unit
+	# (rkcam, bblog, this shell); `fpv set` signals rkcam by name
+	rkcam_run
 	rc=$?
 	if [ $rc = 4 ]; then
 		touch "$ISP_FALLBACK"
@@ -137,13 +181,15 @@ link_ok() {
 		{ read -r lp < /run/wfb.lock/pid; } 2>/dev/null || return 0
 		[ -n "$lp" ] && kill -0 "$lp" 2>/dev/null && return 0
 	fi
-	d=/sys/class/net/wlan0
+	dev=wlan0
+	{ read -r dev < /run/wfb_dev; } 2>/dev/null
+	d=/sys/class/net/$dev
 	t=; ix=; want=; vp=
 	{ read -r t < "$d/type"; } 2>/dev/null
 	if [ -z "$t" ]; then why="WiFi card gone from USB"; return 1; fi
 	{ read -r ix < "$d/ifindex"; read -r want < /run/wfb_ifindex; } 2>/dev/null
-	if [ -n "$want" ] && [ "$ix" != "$want" ]; then why="WiFi card came back on USB as a new wlan0"; return 1; fi
-	if [ "$t" != 803 ]; then why="wlan0 not in monitor mode"; return 1; fi
+	if [ -n "$want" ] && [ "$ix" != "$want" ]; then why="WiFi card came back on USB as a new $dev"; return 1; fi
+	if [ "$t" != 803 ]; then why="$dev not in monitor mode"; return 1; fi
 	{ read -r vp < /run/wfb_video.pid; } 2>/dev/null
 	if [ -z "$vp" ] || ! alive "$vp"; then why="video wfb_tx not running"; return 1; fi
 	return 0
@@ -178,6 +224,184 @@ link_run() {
 				log "link: radio restart failed (try $tries), trying again"
 			[ $tries -lt 5 ] && sleep 1 || sleep 5
 		fi
+	done
+}
+
+# ---------------------------------------------------------------- WiFi, hotspot, web page
+# The board's own WiFi (wlan0, SDIO; the radio is the USB card): at home it
+# joins a known network (NetworkManager, as Radxa OS set it up) and the web
+# page is at http://<its address>/. Out of range of every known network for
+# HOME_WAIT seconds, it opens the hotspot instead (hotspot_ssid / _pass /
+# _channel / _country, WPA2): http://10.0.0.1/. Never while the flight
+# controller is armed: the hotspot closes at arm and opens again at disarm
+# (rkcam writes the MAVLink arm state to /tmp/fc.status). No MAVLink: never
+# armed. hotspot_mode: auto as above, on (always, also at home), off (never).
+HS_IF=wlan0
+HS_ADDR=10.0.0.1
+HS_CON=rkfpv-hotspot
+HOME_WAIT=${FPV_HOME_WAIT:-45}
+FC_STATUS=$R/tmp/fc.status
+HS_STATUS=$R/tmp/hotspot.status
+WEB_DIR=$R/usr/share/fpv/web
+DVRHTTPD=${FPV_DVRHTTPD:-$R/usr/bin/dvrhttpd}
+
+now_s() { cut -d. -f1 /proc/uptime; }
+
+# 1 armed, 0 disarmed, - unknown (no FC heartbeat, rkcam not running, stale)
+fc_armed() {
+	a=; age=
+	read -r a age < "$FC_STATUS" 2>/dev/null || { echo -; return; }
+	a=${a#armed=}; age=${age#age_ms=}
+	# rkcam rewrites it every second; heartbeats come at 1 Hz or more
+	[ -n "$(find "$FC_STATUS" -mmin -0.05 2>/dev/null)" ] || { echo -; return; }
+	case "$a:$age" in [01]:[0-9]*) [ "$age" -lt 3000 ] && { echo "$a"; return; } ;; esac
+	echo -
+}
+
+# NetworkManager's connection on wlan0 (empty: none)
+wifi_con() { nmcli -t -g GENERAL.CONNECTION dev show "$HS_IF" 2>/dev/null; }
+
+# home_ip <connection>: the IPv4 address of a home network (not our hotspot)
+home_ip() {
+	[ -n "$1" ] && [ "$1" != "$HS_CON" ] || return 0
+	ip -4 -o addr show dev "$HS_IF" 2>/dev/null | sed -n 's/.* inet \([0-9.]*\)\/.*/\1/p' | head -1
+}
+
+web_origin() {
+	o=https://kkbin505.github.io
+	[ -s "$R/etc/fpv/web_origin" ] && o=$(head -n 1 "$R/etc/fpv/web_origin" | tr -d ' \r')
+	echo "$o"
+}
+
+# web_start <name> <address> [dvrhttpd options]: the web page on one address
+# (ws_*: sh has no local variables, wifi_run's own names stay untouched)
+web_start() {
+	ws_n=$1; ws_a=$2; shift 2
+	web_stop "$ws_n"
+	[ -x "$DVRHTTPD" ] || return 0
+	ws_w=
+	[ -f "$WEB_DIR/index.html" ] && ws_w="-w $WEB_DIR"
+	"$DVRHTTPD" -b "$ws_a" -p 80 -d "$R/mnt/dvr" -o "$(web_origin)" $ws_w "$@" >> "$LOGDIR/dvrhttpd.log" 2>&1 &
+	echo $! > "/run/dvrhttpd-$ws_n.pid"
+}
+
+web_stop() {
+	f=/run/dvrhttpd-$1.pid
+	[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+	rm -f "$f"
+}
+
+# first time: a name from the SoC serial and a random password (as S99fpv)
+hotspot_defaults() {
+	[ -n "$(val hotspot_ssid)" ] && [ -n "$(val hotspot_pass)" ] && return 0
+	id=$(sed -n 's/^Serial[^:]*: *//p' /proc/cpuinfo | tr -d '\n' | tail -c 4)
+	case "$id" in ''|0000) id=$(tr -dc 'a-f0-9' < /dev/urandom | head -c 4) ;; esac
+	pass=$(tr -dc 'a-km-np-z2-9' < /dev/urandom | head -c 16)
+	"$FPV" set hotspot_ssid "rkfpv-$id" hotspot_pass "$pass" > /dev/null
+	log "hotspot: created network rkfpv-$id"
+}
+
+hotspot_up() {
+	ssid=$(val hotspot_ssid); pass=$(val hotspot_pass)
+	ch=$(val hotspot_channel); cc=$(val hotspot_country | tr 'a-z' 'A-Z')
+	[ "${ch:-36}" -le 14 ] && band=bg || band=a
+	iw reg set "${cc:-US}" 2>/dev/null
+	nmcli con delete "$HS_CON" > /dev/null 2>&1
+	# save no: the network (and its password) never lands in
+	# /etc/NetworkManager/system-connections
+	if ! nmcli con add save no type wifi ifname "$HS_IF" con-name "$HS_CON" autoconnect no \
+		ssid "$ssid" 802-11-wireless.mode ap 802-11-wireless.band "$band" \
+		802-11-wireless.channel "${ch:-36}" wifi-sec.key-mgmt wpa-psk wifi-sec.proto rsn \
+		wifi-sec.pairwise ccmp wifi-sec.group ccmp wifi-sec.psk "$pass" \
+		ipv4.method manual ipv4.addresses "$HS_ADDR/24" ipv6.method disabled > /dev/null 2>&1; then
+		log "hotspot: NetworkManager refused the network settings"
+		return 1
+	fi
+	if ! out=$(nmcli -w 20 con up "$HS_CON" 2>&1); then
+		log "hotspot: no access point on channel $ch ($(echo "$out" | tail -1)); 'no IR' channels cannot host one (iw list)"
+		nmcli con delete "$HS_CON" > /dev/null 2>&1
+		return 1
+	fi
+	# DHCP only (Radxa OS's own dnsmasq already answers DNS on port 53): no
+	# gateway, no DNS server, so a phone keeps its mobile data. Option 114:
+	# the page's address (RFC 8910 captive portal) for newer phones.
+	dnsmasq --conf-file=/dev/null --interface="$HS_IF" --bind-interfaces --port=0 \
+		--no-resolv --no-hosts --dhcp-authoritative \
+		--dhcp-range=10.0.0.10,10.0.0.50,255.255.255.0,12h \
+		--dhcp-option=3 --dhcp-option=6 --dhcp-option=114,"http://$HS_ADDR/" \
+		--dhcp-leasefile=/run/dnsmasq-fpv.leases --pid-file=/run/dnsmasq-fpv.pid
+	# -H: hotspot rules for every client (no dvr format, no boot mode change)
+	web_start hotspot "$HS_ADDR" -H
+	log "hotspot: '$ssid' channel $ch, http://$HS_ADDR/"
+}
+
+hotspot_down() {
+	web_stop hotspot
+	[ -f /run/dnsmasq-fpv.pid ] && kill "$(cat /run/dnsmasq-fpv.pid)" 2>/dev/null
+	rm -f /run/dnsmasq-fpv.pid
+	nmcli con down "$HS_CON" > /dev/null 2>&1
+	nmcli con delete "$HS_CON" > /dev/null 2>&1
+	log "hotspot: off ($1)"
+}
+
+# the hotspot's settings as one line: a change while it is on restarts it
+hs_conf() { echo "$(val hotspot_mode) $(val hotspot_ssid) $(val hotspot_pass) $(val hotspot_channel) $(val hotspot_country)"; }
+
+wifi_run() {
+	mkdir -p "$LOGDIR"
+	hotspot_defaults
+	# a hotspot left by a killed run
+	nmcli con down "$HS_CON" > /dev/null 2>&1
+	nmcli con delete "$HS_CON" > /dev/null 2>&1
+	hs=0; armed=0; lan=; since=$(now_s); retry=0
+	trap 'web_stop lan; [ $hs = 1 ] && hotspot_down stopped; rm -f "$HS_STATUS"; exit 0' TERM INT
+	conf=$(hs_conf); mt=
+	while :; do
+		# settings: read again when a settings file changed
+		m=$(stat -c %Y "$R/etc/wfb.yaml" 2>/dev/null)
+		if [ "$m" != "$mt" ]; then
+			mt=$m; new=$(hs_conf)
+			if [ "$new" != "$conf" ] && [ $hs = 1 ]; then hotspot_down "settings changed"; hs=0; fi
+			conf=$new
+		fi
+		mode=${conf%% *}
+		a=$(fc_armed)
+		# unknown (telemetry lost) keeps the last state: no hotspot in flight
+		[ "$a" = - ] || armed=$a
+		c=$(wifi_con)
+		if [ $hs = 1 ] && [ "$c" != "$HS_CON" ]; then
+			hotspot_down "the access point went away"; hs=0; retry=$(( $(now_s) + 10 ))
+		fi
+		ip=$(home_ip "$c")
+		why=
+		if [ "$armed" = 1 ]; then want=0; why=armed
+		elif [ "$mode" = off ]; then want=0; why=hotspot_mode-off
+		elif [ "$mode" = on ]; then want=1
+		elif [ -n "$ip" ]; then want=0; why=home; since=$(now_s)
+		elif [ $(( $(now_s) - since )) -ge "$HOME_WAIT" ]; then want=1
+		else want=0; why=looking-for-home
+		fi
+		if [ $want = 1 ] && [ $hs = 0 ] && [ "$(now_s)" -ge $retry ]; then
+			if hotspot_up; then hs=1; else retry=$(( $(now_s) + 60 )); fi
+		elif [ $want = 0 ] && [ $hs = 1 ]; then
+			hotspot_down "$why"; hs=0; since=$(now_s)
+		fi
+		# the hotspot took wlan0 from the home network: no home address now
+		[ $hs = 1 ] && ip=
+		# the web page on the home network's address (it changes with DHCP)
+		if [ "$ip" != "$lan" ]; then
+			if [ -n "$ip" ]; then web_start lan "$ip"; log "web: http://$ip/ (home network)"
+			else web_stop lan; fi
+			lan=$ip
+		fi
+		cl=0
+		[ $hs = 1 ] && cl=$(iw dev "$HS_IF" station dump 2>/dev/null | grep -c '^Station')
+		if [ $hs = 1 ]; then st=on; why=
+		elif [ -n "$ip" ]; then st=home; [ "$why" = home ] && why=
+		else st=off; fi
+		echo "state=$st why=${why:--} armed=$a clients=$cl address=${ip:-$([ $hs = 1 ] && echo $HS_ADDR)}" > "$HS_STATUS.tmp" &&
+			mv -f "$HS_STATUS.tmp" "$HS_STATUS"
+		sleep 2
 	done
 }
 
@@ -219,5 +443,9 @@ case "$1" in
 	camera-sync) camera_sync ;;
 	video-run) video_run ;;
 	link-run) link_run ;;
+	wifi-run) wifi_run ;;
+	# after `fpv blackbox selftest`: bblog runs in the video unit, so the
+	# video starts again with it
+	blackbox-start) systemctl restart rkfpv-video ;;
 	*) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -120,7 +120,8 @@ def board_params():
     with open(os.path.join(REPO, "files", "fpv"), encoding="utf-8") as f:
         for line in f:
             parts = line.rstrip("\n").split("|")
-            if len(parts) == 10 and re.fullmatch(r"[a-z][a-z0-9_]*", parts[0]):
+            # key|file|section|type|min|max|default|apply|group|help[|capability]
+            if len(parts) in (10, 11) and re.fullmatch(r"[a-z][a-z0-9_]*", parts[0]):
                 keys.add(parts[0])
     return keys
 
