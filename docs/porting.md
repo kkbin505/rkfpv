@@ -27,10 +27,12 @@ Everything else is shared: `files/fpv`, `files/wfb.sh`, the web configurator, `f
 | `CAPS` | capabilities the board has (rule 2) |
 | `VIDEO_MODES` | `name:sensor:size:fps` for each `video_mode` choice |
 | `SENSOR_RULES` | cross-checks of sensor / size / fps: `sc3336` or `none` |
-| `CAMERA_MAX` | `camera:WxH` for each `camera` choice that reads less than the largest `size` (the ISP does not scale up); empty = no check |
+| `CAMERA_MAX` | `camera:WxH[@fps]` for each `camera` choice that reads less than the largest `size` (the ISP does not scale up) or not every `fps`; empty = no check |
 | `USE_SUDO` | 1: `fpv` re-runs itself through `sudo -n` (adb shell user is not root) |
 | `BOARD_ROWS` | table rows that replace a row (same key) or add one (e.g. `camera`) |
 | `DVR_STORAGE` | `part`: recordings on a partition or card of their own (`fpv dvr format`); `dir`: a directory on the system disk (ZERO 3W), nothing to format |
+| `BB_DEV` | the blackbox UART (`bblog -d`); default `/dev/ttyS4` |
+| `HOTSPOT` | `button`: the BOOT button turns the link's card into the hotspot (S99fpv, Luckfox); `wifi`: the board's own WiFi runs it next to the link (`fpv-air wifi-run`, `/tmp/hotspot.status`) |
 | `PREVIEW_ALWAYS` | 1: the video program serves the wired preview whenever it runs; `preview on/off` start nothing |
 
 Without a profile, `fpv` uses the Luckfox values. When code needs a new board fact, add a profile variable with the Luckfox value as default, not an `if board = ...`.

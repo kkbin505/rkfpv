@@ -13,8 +13,12 @@
 #   - /etc/fpv/defaults, /etc/fpv/version, /etc/fpv/board.conf (board profile)
 #   - /etc/rkfpv.conf and /etc/wfb.yaml only if missing: from the defaults,
 #     plus the old test kit's /opt/rkfpv-air/air.conf values when it exists
-#   - systemd: rkfpv-link + rkfpv-video enabled, the test kit's
-#     rkfpv-air.service disabled (kept installed)
+#   - systemd: rkfpv-link + rkfpv-video + rkfpv-cmd + rkfpv-wifi enabled,
+#     the test kit's rkfpv-air.service disabled (kept installed)
+#   - /usr/share/fpv/web: the web page (rkfpv-wifi serves it at home and on
+#     the hotspot)
+#   - UART overlays: UART3-M0 (FC MAVLink, ttyS3) and UART4-M1 (blackbox,
+#     ttyS4)
 #   - /etc/sudoers.d/rkfpv-fpv: `sudo -n /usr/bin/fpv` without a password,
 #     so `adb shell fpv set ...` (configurator) can write the settings
 #   - camera drivers and overlays when the package has them (imx462.ko and
@@ -25,30 +29,36 @@ cd "$(dirname "$0")"
 
 BK=/userdata/zero3w-backup
 # flight-controller UART for MAVLink: UART3-M0 = header pin 3 (RX), pin 5
-# (TX) = /dev/ttyS3, the device name the shared wfb.yaml (serial: ttyS3) uses
-UART_DTBO=rk3568-uart3-m0.dtbo
+# (TX) = /dev/ttyS3, the device name the shared wfb.yaml (serial: ttyS3) uses.
+# Blackbox: UART4-M1 = pin 16 (RX), pin 18 (TX) = /dev/ttyS4 (board.conf BB_DEV)
+UART_DTBOS="rk3568-uart3-m0.dtbo rk3568-uart4-m1.dtbo"
 KVER=$(uname -r)
 DTBO=/boot/dtbo
 CAMERAS="imx462 imx290 ov9281"
 IQ_DIR=/etc/iqfiles
 OV9281_IQ=$IQ_DIR/ov9281_RPI-OV9281_default.json
 IMX462_IQ=$IQ_DIR/imx462_WS-IMX462-A_default.json
+# the OV9281 driver allows 120 fps only when loaded with max_fps=120; rkaiq
+# then runs it at the fps setting (60 or 120)
+OV9281_OPTS=/etc/modprobe.d/rkfpv-ov9281.conf
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
 grep -qa "ZERO 3" /proc/device-tree/model 2>/dev/null || die "not a Radxa ZERO 3 board ($(tr -d '\0' < /proc/device-tree/model 2>/dev/null))"
 
-UNITS="rkfpv-link.service rkfpv-video.service rkfpv-cmd.service"
+UNITS="rkfpv-link.service rkfpv-video.service rkfpv-cmd.service rkfpv-wifi.service"
+WEB=/usr/share/fpv/web
 
 if [ "$1" = --rollback ]; then
 	[ -f "$BK/manifest" ] || die "no backup in $BK"
-	systemctl disable --now rkfpv-video rkfpv-link rkfpv-cmd 2>/dev/null || true
+	systemctl disable --now rkfpv-video rkfpv-link rkfpv-cmd rkfpv-wifi 2>/dev/null || true
+	rm -rf "$WEB"
 	while read -r f; do
 		if [ -e "$BK/files$f" ]; then cp -a "$BK/files$f" "$f"
 		else rm -f "$f"; fi
 	done < "$BK/manifest"
 	rm -f /etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service \
-		/etc/systemd/system/rkfpv-cmd.service
+		/etc/systemd/system/rkfpv-cmd.service /etc/systemd/system/rkfpv-wifi.service
 	[ -f "$BK/adb-user.added" ] && userdel -f shell 2>/dev/null && rm -f "$BK/adb-user.added"
 	systemctl daemon-reload
 	[ -f "$BK/rkfpv-air.enabled" ] && systemctl enable rkfpv-air
@@ -70,7 +80,10 @@ for b in $BINS; do targets="$targets /usr/bin/$b"; done
 targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/board.conf /etc/fpv/defaults/rkfpv.conf
 	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
 	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
-	$DTBO/$UART_DTBO $DTBO/$UART_DTBO.disabled $OV9281_IQ"
+	$OV9281_IQ $OV9281_OPTS"
+for u in $UART_DTBOS; do
+	targets="$targets $DTBO/$u $DTBO/$u.disabled"
+done
 for o in $CAMERAS; do
 	targets="$targets $DTBO/radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled"
 done
@@ -99,6 +112,11 @@ mkdir -p /etc/fpv/defaults /etc/fpv/plugins.d /userdata/log
 install -m 644 rkfpv.conf wfb.yaml /etc/fpv/defaults/
 # the board profile: what fpv offers on this board
 install -m 644 board.conf /etc/fpv/board.conf
+# the web page: replaced as a whole (no files left from an older version)
+if [ -d web ]; then
+	rm -rf "$WEB.new" && mkdir -p "$WEB.new" && cp -r web/. "$WEB.new/" &&
+		rm -rf "$WEB" && mv "$WEB.new" "$WEB"
+fi
 {
 	grep -E '^(version|built|rkfpv_commit)=' VERSION 2>/dev/null || true
 	echo "board=zero3w"
@@ -169,6 +187,13 @@ for o in $CAMERAS; do
 		install -m 644 radxa-zero3-$o.dtbo $DTBO/radxa-zero3-$o.dtbo.disabled
 	fi
 done
+if [ -f ov9281.ko ]; then
+	want="options ov9281 max_fps=120"
+	if [ "$(cat $OV9281_OPTS 2>/dev/null)" != "$want" ]; then
+		echo "$want" > $OV9281_OPTS
+		echo "camera driver: OV9281 up to 120 fps ($OV9281_OPTS) from the next boot"
+	fi
+fi
 # the OV9281 IQ file (mono: colour steps off) is derived from the IMX462 one,
 # which Radxa OS does not ship under that name: made once, then left alone
 if [ -f mkiq.py ] && [ ! -f $OV9281_IQ ]; then
@@ -180,8 +205,8 @@ if [ -f mkiq.py ] && [ ! -f $OV9281_IQ ]; then
 	fi
 fi
 
-# 5b. FC UART overlay (MAVLink telemetry). Radxa OS ships it disabled; it is
-# enabled like rsetup does (rename) and added to every fdtoverlays line
+# 5b. kernel command line, and the UART overlays (FC MAVLink, blackbox): Radxa
+# OS ships them disabled
 EXT=/boot/extlinux/extlinux.conf
 # The camera driver is a module and loads at ~20 s; at ~13 s the ISP stops
 # waiting for unready cameras (rkisp_clr_unready_dev) and the sensor is then
@@ -199,20 +224,26 @@ if grep -q "^[[:space:]]*append " "$EXT" 2>/dev/null; then
 else
 	echo "warning: no append line in $EXT: camera may not attach (add $CAM_BOOT to the kernel command line)"
 fi
-if grep -q "console=ttyS3" /proc/cmdline; then
-	echo "warning: ttyS3 is the console here: UART overlay not enabled"
-elif grep -q "$UART_DTBO" "$EXT" 2>/dev/null; then
-	echo "FC UART: $UART_DTBO already enabled"
-elif [ ! -f "$DTBO/$UART_DTBO" ] && [ ! -f "$DTBO/$UART_DTBO.disabled" ]; then
-	echo "warning: no $DTBO/$UART_DTBO: telemetry has no UART (enable UART3-M0 in rsetup)"
-elif ! grep -q "^[[:space:]]*fdtoverlays" "$EXT" 2>/dev/null; then
-	echo "warning: no fdtoverlays line in $EXT: enable UART3-M0 in rsetup"
-else
-	[ -f "$DTBO/$UART_DTBO" ] || mv "$DTBO/$UART_DTBO.disabled" "$DTBO/$UART_DTBO"
-	sed "/^[[:space:]]*fdtoverlays/ s#\$# /boot/dtbo/$UART_DTBO#" "$EXT" > "$EXT.tmp" && mv "$EXT.tmp" "$EXT"
-	sync
-	echo "FC UART: $UART_DTBO enabled (pin 3 RX, pin 5 TX, /dev/ttyS3) from the next boot"
-fi
+# uart_overlay <dtbo> <tty> <what>: enable a UART overlay like rsetup does
+# (rename) and add it to every fdtoverlays line
+uart_overlay() {
+	if grep -q "console=$2" /proc/cmdline; then
+		echo "warning: $2 is the console here: $1 not enabled ($3)"
+	elif grep -q "$1" "$EXT" 2>/dev/null; then
+		echo "$3: $1 already enabled"
+	elif [ ! -f "$DTBO/$1" ] && [ ! -f "$DTBO/$1.disabled" ]; then
+		echo "warning: no $DTBO/$1: no UART for $3 (enable it in rsetup)"
+	elif ! grep -q "^[[:space:]]*fdtoverlays" "$EXT" 2>/dev/null; then
+		echo "warning: no fdtoverlays line in $EXT: enable $1 in rsetup ($3)"
+	else
+		[ -f "$DTBO/$1" ] || mv "$DTBO/$1.disabled" "$DTBO/$1"
+		sed "/^[[:space:]]*fdtoverlays/ s#\$# /boot/dtbo/$1#" "$EXT" > "$EXT.tmp" && mv "$EXT.tmp" "$EXT"
+		sync
+		echo "$3: $1 enabled (/dev/$2) from the next boot"
+	fi
+}
+uart_overlay rk3568-uart3-m0.dtbo ttyS3 "FC UART (pin 3 RX, pin 5 TX)"
+uart_overlay rk3568-uart4-m1.dtbo ttyS4 "blackbox UART (pin 16 RX, pin 18 TX)"
 
 # 6. services
 install -m 644 $UNITS /etc/systemd/system/
@@ -222,9 +253,11 @@ systemctl disable rkfpv-air 2>/dev/null || true
 # by hand then), so not at boot
 systemctl disable rkaiq_3A 2>/dev/null || true
 systemctl stop rkaiq_3A 2>/dev/null || true
-systemctl enable rkfpv-link rkfpv-video rkfpv-cmd
+systemctl enable rkfpv-link rkfpv-video rkfpv-cmd rkfpv-wifi
 systemctl start rkfpv-link rkfpv-video
-systemctl restart rkfpv-cmd
+systemctl restart rkfpv-cmd rkfpv-wifi
+command -v nmcli > /dev/null || echo "warning: no NetworkManager (nmcli): no hotspot and no web page on WiFi"
+command -v dnsmasq > /dev/null || echo "warning: no dnsmasq: hotspot clients get no address"
 
 echo
 echo "installed. Check: fpv status / fpv log fpv / journalctl -u rkfpv-video"

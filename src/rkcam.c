@@ -81,7 +81,8 @@
 #define NBUF 4
 #define MAX_W 1920      /* IMX462 / IMX290: full readout, no larger mode */
 #define MAX_H 1080
-#define MAX_FPS 60
+#define MAX_FPS 120     /* OV9281 at 720p; which camera reads how fast is
+                         * fpv set's check (boards/zero3w.conf CAMERA_MAX) */
 #define MAX_OVERRIDES 32
 
 static volatile sig_atomic_t stop, reload;
@@ -104,6 +105,23 @@ static uint64_t now_us(void)
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+/* The FC's arm state for other programs (fpv-air's hotspot), once a second:
+ * armed=1|0, or -1 when no FC heartbeat has come yet; age_ms = how long ago
+ * the last valid FC message came (MAVLink telemetry, udp 14560) */
+#define FC_STATUS "/tmp/fc.status"
+static void fc_status(const osd_run_t *r, uint64_t now)
+{
+	const telem_t *t = &r->telem;
+	FILE *f = fopen(FC_STATUS ".tmp", "w");
+	if (!f)
+		return;
+	uint64_t ms = now / 1000;
+	fprintf(f, "armed=%d age_ms=%llu\n", t->have_hb ? t->armed : -1,
+		t->last_ms ? (unsigned long long)(ms > t->last_ms ? ms - t->last_ms : 0) : 0ULL);
+	fclose(f);
+	rename(FC_STATUS ".tmp", FC_STATUS);
 }
 
 static double now_ms(void)
@@ -357,8 +375,10 @@ int main(int argc, char **argv)
 	preview_open(&pv, "127.0.0.1", c.preview_port);
 
 	static osd_run_t orun;          /* ~5 KB: not on the stack */
-	/* the telemetry is also dvr_trigger = arm's arm source */
-	osd_run_open(&orun, osd != NULL, dvr && c.dvr_trigger, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
+	/* the telemetry is also dvr_trigger = arm's arm source, and always read
+	 * for FC_STATUS (the hotspot turns off while the FC is armed) */
+	osd_run_open(&orun, osd != NULL, 1, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
+	uint64_t fc_next = 0;
 	uint64_t osd_worst = 0;
 
 	/* frame tap: the CPU reads the Y plane of the same buffers */
@@ -533,6 +553,10 @@ int main(int argc, char **argv)
 		n++;
 
 		osd_run_poll(&orun, now_us());
+		if (now_us() >= fc_next) {
+			fc_status(&orun, now_us());
+			fc_next = now_us() + 1000000;
+		}
 		if (osd && osd_run_due(&orun, now_us())) {
 			osd_view_t v;
 			char rec[16];

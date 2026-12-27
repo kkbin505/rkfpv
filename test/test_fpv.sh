@@ -568,7 +568,7 @@ cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled remote_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze iq_dir osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format camera" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id telemetry_enabled remote_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze iq_dir hotspot_ssid hotspot_pass hotspot_channel hotspot_country osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format blackbox blackbox_baud blackbox_osd camera hotspot_mode" "$zkeys"
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
@@ -581,8 +581,24 @@ check "zero3w: 60 fps without binning" "size = 1280x720|fps = 60" "$(zf get size
 zf set video_mode 648p60 > /dev/null && bad "zero3w: 648p60 accepted" || ok "zero3w: SC3336 modes refused"
 zf set size 1152x648 > /dev/null && bad "zero3w: 1152x648 accepted" || ok "zero3w: SC3336 sizes refused"
 zf set fps 61 > /dev/null && bad "zero3w: fps 61 accepted" || ok "zero3w: fps above 60 refused"
-zf get blackbox > /dev/null && bad "zero3w: blackbox visible" || ok "zero3w: hidden keys are unknown"
-zf set blackbox 1 > /dev/null && bad "zero3w: blackbox settable" || ok "zero3w: hidden keys cannot be set"
+zf get mem_pool > /dev/null && bad "zero3w: mem_pool visible" || ok "zero3w: hidden keys are unknown"
+zf set mem_pool 1 > /dev/null && bad "zero3w: mem_pool settable" || ok "zero3w: hidden keys cannot be set"
+# blackbox: bblog on UART4-M1 (header pin 16), started by fpv-air with rkcam
+check "zero3w: blackbox settable" "blackbox = 1" "$(zf set blackbox 1 > /dev/null; zf get blackbox)"
+case "$(zf blackbox status)" in *"/dev/ttyS4 @ 1500000"*) ok "zero3w: blackbox on ttyS4 (BB_DEV)" ;; *) bad "zero3w: blackbox status: $(zf blackbox status)" ;; esac
+zf set blackbox 0 > /dev/null
+# hotspot: the board's own WiFi (fpv-air wifi-run, /tmp/hotspot.status)
+check "zero3w: hotspot_mode default auto" "hotspot_mode = auto" "$(zf get hotspot_mode)"
+zf set hotspot_mode on > /dev/null
+check "zero3w: hotspot_mode under hotspot: in wfb.yaml" "hotspot:|  hotspot_mode: on" "$(grep -A1 '^hotspot:' "$T/root/etc/wfb.yaml" | tr '\n' '|' | sed 's/|$//')"
+zf set hotspot_mode always > /dev/null && bad "zero3w: hotspot_mode always accepted" || ok "zero3w: hotspot_mode always refused"
+zf set hotspot_mode auto > /dev/null
+zf hotspot status > /dev/null && ok "zero3w: hotspot status without rkfpv-wifi" || bad "zero3w: hotspot status fails without its status file"
+echo "state=on why=- armed=0 clients=2 address=10.0.0.1" > "$T/root/tmp/hotspot.status"
+check "zero3w: hotspot status (json)" "on auto 2 10.0.0.1 none" "$(zf hotspot status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["state"], d["hotspot_mode"], d["clients"], d["address"], d["switch"])')"
+echo "state=off why=armed armed=1 clients=0 address=" > "$T/root/tmp/hotspot.status"
+case "$(zf hotspot status)" in *"off (armed)"*) ok "zero3w: hotspot status says why it is off" ;; *) bad "zero3w: hotspot status: $(zf hotspot status)" ;; esac
+rm -f "$T/root/tmp/hotspot.status"
 zf get dvr_size > /dev/null && bad "zero3w: dvr_size visible" || ok "zero3w: no second encoder: dvr_size hidden"
 check "zero3w: dvr settable, min_free for the system disk" "dvr = 1|dvr_min_free = 2000" \
 	"$(zf set dvr 1 > /dev/null; zf get dvr dvr_min_free | tr '\n' '|' | sed 's/|$//')"
@@ -601,7 +617,7 @@ zf iq copy-stock > /dev/null
 check "zero3w: iq copy-stock copies only this board's cameras" "imx290_x.json imx462_WS-IMX462-A_default.json ov9281_RPI-OV9281_default.json" "$(ls "$T/root/userdata/iq" | grep json | tr '\n' ' ' | sed 's/ $//')"
 zf set iq_dir /userdata/iq > /dev/null && ok "zero3w: iq_dir custom settable" || bad "zero3w: iq_dir /userdata/iq refused"
 zf set iq_dir /oem/usr/share/iqfiles > /dev/null && bad "zero3w: Luckfox IQ path accepted" || ok "zero3w: Luckfox IQ path refused"
-for c in "blackbox status" "hotspot status" "pool status"; do
+for c in "pool status"; do
 	zf $c > /dev/null && bad "zero3w: '$c' runs" || ok "zero3w: '$c' refused"
 done
 zf set video_mode 1080p30 > /dev/null
@@ -612,6 +628,14 @@ check "zero3w: ov9281 720p60" "camera = ov9281|video_mode = 720p60" "$(zf get ca
 zf set video_mode 1080p60 > /dev/null && bad "zero3w: 1080p60 accepted with ov9281" || ok "zero3w: 1080p refused with ov9281"
 zf set size 1920x1080 > /dev/null && bad "zero3w: size 1920x1080 accepted with ov9281" || ok "zero3w: size above 1280x720 refused with ov9281"
 zf set video_mode 720p30 > /dev/null && ok "zero3w: 720p30 with ov9281" || bad "zero3w: 720p30 refused with ov9281"
+zf set video_mode 720p120 > /dev/null && ok "zero3w: 720p120 with ov9281" || bad "zero3w: 720p120 refused with ov9281"
+check "zero3w: 720p120 sets size and fps" "size = 1280x720|fps = 120|video_mode = 720p120" "$(zf get size fps video_mode | tr '\n' '|' | sed 's/|$//')"
+zf set camera imx462 > /dev/null && bad "zero3w: imx462 accepted at 120 fps" || ok "zero3w: imx462 refused while fps is 120"
+check "zero3w: refused camera at 120 fps not saved" "camera = ov9281" "$(zf get camera)"
+msg=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" set camera imx462 2>&1)
+case "$msg" in *"up to 60 fps"*) ok "zero3w: says the camera's fps limit" ;; *) bad "zero3w: fps refusal: $msg" ;; esac
+zf set fps 121 > /dev/null && bad "zero3w: fps 121 accepted" || ok "zero3w: fps above 120 refused"
+zf set video_mode 720p60 > /dev/null
 zf set camera imx462 video_mode 720p60 > /dev/null
 zf set video_mode 1080p30 > /dev/null && ok "zero3w: imx462 1080p again" || bad "zero3w: imx462 1080p refused"
 zf set video_mode 720p60 > /dev/null

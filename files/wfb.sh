@@ -9,7 +9,12 @@
 wfb_key=/etc/drone.key
 wfb_cfg=/etc/wfb.yaml
 wfb_defaults=/etc/fpv/defaults/wfb.yaml
+# the radio: the WiFi card on USB (usb_wlan below). Luckfox: wlan0, the
+# only WiFi there is. ZERO 3W: wlan0 is the board's own WiFi (SDIO, used for
+# the home network / hotspot) and udev names the card wlx<MAC>.
 wfb_dev=wlan0
+# the name wfb.sh started the link on (fpv-air's link supervisor, fpv status)
+dev_file=/var/run/wfb_dev
 ko_dir=/oem/usr/ko
 # S99fpv's link supervisor reads these: the video wfb_tx's pid and the
 # ifindex of the wlan0 it was started on (a card that dropped off USB and
@@ -43,6 +48,25 @@ mod_name() {
 	return 1
 }
 mod_loaded() { grep -Eq "^$1(_wfb)? " /proc/modules; }
+
+# the wireless interface whose device is on USB (never the board's own
+# SDIO WiFi); 1 = none (yet)
+usb_wlan() {
+	for d in /sys/class/net/*; do
+		[ -e "$d/phy80211" ] || [ -d "$d/wireless" ] || continue
+		case "$(readlink -f "$d/device" 2>/dev/null)" in
+			*/usb[0-9]*) echo "${d##*/}"; return 0 ;;
+		esac
+	done
+	return 1
+}
+# wfb_dev = the card's interface, if it is there. Debian's udev renames it
+# (wlan1 -> wlx<MAC>) just after it appears: wait for that first.
+pick_dev() {
+	command -v udevadm > /dev/null 2>&1 && udevadm settle -t 3 2> /dev/null
+	d=$(usb_wlan) || return 1
+	wfb_dev=$d
+}
 
 link_up() {
 	if command -v ifconfig > /dev/null 2>&1; then ifconfig "$wfb_dev" up
@@ -139,7 +163,7 @@ load_modules() {
 		return 1
 	fi
 	log "adapter driver: $driver"
-	[ -e /sys/class/net/"$wfb_dev" ] && return 0
+	pick_dev && return 0
 	# driver already loaded (the card dropped off USB and came back): it
 	# binds the card again by itself, only wait for wlan0
 	if mod_loaded "$driver"; then
@@ -163,11 +187,11 @@ load_modules() {
 	return 1
 }
 
-# wlan0 within 5 s
+# the card's interface within 5 s
 wait_dev() {
 	i=0
 	while [ $i -lt 25 ]; do
-		[ -e /sys/class/net/"$wfb_dev" ] && return 0
+		pick_dev && return 0
 		nap 200000
 		i=$((i + 1))
 	done
@@ -306,6 +330,7 @@ start() {
 		-C 8000 -J 10 -E 5000 "$wfb_dev" > /dev/null 2>&1 &
 	echo $! > "$video_pidfile"
 	cat /sys/class/net/"$wfb_dev"/ifindex > "$ifindex_file" 2>/dev/null
+	echo "$wfb_dev" > "$dev_file"
 	start_telemetry
 	start_remote
 }
@@ -334,6 +359,10 @@ loaded_driver() {
 	done
 	return 1
 }
+
+# the card's name for every command (txpower, stop, ...): a card that is
+# already up keeps its name
+d=$(usb_wlan) && wfb_dev=$d
 
 case "$1" in
 	start|stop)

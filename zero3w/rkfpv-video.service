@@ -7,6 +7,11 @@ ConditionPathExists=!/userdata/fpv.off
 # the camera driver needs a moment after it probes
 ExecStartPre=/bin/sleep 3
 ExecStart=/usr/bin/fpv-air video-run
+# add-on programs in /etc/fpv/plugins.d (fpv-plugins): started with the
+# video, stopped before it (also on every restart of the unit)
+Environment=FPV_MODE=fpv
+ExecStartPost=-/usr/bin/fpv-plugins start
+ExecStop=-/usr/bin/fpv-plugins stop
 # rkcam exits 3 when the camera stalls, 4 when rkaiq does not start (the
 # next start then uses rkaiq_3A_server): start the pipeline again
 Restart=on-failure

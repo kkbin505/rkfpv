@@ -1,0 +1,13 @@
+[Unit]
+Description=rkfpv WiFi: home network or hotspot on the board's own WiFi, and the web page
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+# also in debug mode (fpv.off): the web page is how the board is set up
+ExecStart=/usr/bin/fpv-air wifi-run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
