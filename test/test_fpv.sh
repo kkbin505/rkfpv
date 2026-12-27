@@ -596,14 +596,26 @@ r=$(FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" preview on 2>&1) && bad "zero3w
 check "zero3w: preview on starts nothing" "" "$(cat "$T/init.log")"
 check "zero3w: iq_dir default = Radxa OS stock" "iq_dir = /etc/iqfiles" "$(zf get iq_dir)"
 mkdir -p "$T/root/etc/iqfiles"
-for f in imx462_WS-IMX462-A_default.json imx290_x.json ov5647_OKDO-5MP_default.json gc2053_default_JX8006.json; do echo '{}' > "$T/root/etc/iqfiles/$f"; done
+for f in imx462_WS-IMX462-A_default.json imx290_x.json ov9281_RPI-OV9281_default.json ov5647_OKDO-5MP_default.json gc2053_default_JX8006.json; do echo '{}' > "$T/root/etc/iqfiles/$f"; done
 zf iq copy-stock > /dev/null
-check "zero3w: iq copy-stock copies only this board's cameras" "imx290_x.json imx462_WS-IMX462-A_default.json" "$(ls "$T/root/userdata/iq" | grep json | tr '\n' ' ' | sed 's/ $//')"
+check "zero3w: iq copy-stock copies only this board's cameras" "imx290_x.json imx462_WS-IMX462-A_default.json ov9281_RPI-OV9281_default.json" "$(ls "$T/root/userdata/iq" | grep json | tr '\n' ' ' | sed 's/ $//')"
 zf set iq_dir /userdata/iq > /dev/null && ok "zero3w: iq_dir custom settable" || bad "zero3w: iq_dir /userdata/iq refused"
 zf set iq_dir /oem/usr/share/iqfiles > /dev/null && bad "zero3w: Luckfox IQ path accepted" || ok "zero3w: Luckfox IQ path refused"
 for c in "blackbox status" "hotspot status" "pool status"; do
 	zf $c > /dev/null && bad "zero3w: '$c' runs" || ok "zero3w: '$c' refused"
 done
+zf set video_mode 1080p30 > /dev/null
+zf set camera ov9281 > /dev/null && bad "zero3w: ov9281 with 1080p accepted" || ok "zero3w: ov9281 refused while size is 1080p"
+check "zero3w: refused camera not saved" "camera = imx462" "$(zf get camera)"
+zf set video_mode 720p60 camera ov9281 > /dev/null && ok "zero3w: ov9281 with 720p60 in one set" || bad "zero3w: video_mode 720p60 camera ov9281 refused"
+check "zero3w: ov9281 720p60" "camera = ov9281|video_mode = 720p60" "$(zf get camera video_mode | tr '\n' '|' | sed 's/|$//')"
+zf set video_mode 1080p60 > /dev/null && bad "zero3w: 1080p60 accepted with ov9281" || ok "zero3w: 1080p refused with ov9281"
+zf set size 1920x1080 > /dev/null && bad "zero3w: size 1920x1080 accepted with ov9281" || ok "zero3w: size above 1280x720 refused with ov9281"
+zf set video_mode 720p30 > /dev/null && ok "zero3w: 720p30 with ov9281" || bad "zero3w: 720p30 refused with ov9281"
+zf set camera imx462 video_mode 720p60 > /dev/null
+zf set video_mode 1080p30 > /dev/null && ok "zero3w: imx462 1080p again" || bad "zero3w: imx462 1080p refused"
+zf set video_mode 720p60 > /dev/null
+: > "$T/init.log"
 r=$(zf set camera imx290)
 check "zero3w: camera -> camera-sync" "camera-sync" "$(cat "$T/init.log")"
 case "$r" in *"reboot to use"*) ok "zero3w: camera asks for a reboot" ;; *) bad "zero3w: camera note: $r" ;; esac
@@ -644,6 +656,14 @@ check "camera-sync: backup" "$(cat "$T/ext.orig")" "$(cat "$T/root/boot/extlinux
 zf set camera imx462 > /dev/null
 air camera-sync
 check "camera-sync back to imx462" "$(cat "$T/ext.orig")" "$(cat "$T/root/boot/extlinux/extlinux.conf")"
+touch "$T/root/boot/dtbo/radxa-zero3-ov9281.dtbo.disabled"
+zf set camera ov9281 > /dev/null
+air camera-sync && ok "camera-sync ov9281 runs" || bad "camera-sync ov9281 failed"
+check "camera-sync: ov9281 overlay on, others off" "radxa-zero3-imx290.dtbo.disabled radxa-zero3-imx462.dtbo.disabled radxa-zero3-ov9281.dtbo" "$(ls "$T/root/boot/dtbo" | tr '\n' ' ' | sed 's/ $//')"
+check "camera-sync: ov9281 in every boot entry" 2 "$(grep -c 'radxa-zero3-ov9281.dtbo' "$T/root/boot/extlinux/extlinux.conf")"
+zf set camera imx462 > /dev/null
+air camera-sync
+check "camera-sync from ov9281 back to imx462" "$(cat "$T/ext.orig")" "$(cat "$T/root/boot/extlinux/extlinux.conf")"
 printf 'label l0\n\tfdtoverlays /boot/dtbo/other.dtbo\n' > "$T/root/boot/extlinux/extlinux.conf"
 air camera-sync && bad "camera-sync on a foreign extlinux.conf" || ok "camera-sync leaves a foreign extlinux.conf alone"
 check "foreign extlinux.conf unchanged" "	fdtoverlays /boot/dtbo/other.dtbo" "$(sed -n 2p "$T/root/boot/extlinux/extlinux.conf")"

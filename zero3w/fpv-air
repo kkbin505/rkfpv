@@ -25,6 +25,9 @@ CONF=$R/etc/rkfpv.conf
 DTBO=$R/boot/dtbo
 EXTLINUX=$R/boot/extlinux/extlinux.conf
 MEDIA="media-ctl -d /dev/media0"
+# the camera modules with an overlay radxa-zero3-<name>.dtbo (`camera` setting)
+CAMERAS="imx462 imx290 ov9281"
+CAM_RE="radxa-zero3-($(echo $CAMERAS | tr ' ' '|'))\.dtbo"
 # set when rkaiq inside rkcam failed to start (exit 4): until the next boot
 # the ISP runs in rkaiq_3A_server again and rkcam without isp_* controls
 ISP_FALLBACK=/run/rkfpv-isp-server
@@ -38,14 +41,14 @@ val() { "$FPV" get "$1" 2>/dev/null | sed -n "s/^$1 = //p"; }
 
 # ---------------------------------------------------------------- camera
 
-# The camera driver is a module (imx462.ko, ~20 s into boot). The ISP waits
+# The camera driver is a module (imx462.ko / ov9281.ko, ~20 s into boot). The ISP waits
 # for it only with initcall_blacklist=rkisp_clr_unready_dev on the kernel
 # command line (install.sh adds it); without that the sensor is never linked.
 # Re-binding D-PHY + ISP would pick it up, but on this kernel that is a
 # use-after-free (kernel oops), so: say what is wrong and stop.
 cam_attach() {
 	$MEDIA -p 2>/dev/null | grep -q "entity [0-9]*: m0[0-9]_" && return 0
-	if ls /sys/bus/i2c/drivers/imx462/ 2>/dev/null | grep -q "^[0-9]" &&
+	if ls /sys/bus/i2c/drivers/imx462/ /sys/bus/i2c/drivers/ov9281/ 2>/dev/null | grep -q "^[0-9]" &&
 		! grep -q "initcall_blacklist=rkisp_clr_unready_dev" /proc/cmdline; then
 		log "camera driver loaded but not linked to the ISP: initcall_blacklist=rkisp_clr_unready_dev is missing from the kernel command line (reinstall, then reboot)"
 	fi
@@ -56,12 +59,17 @@ sensor_entity() {
 	$MEDIA -p 2>/dev/null | sed -n 's/^- entity [0-9]*: \(m0[0-9]_[a-z]_[a-z0-9]* [0-9a-f-]*\) .*/\1/p' | head -1
 }
 
-# Full 1920x1080 readout; the ISP output is cropped to the encoded aspect
-# ratio (centred, multiple of 8) and scaled by the main path to size.
+# Full readout (IMX462 / IMX290 1920x1080; OV9281 1280x720, its default mode:
+# rkaiq's IQ file is made for it); the ISP output is cropped to the encoded
+# aspect ratio (centred, multiple of 8) and scaled by the main path to size.
 sensor_mode() {
 	ent=$(sensor_entity)
 	[ -n "$ent" ] || { log "no camera in the media graph (overlay? fpv get camera)"; return 1; }
-	mode=1920x1080; sw=1920; sh=1080
+	case "$ent" in
+		*ov9281*) sw=1280; sh=720 ;;
+		*) sw=1920; sh=1080 ;;
+	esac
+	mode=${sw}x$sh
 	size=$(val size); ew=${size%x*}; eh=${size#*x}
 	cw=$sw; ch=$((sw * eh / ew / 8 * 8))
 	[ "$ch" -gt "$sh" ] && { ch=$sh; cw=$((sh * ew / eh / 8 * 8)); }
@@ -176,27 +184,27 @@ link_run() {
 # ---------------------------------------------------------------- boot overlay
 
 # The camera module is a device-tree overlay. Enable radxa-zero3-<camera>.dtbo,
-# disable the other one (both claim i2c2 0x1a and csi2_dphy0), and point
+# disable the others (they all claim csi2_dphy0), and point
 # extlinux.conf at it. extlinux.conf is backed up first.
 camera_sync() {
 	cam=$(val camera)
-	case "$cam" in imx462|imx290) ;; *) log "camera-sync: unknown camera '$cam'"; return 1 ;; esac
+	case " $CAMERAS " in *" $cam "*) ;; *) log "camera-sync: unknown camera '$cam'"; return 1 ;; esac
 	want=radxa-zero3-$cam.dtbo
 	if [ ! -f "$DTBO/$want" ] && [ ! -f "$DTBO/$want.disabled" ]; then
-		log "camera-sync: $DTBO/$want missing (zero3w/install.sh installs both overlays)"
+		log "camera-sync: $DTBO/$want missing (zero3w/install.sh installs the overlays)"
 		return 1
 	fi
-	grep -Eq 'radxa-zero3-imx(462|290)\.dtbo' "$EXTLINUX" 2>/dev/null || {
-		log "camera-sync: no imx462 / imx290 overlay in $EXTLINUX: not changed"
+	grep -Eq "$CAM_RE" "$EXTLINUX" 2>/dev/null || {
+		log "camera-sync: no camera overlay ($CAMERAS) in $EXTLINUX: not changed"
 		return 1
 	}
-	for o in imx462 imx290; do
+	for o in $CAMERAS; do
 		[ "$o" = "$cam" ] && continue
 		[ -f "$DTBO/radxa-zero3-$o.dtbo" ] && mv -f "$DTBO/radxa-zero3-$o.dtbo" "$DTBO/radxa-zero3-$o.dtbo.disabled"
 	done
 	[ -f "$DTBO/$want" ] || mv -f "$DTBO/$want.disabled" "$DTBO/$want"
 	cp -p "$EXTLINUX" "$EXTLINUX.fpv-bak"
-	sed -E "s#radxa-zero3-imx(462|290)\.dtbo#$want#g" "$EXTLINUX.fpv-bak" > "$EXTLINUX.tmp" &&
+	sed -E "s#$CAM_RE#$want#g" "$EXTLINUX.fpv-bak" > "$EXTLINUX.tmp" &&
 		mv -f "$EXTLINUX.tmp" "$EXTLINUX" || { log "camera-sync: cannot write $EXTLINUX"; return 1; }
 	sync
 	log "camera-sync: $want at the next boot"

@@ -19,9 +19,10 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
   - `SIGHUP` applies `rc`, `bitrate`, `max_bitrate` and `gop` live; `fpv set` sends it.
   - It writes rkfpv's `stats:` line to `/userdata/log/rkfpv.log`, which is what `fpv status` reads.
   - If no frame arrives for 10 s, it exits 3 and systemd restarts the pipeline.
-- **The sensor** always reads the full 1920×1080. The ISP scales that picture to `size`, so 720p keeps the whole field of view. The IMX462 and IMX290 have no binning.
-- **`camera`** (`imx462` or `imx290`) selects the device-tree overlay and so the IQ file (`/etc/iqfiles/imx462_*` or `imx290_*`).
-  - `fpv set camera imx290` enables `radxa-zero3-imx290.dtbo` and disables the other overlay.
+- **The sensor** always reads its full picture: 1920×1080 on the IMX462 and IMX290, 1280×720 on the OV9281. The ISP scales that picture down to `size`, so 720p keeps the whole field of view. The IMX462 and IMX290 have no binning.
+- **`camera`** (`imx462`, `imx290` or `ov9281`) selects the device-tree overlay and so the IQ file (`/etc/iqfiles/imx462_*`, `imx290_*` or `ov9281_*`).
+  - `fpv set camera imx290` enables `radxa-zero3-imx290.dtbo` and disables the other overlays.
+  - **OV9281** (mono, global shutter, `rk356x/ov9281/`): 720p only, because the ISP does not scale up. `fpv set` refuses a 1080p `size` with it, so switch with `fpv set video_mode 720p60 camera ov9281`. The picture is grey: its IQ file has every colour step off, and the `isp_*` colour controls do nothing.
   - It also updates `/boot/extlinux/extlinux.conf`, keeping a backup in `.fpv-bak`. The change takes effect at the next boot.
 - **Link supervisor:** `rkfpv-link.service` brings the radio up and restarts it when the WiFi card drops off USB, the same checks as S99fpv.
 - **`fpv mode debug`** (`/userdata/fpv.off`) keeps both services from starting at boot.
@@ -55,7 +56,7 @@ What it needs:
 - **A Debian bookworm arm64 sysroot** (`Z3W_SYSROOT`). With a newer glibc, the binaries won't start on Radxa OS: they would need `GLIBC_2.38`.
 - **FFmpeg's libavformat, libavcodec and libavutil** (the DVR writes its files with them) in the sysroot: the headers from `libavformat-dev` (`usr/include/aarch64-linux-gnu/libav*`) and the `.so` files from the board (`adb pull /usr/lib/aarch64-linux-gnu/libavformat.so.59` and the same for `libavcodec.so.59`, `libavutil.so.57`, with `libavformat.so` links to them in `usr/lib/aarch64-linux-gnu/`). Radxa OS has them installed.
 - **Radxa OS's rkaiq** (`Z3W_RKAIQ`): `usr/include/rkaiq/` and `usr/lib/librkaiq.so` from the `camera-engine-rkaiq` package (6.8.0-rk3568). Copy them from a board (`adb pull /usr/include/rkaiq`, `adb pull /usr/lib/librkaiq.so`) or from the image (`debugfs -R "rdump /usr/include/rkaiq <dir>/usr/include"`).
-- **`KDIR`** (optional): the board kernel's headers. With it, the package also carries `imx462.ko`, the driver for both sensors.
+- **`KDIR`** (optional): the board kernel's headers. With it, the package also carries `imx462.ko` (IMX462 and IMX290) and `ov9281.ko`.
 
 ## Install (board)
 ```sh
@@ -68,6 +69,7 @@ What the installer does:
 - **Backup first.** Everything it replaces goes to `/userdata/zero3w-backup/`, on the first install only. To roll back: `sudo sh /userdata/zero3w-backup/install.sh --rollback`.
 - **Settings.** It keeps existing `/etc/rkfpv.conf` and `/etc/wfb.yaml`. On a first install it takes the values from the old test kit's `/opt/rkfpv-air/air.conf`. The package's defaults are the shared files plus `BOARD_DEFAULTS` from `boards/zero3w.conf`.
 - **FC UART.** It enables UART3-M0 (pins 3/5) for telemetry, unless that UART is the console.
+- **Cameras.** It installs the drivers the package carries and all three overlays; the ones not in use stay `.disabled` until `fpv set camera` picks one. If there is no OV9281 IQ file, it makes `/etc/iqfiles/ov9281_RPI-OV9281_default.json` from the IMX462 one (`mkiq.py`).
 - **Old kit service.** `rkfpv-air.service` is disabled but stays installed.
 - **Camera at boot.** It adds `initcall_blacklist=rkisp_clr_unready_dev` to the kernel command line in `extlinux.conf`.
   - The camera driver is a module that loads about 20 s into boot. Without this option the ISP stops waiting for cameras at about 13 s and the sensor is never linked.
