@@ -188,6 +188,31 @@ fpv set video_mode custom > /dev/null && ok "video_mode custom accepted" || bad 
 cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && ok "video_mode custom changes nothing" || bad "video_mode custom changed the config"
 fpv set video_mode 720p60 > /dev/null 2>&1 && bad "video_mode 720p60 accepted" || ok "unknown video_mode refused"
 cmp -s "$T/a" "$T/root/etc/rkfpv.conf" && ok "files untouched after a bad video_mode" || bad "bad video_mode changed the config"
+choices() { fpv schema --json | python3 -c 'import json,sys; print(",".join(next(p for p in json.load(sys.stdin)["params"] if p["key"]==sys.argv[1])["choices"]))' "$1"; }
+setup
+check "SC3336 / no camera: video modes" "720p30,1080p30,1296p30,648p60,custom" "$(choices video_mode)"
+fpv set video_mode 720p120 > /dev/null 2>&1 && bad "720p120 accepted without a GC2093" || ok "720p120 refused without a GC2093"
+
+# GC2093: other modes, found from the kernel's subdev name
+mkdir -p "$T/root/sys/class/video4linux/v4l-subdev0" "$T/root/sys/class/video4linux/v4l-subdev2"
+echo rockchip-mipi-csi2 > "$T/root/sys/class/video4linux/v4l-subdev0/name"
+echo "m00_b_gc2093 4-0037" > "$T/root/sys/class/video4linux/v4l-subdev2/name"
+check "GC2093: video modes" "720p30,1080p30,720p60,1080p60,720p120,custom" "$(choices video_mode)"
+check "GC2093: sensor modes" "auto,1280x720" "$(choices sensor)"
+for m in 720p60 1080p60 720p120 1080p30 720p30; do
+	fpv set video_mode $m > /dev/null && ok "GC2093 video_mode $m" || bad "GC2093 $m: $(fpv set video_mode $m 2>&1)"
+	check "GC2093 $m reads back" "video_mode = $m" "$(fpv get video_mode)"
+done
+for m in 648p60 1296p30; do
+	fpv set video_mode $m > /dev/null 2>&1 && bad "$m accepted on the GC2093" || ok "$m refused on the GC2093"
+done
+fpv set fps 90 > /dev/null 2>&1 && bad "fps 90 in the full mode accepted" || ok "GC2093: fps 90 needs the crop mode"
+fpv set video_mode 720p120 fps 90 > /dev/null && ok "GC2093: fps 90 in the crop mode" || bad "fps 90 in the crop mode"
+# a config from an SC3336: the value set now stays in the list
+sed -i 's/^size = .*/size = 1152x648/; s/^sensor = .*/sensor = 1152x648/; s/^fps = .*/fps = 60/' "$T/root/etc/rkfpv.conf"
+check "GC2093: the old camera's mode is still shown" "720p30,1080p30,720p60,1080p60,720p120,custom,648p60" "$(choices video_mode)"
+fpv set video_mode 720p60 > /dev/null && ok "and can be left" || bad "leave 648p60: $(fpv set video_mode 720p60 2>&1)"
+setup
 fpv set video_mode 648p60 fps 50 > /dev/null && ok "keys after video_mode win" || bad "video_mode + fps: $(fpv set video_mode 648p60 fps 50 2>&1)"
 check "fps after video_mode" "fps = 50|video_mode = custom" "$(fpv get fps video_mode | tr '\n' '|' | sed 's/|$//')"
 fpv set fps video_mode > /dev/null 2>&1 && bad "value 'video_mode' read as a key" || ok "a value is never read as a key"

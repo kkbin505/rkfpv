@@ -6,6 +6,7 @@
  * Plus the runtime image controls (isp_apply): every control is either a
  * value or "iq" = the IQ file's own value, read at start as the baseline. */
 #include "isp.h"
+#include "sensor.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,7 +106,8 @@ static void read_baseline(void)
  * "m<NN>_<f|b>_<sensor> <bus>-<addr>".
  * The mode is sticky in the driver (sc3336: cur_mode only changes in
  * set_fmt), so w = h = 0 (sensor = auto) sets the driver's first mode
- * (supported_modes[0], the default at boot: 2304x1296 on SC3336) - else a
+ * (supported_modes[0], the default at boot: 2304x1296 on SC3336,
+ * 1920x1080 on GC2093) - else a
  * 1152x648 run would leave the binned mode for every later start.
  * *got_w / *got_h: the mode the sensor is in afterwards. */
 static int sensor_set_size(int w, int h, int *got_w, int *got_h)
@@ -118,9 +120,8 @@ static int sensor_set_size(int w, int h, int *got_w, int *got_h)
 			continue;
 		int ok = fgets(name, sizeof(name), f) != NULL;
 		fclose(f);
-		unsigned n;
-		char side;
-		if (!ok || sscanf(name, "m%2u_%c_", &n, &side) != 2 || (side != 'f' && side != 'b'))
+		char sensor[32];
+		if (!ok || !sensor_subdev_name(name, sensor, sizeof(sensor)))
 			continue;
 		name[strcspn(name, "\n")] = 0;
 

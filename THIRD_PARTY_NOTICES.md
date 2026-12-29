@@ -79,6 +79,7 @@ Each patch file is a derivative of the project it patches and stays under that p
 | `luckfox/sdk-patches/0001`–`0006` | Linux kernel in the Luckfox Pico SDK (device trees, config, dwc3, SC3336 driver, MIPI CSI-2) | GPL-2.0 |
 | `luckfox/sdk-patches/0007` | Luckfox SDK android-tools build script (adbd device name) | Apache-2.0 (android-tools) |
 | `luckfox/sdk-patches/0008` | Luckfox SDK Buildroot defconfig | GPL-2.0 (Buildroot) |
+| `luckfox/sdk-patches/0010` | Linux kernel in the Luckfox Pico SDK (GC2093 driver and device tree; register values from Rockchip's drivers) | GPL-2.0 |
 
 ## Downloaded at build time (not in this repository)
 `luckfox/build-deps.sh` and `gs/build.sh` fetch these at pinned revisions and build them. They are separate programs and kernel modules: rkfpv talks to wfb-ng over UDP and does not link against any of them.

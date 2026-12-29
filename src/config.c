@@ -375,25 +375,29 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 	return bad;
 }
 
-/* The sensor modes (SC3336: 2304x1296 up to 30 fps, binned 1152x648 up to
- * 60 fps; "auto" = the full mode). A combination the sensor cannot deliver
- * would stop the pipeline at start: fall back to a mode that always works. */
-int config_check(rkfpv_config_t *c)
+/* A size / fps / sensor combination the camera cannot deliver would stop the
+ * pipeline at start: fall back to a mode that every camera has. */
+int config_check(rkfpv_config_t *c, const sensor_info_t *s)
 {
-	int sw = c->sensor_w ? c->sensor_w : SENSOR_FULL_W;
-	int sh = c->sensor_h ? c->sensor_h : SENSOR_FULL_H;
-	int binned = c->sensor_w == SENSOR_BIN_W && c->sensor_h == SENSOR_BIN_H;
-	const char *why = NULL;
-	if (c->width > sw || c->height > sh)
-		why = "size is larger than the sensor mode";
-	else if (binned && (c->width != SENSOR_BIN_W || c->height != SENSOR_BIN_H))
-		why = "sensor 1152x648 needs size 1152x648";
-	else if (c->fps > SENSOR_FULL_FPS && !binned)
-		why = "more than 30 fps needs sensor 1152x648";
-	else if (c->fps > SENSOR_BIN_FPS)
-		why = "the sensor has no mode faster than 60 fps";
+	int fast = c->sensor_w == s->fast_w && c->sensor_h == s->fast_h;
+	int full = !c->sensor_w || (c->sensor_w == s->full_w && c->sensor_h == s->full_h);
+	int sw = c->sensor_w ? c->sensor_w : s->full_w;
+	int sh = c->sensor_h ? c->sensor_h : s->full_h;
+	char why[96] = "";
+	if (!fast && !full)
+		snprintf(why, sizeof(why), "the %s has no %dx%d mode", s->name, sw, sh);
+	else if (c->width > sw || c->height > sh)
+		snprintf(why, sizeof(why), "size is larger than the sensor mode");
+	else if (fast && (c->width != s->fast_w || c->height != s->fast_h))
+		snprintf(why, sizeof(why), "sensor %dx%d needs size %dx%d", s->fast_w, s->fast_h,
+			 s->fast_w, s->fast_h);
+	else if (c->fps > s->full_fps && !fast)
+		snprintf(why, sizeof(why), "more than %d fps needs sensor %dx%d", s->full_fps,
+			 s->fast_w, s->fast_h);
+	else if (c->fps > s->fast_fps)
+		snprintf(why, sizeof(why), "the %s has no mode faster than %d fps", s->name, s->fast_fps);
 	int fixes = 0;
-	if (why) {
+	if (why[0]) {
 		fprintf(stderr, "config: WARNING: size %dx%d fps %d sensor %s%dx%d: %s; "
 			"using size 1280x720 fps 30 sensor auto\n", c->width, c->height, c->fps,
 			c->sensor_w ? "" : "auto=", sw, sh, why);
@@ -401,8 +405,8 @@ int config_check(rkfpv_config_t *c)
 		c->height = 720;
 		c->fps = 30;
 		c->sensor_w = c->sensor_h = 0;
-		sw = SENSOR_FULL_W;
-		sh = SENSOR_FULL_H;
+		sw = s->full_w;
+		sh = s->full_h;
 		fixes++;
 	}
 	if (c->dvr_width && (c->dvr_width > sw || c->dvr_height > sh)) {

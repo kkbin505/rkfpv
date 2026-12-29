@@ -79,9 +79,9 @@ OPENIPC_KEY_MD5=24767056dc165963fe6db7794aee12cd
 #         boot    next boot
 params() {
 	cat <<'EOF'
-size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Advanced|Capture resolution, set by video_mode (1152x648 only with sensor = 1152x648)
-sensor|rkfpv||enum|auto,1152x648||auto|video|Advanced|Sensor mode, set by video_mode. auto = full 2304x1296, up to 30 fps; 1152x648 = 2x2 binning, up to 60 fps
-fps|rkfpv||int|1|60|30|video|Advanced|Frame rate, set by video_mode (above 30 needs sensor = 1152x648)
+size|rkfpv||enum|1152x648,1280x720,1920x1080,2304x1296||1280x720|video|Advanced|Capture resolution, set by video_mode (1152x648 only with sensor = 1152x648; 2304x1296 only on the SC3336)
+sensor|rkfpv||enum|auto,1152x648,1280x720||auto|video|Advanced|Sensor mode, set by video_mode. auto = full picture: SC3336 2304x1296 up to 30 fps, GC2093 1920x1080 up to 60 fps. SC3336: 1152x648 = 2x2 binning, up to 60 fps. GC2093: 1280x720 = centre crop, up to 120 fps
+fps|rkfpv||int|1|120|30|video|Advanced|Frame rate, set by video_mode (the limit depends on the camera and the sensor mode)
 rc|rkfpv||enum|cbr,vbr||cbr|venc|Video|Rate control: cbr = constant, vbr = variable
 bitrate|rkfpv||int|100|50000|3500|venc|Video|Target bitrate, kbit/s
 max_bitrate|rkfpv||int|0|50000|0|venc|Video|VBR peak, kbit/s (0 = encoder default)
@@ -91,7 +91,7 @@ slice_bytes|rkfpv||int|0|65536|0|video|Video|Slice size, bytes (0 = one slice pe
 intra_refresh|rkfpv||int|0|64|0|video|Video|Rolling intra refresh rows (0 = off, IDR every gop)
 pkt_size|rkfpv||int|200|4000|1400|video|Video|RTP packet size, bytes
 pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC ground stations)
-video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,custom||720p30|video|Camera|Resolution and frame rate. 720p30, 1080p30, 1296p30: full sensor, up to 30 fps; 648p60: 1152x648 at 60 fps from the 2x2-binned sensor mode (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC); custom: size, fps and sensor set one by one
+video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,720p60,1080p60,720p120,custom||720p30|video|Camera|Resolution and frame rate; the list depends on the camera. SC3336: 720p30, 1080p30, 1296p30 full sensor; 648p60 = 2x2 binning (experimental). GC2093: 720p30, 1080p30, 720p60, 1080p60 full sensor; 720p120 = centre crop, 2/3 of the field of view, sensor overclocked (experimental). custom: size, fps and sensor set one by one
 mirror|rkfpv||bool|0|1|0|video|Camera|Mirror left-right
 flip|rkfpv||bool|0|1|0|video|Camera|Flip upside down (mirror + flip = rotate 180, for a camera mounted upside down)
 frame_tap|rkfpv||bool|0|1|0|video|Camera|Grey copy of the camera picture in shared memory (/dev/shm/rkfpv-frame) for programs on the board, e.g. detection. Costs a third camera buffer (about 1.4 MB at 720p). See docs/extending.md
@@ -210,16 +210,54 @@ read_value() {
 
 # video_mode <-> sensor/size/fps. The modes the configurator offers; any
 # other combination reads as "custom".
+# The camera on the board, from the kernel ("m00_b_gc2093 4-0037"), and its
+# modes: the same table as src/sensor.c. No camera or an unknown one counts
+# as the SC3336, as in rkfpv.
+camera_name() {
+	for f in "$R"/sys/class/video4linux/v4l-subdev*/name; do
+		[ -r "$f" ] || continue
+		read -r n < "$f"
+		case "$n" in m[0-9][0-9]_[fb]_gc2093\ *) echo gc2093; return ;; esac
+	done
+	echo sc3336
+}
+camera_modes() {	# sets CAM, FULL, FULL_FPS, FAST, FAST_FPS, FAST_MODE, CAM_*
+	CAM=$(camera_name)
+	case "$CAM" in
+		gc2093)
+			FULL=1920x1080 FULL_FPS=60 FAST=1280x720 FAST_FPS=120 FAST_MODE=720p120
+			CAM_VIDEO_MODES=720p30,1080p30,720p60,1080p60,720p120,custom
+			CAM_SIZES=1280x720,1920x1080 ;;
+		*)
+			FULL=2304x1296 FULL_FPS=30 FAST=1152x648 FAST_FPS=60 FAST_MODE=648p60
+			CAM_VIDEO_MODES=720p30,1080p30,1296p30,648p60,custom
+			CAM_SIZES=1152x648,1280x720,1920x1080,2304x1296 ;;
+	esac
+}
+# the choices to show for <key>: what this camera has, plus the value that
+# is set now (it may be from another camera). <all choices> for other keys.
+camera_choices() {	# <key> <all choices>
+	case "$1" in
+		video_mode) c=$CAM_VIDEO_MODES ;; size) c=$CAM_SIZES ;; sensor) c=auto,$FAST ;;
+		*) echo "$2"; return ;;
+	esac
+	cur=$(get_value "$1")
+	case ",$c," in *",$cur,"*) ;; *) c=$c,$cur ;; esac
+	echo "$c"
+}
 video_mode_keys() {	# <mode> -> "sensor X size Y fps Z" (nothing for custom)
 	case "$1" in
 		720p30) echo "sensor auto size 1280x720 fps 30" ;;
 		1080p30) echo "sensor auto size 1920x1080 fps 30" ;;
 		1296p30) echo "sensor auto size 2304x1296 fps 30" ;;
 		648p60) echo "sensor 1152x648 size 1152x648 fps 60" ;;
+		720p60) echo "sensor auto size 1280x720 fps 60" ;;
+		1080p60) echo "sensor auto size 1920x1080 fps 60" ;;
+		720p120) echo "sensor 1280x720 size 1280x720 fps 120" ;;
 	esac
 }
 video_mode_of() {	# <sensor> <size> <fps> -> mode, or custom
-	for m in 720p30 1080p30 1296p30 648p60; do
+	for m in 720p30 1080p30 1296p30 648p60 720p60 1080p60 720p120; do
 		[ "$(video_mode_keys $m)" = "sensor $1 size $2 fps $3" ] && { echo $m; return; }
 	done
 	echo custom
@@ -402,11 +440,12 @@ cmd_get() {
 }
 
 cmd_schema() {
+	camera_modes
 	if [ "$JSON" != 1 ]; then
 		printf '%-18s %-9s %-8s %-22s %-10s %s\n' KEY GROUP APPLY RANGE VALUE HELP
 		params | while IFS='|' read -r k file section type min max def apply group help; do
 			case "$type" in
-				enum) range=$min ;; *) range="$min..$max" ;;
+				enum) range=$(camera_choices "$k" "$min") ;; *) range="$min..$max" ;;
 			esac
 			[ "$type" != "${type#*+}" ] && range="$range,$(echo "${type#*+}" | tr + ,)"
 			printf '%-18s %-9s %-8s %-22s %-10s %s\n' "$k" "$group" "$apply" "$range" "$(get_value "$k")" "$help"
@@ -421,7 +460,7 @@ cmd_schema() {
 			printf '"specials":["%s"],' "$(echo "${type#*+}" | sed 's/+/","/g')"
 		fi
 		if [ "$type" = enum ]; then
-			printf '"choices":["%s"],' "$(echo "$min" | sed 's/,/","/g')"
+			printf '"choices":["%s"],' "$(camera_choices "$k" "$min" | sed 's/,/","/g')"
 		elif [ "$type" = str ]; then
 			printf '"min":%s,"max":%s,"pattern":"^[A-Za-z0-9_.-]*$",' "$min" "$max"
 		else
@@ -464,19 +503,23 @@ cmd_set() {
 		i=$((i + 2))
 	done
 	[ "$fn" -gt "$fk" ] || die "fec_n ($fn) must be larger than fec_k ($fk)"
-	# 60 fps mode: the binned sensor mode gives 1152x648 only, and the full
-	# sensor mode runs up to 30 fps. Checked when one of the three changes
-	# (video_mode sets all three: fpv set video_mode 648p60)
+	# the camera's modes: the full one (sensor = auto) takes any size up to
+	# FULL_FPS, the fast one (binned / cropped) only its own size. Checked
+	# when one of the three changes (video_mode sets all three)
 	if [ $cam = 1 ]; then
-		if [ "$sen" = 1152x648 ] && [ "$sz" != 1152x648 ]; then
-			die "sensor = 1152x648 needs size = 1152x648 (got size $sz); to switch: fpv set video_mode 648p60"
-		fi
-		if [ "$sen" != 1152x648 ] && [ "$sz" = 1152x648 ]; then
-			die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); to switch: fpv set video_mode 648p60"
-		fi
-		if [ "$sen" != 1152x648 ] && [ "$fr" -gt 30 ]; then
-			die "fps $fr needs sensor = 1152x648 and size = 1152x648 (sensor = $sen runs up to 30 fps); for 60 fps: fpv set video_mode 648p60"
-		fi
+		camera_modes
+		hint="to switch: fpv set video_mode $FAST_MODE"
+		case "$sen" in
+			auto)
+				[ "$sz" != 1152x648 ] || [ $CAM = sc3336 ] || die "the $CAM has no 1152x648 mode (video_mode: $CAM_VIDEO_MODES)"
+				[ "$sz" != 1152x648 ] || die "size = 1152x648 needs sensor = 1152x648 (sensor is $sen); $hint"
+				[ "${sz%x*}" -le "${FULL%x*}" ] || die "size = $sz is larger than the $CAM's $FULL (video_mode: $CAM_VIDEO_MODES)"
+				[ "$fr" -le $FULL_FPS ] || die "fps $fr needs sensor = $FAST and size = $FAST (sensor = auto runs up to $FULL_FPS fps on the $CAM); $hint" ;;
+			"$FAST")
+				[ "$sz" = "$FAST" ] || die "sensor = $FAST needs size = $FAST (got size $sz); $hint"
+				[ "$fr" -le $FAST_FPS ] || die "fps $fr: sensor = $FAST runs up to $FAST_FPS fps on the $CAM" ;;
+			*) die "the $CAM has no $sen sensor mode (video_mode: $CAM_VIDEO_MODES)" ;;
+		esac
 	fi
 
 	# 2. edit copies, then move both into place

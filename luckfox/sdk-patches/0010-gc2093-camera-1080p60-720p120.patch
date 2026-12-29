@@ -1,0 +1,644 @@
+GC2093 camera on the Pico Mini / Pico (device tree node next to the SC3336, module, loaded at boot), and its driver modes: linear 1080p60 (30 fps = longer frame) and 720p120 centre crop, plus the vblank reset on a mode change and mirror + flip written together. See docs/gc2093.md in rkfpv.
+
+diff --git a/sysdrv/drv_ko/insmod_ko.sh b/sysdrv/drv_ko/insmod_ko.sh
+index 769c787..e282ca6 100644
+--- a/sysdrv/drv_ko/insmod_ko.sh
++++ b/sysdrv/drv_ko/insmod_ko.sh
+@@ -14,7 +14,7 @@ __insmod()
+ 
+ __rmmod_camera_sensor()
+ {
+-	for item in `echo "imx415 os04a10 sc4336 sc3336 sc530ai gc2053 sc200ai sc401ai sc450ai techpoint mis5001 mia1321"`
++	for item in `echo "imx415 os04a10 sc4336 sc3336 sc530ai gc2053 gc2093 sc200ai sc401ai sc450ai techpoint mis5001 mia1321"`
+ 	do
+ 		if lsmod | grep $item | awk '{print $3}' |grep -w 0;then
+ 			rmmod $item
+@@ -52,6 +52,7 @@ __insmod sc4336.ko
+ __insmod sc3336.ko
+ __insmod sc530ai.ko
+ __insmod gc2053.ko
++__insmod gc2093.ko
+ __insmod sc200ai.ko
+ __insmod sc401ai.ko
+ __insmod sc450ai.ko
+diff --git a/sysdrv/source/kernel/arch/arm/boot/dts/rv1103-luckfox-pico-ipc.dtsi b/sysdrv/source/kernel/arch/arm/boot/dts/rv1103-luckfox-pico-ipc.dtsi
+index d7b50e1..477a088 100755
+--- a/sysdrv/source/kernel/arch/arm/boot/dts/rv1103-luckfox-pico-ipc.dtsi
++++ b/sysdrv/source/kernel/arch/arm/boot/dts/rv1103-luckfox-pico-ipc.dtsi
+@@ -150,6 +150,13 @@
+ 				remote-endpoint = <&sc530ai_out>;
+ 				data-lanes = <1 2>;
+ 			};
++
++			/* rkfpv: GalaxyCore GC2093 (1080p, 2 lanes) */
++			csi_dphy_input3: endpoint@3 {
++				reg = <3>;
++				remote-endpoint = <&gc2093_out>;
++				data-lanes = <1 2>;
++			};
+ 		};
+ 
+ 		port@1 {
+@@ -233,6 +240,29 @@
+ 			};
+ 		};
+ 	};
++
++	/* rkfpv: GC2093, same connector pins as the sensors above. The module
++	 * and lens names select the IQ file gc2093_SIDA209300461_60IRC_F20. */
++	gc2093: gc2093@37 {
++		compatible = "galaxycore,gc2093";
++		status = "okay";
++		reg = <0x37>;
++		clocks = <&cru MCLK_REF_MIPI0>;
++		clock-names = "xvclk";
++		pwdn-gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&mipi_refclk_out0>;
++		rockchip,camera-module-index = <0>;
++		rockchip,camera-module-facing = "back";
++		rockchip,camera-module-name = "SIDA209300461";
++		rockchip,camera-module-lens-name = "60IRC_F20";
++		port {
++			gc2093_out: endpoint {
++				remote-endpoint = <&csi_dphy_input3>;
++				data-lanes = <1 2>;
++			};
++		};
++	};
+ };
+ 
+ &mipi0_csi2 {
+diff --git a/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig b/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
+index c531427..ee656ef 100755
+--- a/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
++++ b/sysdrv/source/kernel/arch/arm/configs/luckfox_rv1106_linux_defconfig
+@@ -335,6 +335,7 @@ CONFIG_VIDEO_RK_IRCUT=y
+ CONFIG_VIDEO_IMX415=m
+ CONFIG_VIDEO_MIS5001=m
+ CONFIG_VIDEO_MIA1321=m
++CONFIG_VIDEO_GC2093=m
+ CONFIG_VIDEO_SC3336=m
+ CONFIG_DRM=y
+ CONFIG_DRM_EDID=y
+diff --git a/sysdrv/source/kernel/drivers/media/i2c/gc2093.c b/sysdrv/source/kernel/drivers/media/i2c/gc2093.c
+index f612814..0ef780d 100644
+--- a/sysdrv/source/kernel/drivers/media/i2c/gc2093.c
++++ b/sysdrv/source/kernel/drivers/media/i2c/gc2093.c
+@@ -41,6 +41,7 @@
+ 
+ #define MIPI_FREQ_297M		297000000
+ #define MIPI_FREQ_396M		396000000
++#define MIPI_FREQ_486M		486000000
+ 
+ #define GC2093_XVCLK_FREQ	27000000
+ 
+@@ -61,6 +62,7 @@
+ #define GC2093_MIRROR_FLIP_REG	0x0017
+ #define MIRROR_MASK		BIT(0)
+ #define FLIP_MASK		BIT(1)
++#define MIRROR_FLIP_BASE	0x80	/* the other bits' reset value */
+ 
+ #define GC2093_REG_CTRL_MODE	0x003E
+ #define GC2093_MODE_SW_STANDBY	0x11
+@@ -98,6 +100,7 @@ static const char * const gc2093_supply_names[] = {
+ enum {
+ 	LINK_FREQ_297M_INDEX,
+ 	LINK_FREQ_396M_INDEX,
++	LINK_FREQ_486M_INDEX,
+ };
+ 
+ struct gain_reg_config {
+@@ -170,15 +173,16 @@ static const struct regmap_config gc2093_regmap_config = {
+ static const s64 link_freq_menu_items[] = {
+ 	MIPI_FREQ_297M,
+ 	MIPI_FREQ_396M,
++	MIPI_FREQ_486M,
+ };
+ 
+ /*
+  * window size=1920*1080 mipi@2lane
+- * mclk=27M mipi_clk=594Mbps
+- * pixel_line_total=2200 line_frame_total=1125
+- * row_time=29.62us frame_rate=30fps
++ * mclk=27M mipi_clk=792Mbps
++ * pixel_line_total=2640 line_frame_total=1250
++ * row_time=13.33us frame_rate=60fps
+  */
+-static const struct reg_sequence gc2093_1080p_liner_settings[] = {
++static const struct reg_sequence gc2093_1080p_hdr_settings[] = {
+ 	/* System */
+ 	{0x03fe, 0x80},
+ 	{0x03fe, 0x80},
+@@ -188,15 +192,15 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x03f3, 0x00},
+ 	{0x03f4, 0x36},
+ 	{0x03f5, 0xc0},
+-	{0x03f6, 0x0a},
++	{0x03f6, 0x0B},
+ 	{0x03f7, 0x01},
+-	{0x03f8, 0x2c},
+-	{0x03f9, 0x10},
++	{0x03f8, 0x58},
++	{0x03f9, 0x40},
+ 	{0x03fc, 0x8e},
+ 	/* Cisctl & Analog */
+ 	{0x0087, 0x18},
+ 	{0x00ee, 0x30},
+-	{0x00d0, 0xb7},
++	{0x00d0, 0xbf},
+ 	{0x01a0, 0x00},
+ 	{0x01a4, 0x40},
+ 	{0x01a5, 0x40},
+@@ -204,10 +208,10 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x01af, 0x09},
+ 	{0x0001, 0x00},
+ 	{0x0002, 0x02},
+-	{0x0003, 0x00},
++	{0x0003, 0x04},
+ 	{0x0004, 0x02},
+-	{0x0005, 0x04},
+-	{0x0006, 0x4c},
++	{0x0005, 0x02},
++	{0x0006, 0x94},
+ 	{0x0007, 0x00},
+ 	{0x0008, 0x11},
+ 	{0x0009, 0x00},
+@@ -221,7 +225,7 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x0013, 0x15},
+ 	{0x0019, 0x0c},
+ 	{0x0041, 0x04},
+-	{0x0042, 0x65},
++	{0x0042, 0xe2},
+ 	{0x0053, 0x60},
+ 	{0x008d, 0x92},
+ 	{0x0090, 0x00},
+@@ -233,10 +237,10 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x002e, 0x23},
+ 	{0x0037, 0x03},
+ 	{0x0043, 0x04},
+-	{0x0044, 0x38},
++	{0x0044, 0x20},
+ 	{0x004a, 0x01},
+-	{0x004b, 0x28},
+-	{0x0055, 0x38},
++	{0x004b, 0x20},
++	{0x0055, 0x30},
+ 	{0x006b, 0x44},
+ 	{0x0077, 0x00},
+ 	{0x0078, 0x20},
+@@ -249,8 +253,11 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	/* Isp */
+ 	{0x0102, 0x89},
+ 	{0x0104, 0x01},
+-	{0x010f, 0x00},
++	{0x010e, 0x01},
+ 	{0x0158, 0x00},
++	{0x0183, 0x01},
++	{0x0187, 0x50},
++	/* Dark sun*/
+ 	{0x0123, 0x08},
+ 	{0x0123, 0x00},
+ 	{0x0120, 0x01},
+@@ -265,13 +272,18 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x0026, 0x30},
+ 	{0x0142, 0x00},
+ 	{0x0149, 0x1e},
+-	{0x014a, 0x07},
+-	{0x014b, 0x80},
++	{0x014a, 0x0f},
++	{0x014b, 0x00},
+ 	{0x0155, 0x00},
+ 	{0x0414, 0x78},
+ 	{0x0415, 0x78},
+ 	{0x0416, 0x78},
+ 	{0x0417, 0x78},
++	{0x0454, 0x78},
++	{0x0455, 0x78},
++	{0x0456, 0x78},
++	{0x0457, 0x78},
++	{0x04e0, 0x18},
+ 	/* Window */
+ 	{0x0192, 0x02},
+ 	{0x0194, 0x03},
+@@ -285,19 +297,24 @@ static const struct reg_sequence gc2093_1080p_liner_settings[] = {
+ 	{0x0023, 0x2d},
+ 	{0x0201, 0x27},
+ 	{0x0202, 0x56},
+-	{0x0203, 0xce},
++	{0x0203, 0xb6},
+ 	{0x0212, 0x80},
+ 	{0x0213, 0x07},
++	{0x0215, 0x12},
+ 	{0x003e, 0x91},
++	/* HDR En */
++	{0x0027, 0x71},
++	{0x0215, 0x92},
++	{0x024d, 0x01},
+ };
+ 
+ /*
+  * window size=1920*1080 mipi@2lane
+  * mclk=27M mipi_clk=792Mbps
+- * pixel_line_total=2640 line_frame_total=1250
+- * row_time=13.33us frame_rate=60fps
++ * pixel_line_total=2640 line_frame_total=1500
++ * row_time=20us frame_rate=50fps
+  */
+-static const struct reg_sequence gc2093_1080p_hdr_settings[] = {
++static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+ 	/* System */
+ 	{0x03fe, 0x80},
+ 	{0x03fe, 0x80},
+@@ -339,8 +356,8 @@ static const struct reg_sequence gc2093_1080p_hdr_settings[] = {
+ 	{0x0010, 0x8c},
+ 	{0x0013, 0x15},
+ 	{0x0019, 0x0c},
+-	{0x0041, 0x04},
+-	{0x0042, 0xe2},
++	{0x0041, 0x05},
++	{0x0042, 0xdc},
+ 	{0x0053, 0x60},
+ 	{0x008d, 0x92},
+ 	{0x0090, 0x00},
+@@ -424,27 +441,164 @@ static const struct reg_sequence gc2093_1080p_hdr_settings[] = {
+ };
+ 
+ /*
+- * window size=1920*1080 mipi@2lane
+- * mclk=27M mipi_clk=792Mbps
+- * pixel_line_total=2640 line_frame_total=1500
+- * row_time=20us frame_rate=50fps
++ * rkfpv: linear 1280x720 @ 120 fps, centre crop (the sensor has no binning,
++ * so the field of view is 2/3 of the full array).
++ * Base: Rockchip's linear table from the RT-Thread fast-boot driver
++ * (drv_gc2093.c, USING_720P, PLL 0x63). Changed:
++ * - window 728 rows from row 176, output from its 5th row (0x000a,
++ *   0x000d/0x000e, 0x0192). The original reads exactly 720 rows and sends
++ *   only 719 lines: "csi size err", every frame is refused by the ISP.
++ * - output from column 323, not 320 (0x0194): the full mode starts at column
++ *   3; an even column swaps the Bayer colours (magenta picture).
++ * - frame length 767 (0x0041/0x0042). The shortest one is window + 36
++ *   (datasheet 9.10); the sensor stretches a shorter setting by itself.
++ * - PLL 0x03f8 = 0x6c for the rate:
++ *     fps = 27 MHz * 0x03f8 / 24 / 2 / (line 660 * frame 767) = 120.0
++ *   = 121.5 MHz, MIPI 972 Mbps/lane. The datasheet's 1080p60 runs at
++ *   99 MHz: this is an overclock (github.com/libc0607/gc2093_modes runs up
++ *   to 132 MHz on this sensor).
+  */
+-static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+-	/* System */
+-	{0x03fe, 0x80},
+-	{0x03fe, 0x80},
+-	{0x03fe, 0x80},
++static const struct reg_sequence gc2093_720p_120fps_settings[] = {
++	{0x03fe, 0xf0},
++	{0x03fe, 0xf0},
++	{0x03fe, 0xf0},
+ 	{0x03fe, 0x00},
+ 	{0x03f2, 0x00},
+ 	{0x03f3, 0x00},
+ 	{0x03f4, 0x36},
+ 	{0x03f5, 0xc0},
+-	{0x03f6, 0x0B},
++	{0x03f6, 0x0b},
++	{0x03f7, 0x01},
++	{0x03f8, 0x6c},
++	{0x03f9, 0x40},
++	{0x03fc, 0x8e},
++	{0x0087, 0x18},
++	{0x00ee, 0x30},
++	{0x00d0, 0xbf},
++	{0x01a0, 0x00},
++	{0x01a4, 0x40},
++	{0x01a5, 0x40},
++	{0x01a6, 0x40},
++	{0x01af, 0x09},
++	{0x0001, 0x00},
++	{0x0002, 0x02},
++	{0x0003, 0x04},
++	{0x0004, 0x02},
++	{0x0005, 0x02},
++	{0x0006, 0x94},
++	{0x0007, 0x00},
++	{0x0008, 0x11},
++	{0x0009, 0x00},
++	{0x000a, 0xb0},
++	{0x000b, 0x00},
++	{0x000c, 0x04},
++	{0x000d, 0x02},
++	{0x000e, 0xd8},
++	{0x000f, 0x07},
++	{0x0010, 0x8c},
++	{0x0013, 0x15},
++	{0x0019, 0x0c},
++	{0x0041, 0x02},
++	{0x0042, 0xff},
++	{0x0053, 0x60},
++	{0x008d, 0x92},
++	{0x0090, 0x00},
++	{0x00c7, 0xe1},
++	{0x001b, 0x73},
++	{0x0028, 0x0d},
++	{0x0029, 0x24},
++	{0x002b, 0x04},
++	{0x002e, 0x23},
++	{0x0037, 0x03},
++	{0x0043, 0x04},
++	{0x0044, 0x28},
++	{0x004a, 0x01},
++	{0x004b, 0x20},
++	{0x0055, 0x28},
++	{0x0066, 0x3f},
++	{0x0068, 0x3f},
++	{0x006b, 0x44},
++	{0x0077, 0x00},
++	{0x0078, 0x20},
++	{0x007c, 0xa1},
++	{0x00ce, 0x7c},
++	{0x00d3, 0xd4},
++	{0x00e6, 0x50},
++	{0x00b6, 0xc0},
++	{0x00b0, 0x68},
++	{0x008f, 0x41},
++	{0x0183, 0x00},
++	{0x0187, 0x50},
++	{0x0101, 0x0c},
++	{0x0102, 0x89},
++	{0x0104, 0x01},
++	{0x010f, 0x00},
++	{0x0158, 0x00},
++	{0x0123, 0x08},
++	{0x0123, 0x00},
++	{0x0120, 0x01},
++	{0x0121, 0x04},
++	{0x0122, 0xd8},
++	{0x0124, 0x03},
++	{0x0125, 0xff},
++	{0x0126, 0x00},
++	{0x001a, 0x8c},
++	{0x00c6, 0xe0},
++	{0x0026, 0x30},
++	{0x0142, 0x00},
++	{0x0149, 0x1e},
++	{0x014a, 0x0f},
++	{0x014b, 0x00},
++	{0x0155, 0x07},
++	{0x0414, 0x78},
++	{0x0415, 0x78},
++	{0x0416, 0x78},
++	{0x0417, 0x78},
++	{0x0454, 0x78},
++	{0x0455, 0x78},
++	{0x0456, 0x78},
++	{0x0457, 0x78},
++	{0x04e0, 0x18},
++	{0x0192, 0x04},
++	{0x0193, 0x01},
++	{0x0194, 0x43},
++	{0x0195, 0x02},
++	{0x0196, 0xd0},
++	{0x0197, 0x05},
++	{0x0198, 0x00},
++	{0x019a, 0x06},
++	{0x007b, 0x2a},
++	{0x0023, 0x2d},
++	{0x0201, 0x27},
++	{0x0202, 0x56},
++	{0x0203, 0xb6},
++	{0x0212, 0x80},
++	{0x0213, 0x07},
++	{0x0215, 0x12},
++	{0x003e, 0x91},
++};
++
++/*
++ * rkfpv: linear 1920x1080 @ 60 fps, full array (the datasheet's maximum).
++ * Slower rates = longer frame (vblank), with the same 14.4 ms readout.
++ * Base: the linear table above, with the full window of the HDR 60 fps table
++ * (0x000a/0x000d/0x000e, 0x0192-0x0198), frame length 1250 (0x0041/0x0042)
++ * and its PLL (0x03f8 = 0x58: row time 13.33 us, MIPI 792 Mbps/lane).
++ */
++static const struct reg_sequence gc2093_1080p_60fps_settings[] = {
++	{0x03fe, 0xf0},
++	{0x03fe, 0xf0},
++	{0x03fe, 0xf0},
++	{0x03fe, 0x00},
++	{0x03f2, 0x00},
++	{0x03f3, 0x00},
++	{0x03f4, 0x36},
++	{0x03f5, 0xc0},
++	{0x03f6, 0x0b},
+ 	{0x03f7, 0x01},
+ 	{0x03f8, 0x58},
+ 	{0x03f9, 0x40},
+ 	{0x03fc, 0x8e},
+-	/* Cisctl & Analog */
+ 	{0x0087, 0x18},
+ 	{0x00ee, 0x30},
+ 	{0x00d0, 0xbf},
+@@ -471,8 +625,8 @@ static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+ 	{0x0010, 0x8c},
+ 	{0x0013, 0x15},
+ 	{0x0019, 0x0c},
+-	{0x0041, 0x05},
+-	{0x0042, 0xdc},
++	{0x0041, 0x04},
++	{0x0042, 0xe2},
+ 	{0x0053, 0x60},
+ 	{0x008d, 0x92},
+ 	{0x0090, 0x00},
+@@ -484,44 +638,45 @@ static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+ 	{0x002e, 0x23},
+ 	{0x0037, 0x03},
+ 	{0x0043, 0x04},
+-	{0x0044, 0x20},
++	{0x0044, 0x28},
+ 	{0x004a, 0x01},
+ 	{0x004b, 0x20},
+-	{0x0055, 0x30},
++	{0x0055, 0x28},
++	{0x0066, 0x3f},
++	{0x0068, 0x3f},
+ 	{0x006b, 0x44},
+ 	{0x0077, 0x00},
+ 	{0x0078, 0x20},
+ 	{0x007c, 0xa1},
++	{0x00ce, 0x7c},
+ 	{0x00d3, 0xd4},
+ 	{0x00e6, 0x50},
+-	/* Gain */
+ 	{0x00b6, 0xc0},
+-	{0x00b0, 0x60},
+-	/* Isp */
++	{0x00b0, 0x68},
++	{0x008f, 0x41},
++	{0x0183, 0x00},
++	{0x0187, 0x50},
++	{0x0101, 0x0c},
+ 	{0x0102, 0x89},
+ 	{0x0104, 0x01},
+-	{0x010e, 0x01},
++	{0x010f, 0x00},
+ 	{0x0158, 0x00},
+-	{0x0183, 0x01},
+-	{0x0187, 0x50},
+-	/* Dark sun*/
+ 	{0x0123, 0x08},
+ 	{0x0123, 0x00},
+ 	{0x0120, 0x01},
+-	{0x0121, 0x00},
+-	{0x0122, 0x10},
++	{0x0121, 0x04},
++	{0x0122, 0xd8},
+ 	{0x0124, 0x03},
+ 	{0x0125, 0xff},
+-	{0x0126, 0x3c},
++	{0x0126, 0x00},
+ 	{0x001a, 0x8c},
+ 	{0x00c6, 0xe0},
+-	/* Blk */
+ 	{0x0026, 0x30},
+ 	{0x0142, 0x00},
+ 	{0x0149, 0x1e},
+ 	{0x014a, 0x0f},
+ 	{0x014b, 0x00},
+-	{0x0155, 0x00},
++	{0x0155, 0x07},
+ 	{0x0414, 0x78},
+ 	{0x0415, 0x78},
+ 	{0x0416, 0x78},
+@@ -531,14 +686,13 @@ static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+ 	{0x0456, 0x78},
+ 	{0x0457, 0x78},
+ 	{0x04e0, 0x18},
+-	/* Window */
+ 	{0x0192, 0x02},
++	{0x0193, 0x00},
+ 	{0x0194, 0x03},
+ 	{0x0195, 0x04},
+ 	{0x0196, 0x38},
+ 	{0x0197, 0x07},
+ 	{0x0198, 0x80},
+-	/* MIPI */
+ 	{0x019a, 0x06},
+ 	{0x007b, 0x2a},
+ 	{0x0023, 0x2d},
+@@ -549,26 +703,22 @@ static const struct reg_sequence gc2093_1080p_25fps_hdr_settings[] = {
+ 	{0x0213, 0x07},
+ 	{0x0215, 0x12},
+ 	{0x003e, 0x91},
+-	/* HDR En */
+-	{0x0027, 0x71},
+-	{0x0215, 0x92},
+-	{0x024d, 0x01},
+ };
+ 
+ static const struct gc2093_mode supported_modes[] = {
+-	{
++	{	/* default */
+ 		.width = 1920,
+ 		.height = 1080,
+ 		.max_fps = {
+ 			.numerator = 10000,
+-			.denominator = 300000,
++			.denominator = 600000,
+ 		},
+ 		.exp_def = 0x460,
+-		.hts_def = 0x898,
+-		.vts_def = 0x465,
+-		.link_freq_index = LINK_FREQ_297M_INDEX,
+-		.reg_list = gc2093_1080p_liner_settings,
+-		.reg_num = ARRAY_SIZE(gc2093_1080p_liner_settings),
++		.hts_def = 0xa50,
++		.vts_def = 0x4e2,
++		.link_freq_index = LINK_FREQ_396M_INDEX,
++		.reg_list = gc2093_1080p_60fps_settings,
++		.reg_num = ARRAY_SIZE(gc2093_1080p_60fps_settings),
+ 		.hdr_mode = NO_HDR,
+ 		.vc[PAD0] = V4L2_MBUS_CSI2_CHANNEL_0,
+ 	},
+@@ -610,6 +760,22 @@ static const struct gc2093_mode supported_modes[] = {
+ 		.vc[PAD2] = V4L2_MBUS_CSI2_CHANNEL_1,
+ 		.vc[PAD3] = V4L2_MBUS_CSI2_CHANNEL_1,//M->csi wr2
+ 	},
++	{	/* 1280x720 centre crop, picked by asking for 1280x720 */
++		.width = 1280,
++		.height = 720,
++		.max_fps = {
++			.numerator = 10000,
++			.denominator = 1200000,
++		},
++		.exp_def = 0x2e0,
++		.hts_def = 0xa50,
++		.vts_def = 0x2ff,
++		.link_freq_index = LINK_FREQ_486M_INDEX,
++		.reg_list = gc2093_720p_120fps_settings,
++		.reg_num = ARRAY_SIZE(gc2093_720p_120fps_settings),
++		.hdr_mode = NO_HDR,
++		.vc[PAD0] = V4L2_MBUS_CSI2_CHANNEL_0,
++	},
+ };
+ 
+ /* pixel rate = link frequency * 2 * lanes / BITS_PER_SAMPLE */
+@@ -770,14 +936,16 @@ static int gc2093_set_ctrl(struct v4l2_ctrl *ctrl)
+ 		dev_dbg(gc2093->dev, " set blank value 0x%x\n", ctrl->val);
+ 		break;
+ 	case V4L2_CID_HFLIP:
+-		dev_dbg(gc2093->dev, "set hflip 0x%x\n", ctrl->val);
+-		regmap_update_bits(gc2093->regmap, GC2093_MIRROR_FLIP_REG,
+-				   MIRROR_MASK, ctrl->val ? MIRROR_MASK : 0);
+-		break;
+-	case V4L2_CID_VFLIP:
+-		dev_dbg(gc2093->dev, "set vflip 0x%x\n", ctrl->val);
+-		regmap_update_bits(gc2093->regmap, GC2093_MIRROR_FLIP_REG,
+-				   FLIP_MASK,  ctrl->val ? FLIP_MASK : 0);
++		/* mirror and flip are one cluster, written together: the
++		 * register takes effect at the end of the frame and reads
++		 * back the old value until then, so a read-modify-write of
++		 * one bit right after the other loses the first one */
++		dev_dbg(gc2093->dev, "set hflip %d vflip %d\n",
++			gc2093->h_flip->val, gc2093->v_flip->val);
++		ret = gc2093_write_reg(gc2093, GC2093_MIRROR_FLIP_REG,
++				       MIRROR_FLIP_BASE |
++				       (gc2093->h_flip->val ? MIRROR_MASK : 0) |
++				       (gc2093->v_flip->val ? FLIP_MASK : 0));
+ 		break;
+ 	default:
+ 		dev_warn(gc2093->dev, "%s Unhandled id:0x%x, val:0x%x\n",
+@@ -822,12 +990,13 @@ static int gc2093_initialize_controls(struct gc2093 *gc2093)
+ 	handler->lock = &gc2093->lock;
+ 
+ 	gc2093->link_freq = v4l2_ctrl_new_int_menu(handler, NULL, V4L2_CID_LINK_FREQ,
+-						   ARRAY_SIZE(link_freq_menu_items) - 1, 0,
++						   ARRAY_SIZE(link_freq_menu_items) - 1,
++						   mode->link_freq_index,
+ 						   link_freq_menu_items);
+ 
+ 	gc2093->pixel_rate = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE,
+-					       0, to_pixel_rate(LINK_FREQ_396M_INDEX),
+-					       1, to_pixel_rate(LINK_FREQ_297M_INDEX));
++					       0, to_pixel_rate(LINK_FREQ_486M_INDEX),
++					       1, to_pixel_rate(mode->link_freq_index));
+ 
+ 	h_blank = mode->hts_def - mode->width;
+ 	gc2093->hblank = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK,
+@@ -865,6 +1034,8 @@ static int gc2093_initialize_controls(struct gc2093 *gc2093)
+ 		goto err_free_handler;
+ 	}
+ 
++	v4l2_ctrl_cluster(2, &gc2093->h_flip);
++
+ 	gc2093->subdev.ctrl_handler = handler;
+ 	gc2093->has_init_exp = false;
+ 	gc2093->cur_vts = mode->vts_def;
+@@ -1464,6 +1635,9 @@ static int gc2093_set_fmt(struct v4l2_subdev *sd,
+ 		__v4l2_ctrl_modify_range(gc2093->vblank, vblank_def,
+ 					 GC2093_VTS_MAX - mode->height,
+ 					 1, vblank_def);
++		/* the range change keeps the old mode's vblank when it is
++		 * still in range: 1080p -> 720p then runs at 101 fps */
++		__v4l2_ctrl_s_ctrl(gc2093->vblank, vblank_def);
+ 		gc2093->cur_vts = mode->vts_def;
+ 		gc2093->cur_fps = mode->max_fps;
+ 	}

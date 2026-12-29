@@ -121,6 +121,12 @@ need "$IQ_SRC"
 install -d "$OV/oem/usr/share/iqfiles"
 python3 "$HERE/luckfox/iq-add-binned-lsc.py" "$IQ_SRC" "$OV/oem/usr/share/iqfiles/$IQ_NAME"
 grep -q '"1152x648"' "$OV/oem/usr/share/iqfiles/$IQ_NAME" || { echo "IQ: 1152x648 LSC not added" >&2; exit 1; }
+# GC2093 IQ file with lens-shading entries for the 1280x720 crop (720p120)
+IQ_NAME=gc2093_SIDA209300461_60IRC_F20.json
+IQ_SRC=$(dirname "$IQ_SRC")/$IQ_NAME
+need "$IQ_SRC"
+python3 "$HERE/luckfox/iq-add-crop-lsc.py" "$IQ_SRC" "$OV/oem/usr/share/iqfiles/$IQ_NAME"
+grep -q '"1280x720"' "$OV/oem/usr/share/iqfiles/$IQ_NAME" || { echo "IQ: 1280x720 LSC not added" >&2; exit 1; }
 # the web configurator, served by dvrhttpd at http://10.0.0.1/ (USB cable,
 # hotspot): the UI that matches this firmware, also without internet
 python3 "$HERE/configurator/build_site.py" --board "$OV/usr/share/fpv/web"
@@ -142,7 +148,9 @@ chmod 755 "$OV/oem/usr/ko/insmod_ko.sh"
 for m in $TRIM_MODULES; do
 	grep -q "^__insmod $m\.ko" "$OV/oem/usr/ko/insmod_ko.sh" && { echo "insmod trim failed: $m" >&2; exit 1; }
 done
-grep -q '^__insmod sc3336\.ko' "$OV/oem/usr/ko/insmod_ko.sh" || { echo "insmod trim removed sc3336" >&2; exit 1; }
+for m in sc3336 gc2093; do	# gc2093: sdk-patches/0010
+	grep -q "^__insmod $m\.ko" "$OV/oem/usr/ko/insmod_ko.sh" || { echo "$m is not loaded at boot (luckfox/apply-sdk-patches.sh)" >&2; exit 1; }
+done
 if [ "${KEEP_NPU:-0}" = 1 ]; then
 	grep -q '^__insmod rknpu\.ko' "$OV/oem/usr/ko/insmod_ko.sh" || { echo "KEEP_NPU=1 but rknpu.ko is not loaded" >&2; exit 1; }
 	echo "NPU driver kept (KEEP_NPU=1)"

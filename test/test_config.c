@@ -19,6 +19,7 @@ static int load_text(rkfpv_config_t *c, const char *text)
 	return r;
 }
 
+static const char *cam = "sc3336";
 static int check_combo(const char *size, const char *sensor, const char *fps,
 		       int want_fixes, int w, int h, int f, int sw)
 {
@@ -26,7 +27,7 @@ static int check_combo(const char *size, const char *sensor, const char *fps,
 	config_defaults(&c);
 	if (config_set(&c, "size", size) || config_set(&c, "sensor", sensor) || config_set(&c, "fps", fps))
 		return 1;
-	int n = config_check(&c);
+	int n = config_check(&c, sensor_by_name(cam));
 	if (n != want_fixes || c.width != w || c.height != h || c.fps != f || c.sensor_w != sw) {
 		printf("FAIL combo size=%s sensor=%s fps=%s: fixes %d -> %dx%d@%d sensor_w %d\n",
 		       size, sensor, fps, n, c.width, c.height, c.fps, c.sensor_w);
@@ -131,9 +132,26 @@ int main(int argc, char **argv) {
 		config_set(&c, "size", "1152x648");
 		config_set(&c, "sensor", "1152x648");
 		config_set(&c, "dvr_size", "1920x1080");
-		cbad |= config_check(&c) != 1 || c.dvr_width != 0 || c.width != 1152;
+		cbad |= config_check(&c, sensor_by_name(cam)) != 1 || c.dvr_width != 0 || c.width != 1152;
 		config_set(&c, "dvr_size", "1152x648");
-		cbad |= config_check(&c) != 0 || c.dvr_width != 1152;
+		cbad |= config_check(&c, sensor_by_name(cam)) != 0 || c.dvr_width != 1152;
+	}
+	cbad |= check_combo("1280x720", "1280x720", "120", 1, 1280, 720, 30, 0);  /* a GC2093 mode */
+	cam = "gc2093";
+	cbad |= check_combo("1280x720", "auto", "30", 0, 1280, 720, 30, 0);
+	cbad |= check_combo("1920x1080", "auto", "60", 0, 1920, 1080, 60, 0);
+	cbad |= check_combo("1280x720", "auto", "60", 0, 1280, 720, 60, 0);
+	cbad |= check_combo("1280x720", "1280x720", "120", 0, 1280, 720, 120, 1280);
+	cbad |= check_combo("1280x720", "auto", "120", 1, 1280, 720, 30, 0);      /* > 60 fps needs the crop */
+	cbad |= check_combo("1920x1080", "1280x720", "60", 1, 1280, 720, 30, 0);
+	cbad |= check_combo("2304x1296", "auto", "30", 1, 1280, 720, 30, 0);      /* left over from an SC3336 */
+	cbad |= check_combo("1152x648", "1152x648", "60", 1, 1280, 720, 30, 0);
+	cam = "sc3336";
+	{
+		char n[32];
+		cbad |= !sensor_subdev_name("m00_b_gc2093 4-0037\n", n, sizeof n) || strcmp(n, "gc2093");
+		cbad |= sensor_subdev_name("rockchip-csi2-dphy0\n", n, sizeof n);
+		cbad |= sensor_subdev_name("rkisp-isp-subdev", n, sizeof n);
 	}
 	printf("size/fps/sensor check %s\n", cbad ? "FAIL" : "ok");
 	bad |= jbad | cbad;
