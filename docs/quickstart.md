@@ -13,7 +13,7 @@ From a bare board to a picture on your ground station.
 | Part | Supported |
 |---|---|
 | Board | **Luckfox Pico Mini A** (RV1103, boots from a TF card), **Luckfox Pico Mini B** (RV1103, boots from its 128 MB SPI NAND), **Luckfox Pico Pro / Max** (RV1106, boots from its SPI NAND) |
-| Camera | **SC3336** (the Luckfox camera module) |
+| Camera | **SC3336** (the Luckfox camera module), or a GC2093 module ([docs/gc2093.md](gc2093.md)) |
 | WiFi card | Tested: **RTL8812AU**, **RTL8812CU**, **RTL8812EU**. Should work, not yet tested: RTL8822CU (same driver as the 8812CU). The driver is picked automatically from the card's USB ID. |
 | Antennas | one for each antenna port of the card, made for the band you use (5.8 GHz by default) |
 | Power | a **5 V BEC** able to supply the WiFi card. At high TX power these cards draw well over an amp. |

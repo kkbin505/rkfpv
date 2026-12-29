@@ -49,6 +49,7 @@ The patches were made on SDK commit `824b817f8`. What they change:
 | 0006 `cif/mipi-csi2.c` | mask the fs/fe mismatch interrupt after 16 in a stream | it fires on every frame in the binning mode; the console prints cost IRQ time |
 | 0007 android-tools | adbd reports `rkfpv` | `adb devices -l` showed `model:Nexus_4` |
 | 0008 `luckfox_pico_defconfig` (buildroot) | `IW`, `LIBPCAP`, `LIBSODIUM`, `USBUTILS`, `WIRELESS_REGDB`, `HOSTAPD`, `DNSMASQ` | wfb-ng deps, tools, hotspot |
+| 0010 `rv1103-luckfox-pico-ipc.dtsi`, `gc2093.c`, kernel config, `insmod_ko.sh` | GC2093 camera next to the SC3336: 1080p60, 720p120 crop | `docs/gc2093.md` |
 | (script) buildroot `package/libffi/0004-...patch` | declare `open_temp_exec_file` | host-libffi fails with GCC 14. Buildroot is unpacked by the first `./build.sh`: run `apply-sdk-patches.sh` again after that |
 | (mkoverlay.sh) BoardConfig | partition table, `overlay-rkfpv` in `RK_POST_OVERLAY`; Pro: oem in rootfs, CMA 48M | done for the board being built, section 5 |
 

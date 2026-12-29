@@ -766,7 +766,10 @@ static int load_config(rkfpv_config_t *c, const char *path,
 			bad++;
 		}
 	}
-	config_check(c);
+	const sensor_info_t *cam = sensor_detect();
+	fprintf(stderr, "camera: %s, up to %dx%d@%d or %dx%d@%d (%s)\n", cam->name, cam->full_w,
+		cam->full_h, cam->full_fps, cam->fast_w, cam->fast_h, cam->fast_fps, cam->fast_what);
+	config_check(c, cam);
 	return bad;
 }
 
