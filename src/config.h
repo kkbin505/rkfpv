@@ -68,7 +68,7 @@ typedef struct {
 	rc_mode_t rc;
 	int bitrate_kbps;       /* target (CBR) / average (VBR) */
 	int max_bitrate_kbps;   /* VBR only; 0 = bitrate * 3/2 */
-	int gop;                /* frames between IDR */
+	int gop;                /* frames between IDR; GOP_AUTO until config_check */
 	int stat_time;          /* RC statistics window, seconds */
 	int slice_bytes;        /* 0 = one slice per frame */
 	int intra_refresh;      /* 0 = off, else rows refreshed per frame */
@@ -134,6 +134,12 @@ void config_defaults(rkfpv_config_t *c);
  * or a bad value is logged and ignored (that key keeps its default), so a
  * junk line cannot stop the video. Returns the number of ignored lines;
  * 0 for a missing file (logged), -1 if it exists but cannot be read. */
+/* gop = auto, and the most a number may ask for: two keyframes a second, so a
+ * lost packet spoils the picture for half a second at most, at any fps.
+ * Returns the frames between keyframes for c->gop at c->fps. */
+#define GOP_AUTO 0
+int config_gop(const rkfpv_config_t *c);
+
 int config_load_file(rkfpv_config_t *c, const char *path);
 
 /* Cross-checks size / fps / sensor (and dvr_size) after loading. A

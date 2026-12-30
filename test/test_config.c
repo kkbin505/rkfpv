@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
 	rkfpv_config_t j;
 	int jr = load_text(&j, "bitrate = 5000\nnosuchkey = 1\nfps = fast\njust words\n"
 			   "blackbox_baud = 123456\ngop = 60\n");
-	int jbad = jr != 4 || j.bitrate_kbps != 5000 || j.gop != 60 || j.fps != 30 ||
+	int jbad = jr != 4 || j.bitrate_kbps != 5000 || j.gop != 60 /* as written: config_check limits it */ || j.fps != 30 ||
 		   j.blackbox_baud != 1500000;
 	jr = load_text(&j, "# only comments\n\n   \nsize = 1280x720\n");
 	jbad |= jr != 0;
@@ -139,6 +139,38 @@ int main(int argc, char **argv) {
 		config_set(&c, "dvr_size", "1152x648");
 		cbad |= config_check(&c) != 0 || c.dvr_width != 1152;
 	}
+	/* gop: at least two keyframes a second, whatever the fps */
+	static const struct { const char *gop; int fps, want; } g[] = {
+		{ "auto", 30, 15 }, { "auto", 60, 30 }, { "auto", 25, 12 }, { "auto", 1, 1 },
+		{ "120", 30, 15 }, { "120", 60, 30 }, { "30", 60, 30 }, { "15", 30, 15 }, { "5", 30, 5 },
+		{ "auto", 120, 60 }, { "120", 120, 60 },
+	};
+	int gbad = 0;
+	for (size_t i = 0; i < sizeof g / sizeof g[0]; i++) {
+		rkfpv_config_t c;
+		config_defaults(&c);
+		gbad |= c.gop != GOP_AUTO || config_set(&c, "gop", g[i].gop);
+		c.fps = g[i].fps;
+		gbad |= config_gop(&c) != g[i].want;
+		if (c.fps <= SENSOR_BIN_FPS) {
+			if (c.fps > SENSOR_FULL_FPS) {
+				config_set(&c, "size", "1152x648");
+				config_set(&c, "sensor", "1152x648");
+			}
+			gbad |= config_check(&c) != 0 || c.gop != g[i].want;
+			gbad |= config_check(&c) != 0 || c.gop != g[i].want;    /* again: no change */
+		}
+	}
+	{
+		/* fps that falls back to 30: the gop follows it */
+		rkfpv_config_t c;
+		config_defaults(&c);
+		config_set(&c, "fps", "60");
+		gbad |= config_check(&c) != 1 || c.fps != 30 || c.gop != 15;
+		gbad |= config_set(&c, "gop", "0") == 0 || config_set(&c, "gop", "iq") == 0;
+	}
+	printf("gop %s\n", gbad ? "FAIL" : "ok");
+	bad |= gbad;
 	printf("size/fps/sensor check %s\n", cbad ? "FAIL" : "ok");
 	bad |= jbad | cbad;
 	return r || bad;

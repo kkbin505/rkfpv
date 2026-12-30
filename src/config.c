@@ -86,7 +86,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->rc = RC_CBR;
 	c->bitrate_kbps = 3500;
 	c->max_bitrate_kbps = 0;
-	c->gop = 30;
+	c->gop = GOP_AUTO;
 	c->stat_time = 1;
 	c->slice_bytes = 0;
 	c->intra_refresh = 0;
@@ -292,6 +292,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("flip", flip, 0, 1);
 	INT_KEY("bitrate", bitrate_kbps, 100, 50000);
 	INT_KEY("max_bitrate", max_bitrate_kbps, 0, 50000);
+	if (!strcmp(key, "gop") && !strcmp(val, "auto")) { c->gop = GOP_AUTO; return 0; }
 	INT_KEY("gop", gop, 1, 65536);
 	INT_KEY("stat_time", stat_time, 1, 60);
 	INT_KEY("slice_bytes", slice_bytes, 0, 1 << 20);
@@ -384,6 +385,12 @@ int config_load_file(rkfpv_config_t *c, const char *path)
 	return bad;
 }
 
+int config_gop(const rkfpv_config_t *c)
+{
+	int most = c->fps / 2 > 0 ? c->fps / 2 : 1;
+	return c->gop == GOP_AUTO || c->gop > most ? most : c->gop;
+}
+
 /* The sensor modes (SC3336: 2304x1296 up to 30 fps, binned 1152x648 up to
  * 60 fps; "auto" = the full mode). A combination the sensor cannot deliver
  * would stop the pipeline at start: fall back to a mode that always works. */
@@ -420,6 +427,12 @@ int config_check(rkfpv_config_t *c)
 		c->dvr_width = c->dvr_height = 0;
 		fixes++;
 	}
+	/* last: it follows the fps, which may have changed above */
+	int gop = config_gop(c);
+	if (c->gop != GOP_AUTO && c->gop != gop)
+		fprintf(stderr, "config: gop %d is less than 2 keyframes a second at %d fps; using %d\n",
+			c->gop, c->fps, gop);
+	c->gop = gop;
 	return fixes;
 }
 

@@ -37,6 +37,10 @@ check() { # check <name> <expected> <actual>
 
 setup
 check "get bitrate" "bitrate = 3500" "$(fpv get bitrate)"
+check "gop default" "gop = auto" "$(fpv get gop)"
+fpv set gop 20 > /dev/null; check "gop: a number" "gop = 20" "$(fpv get gop)"
+fpv set gop auto > /dev/null; check "gop: back to auto, written to the file" "gop = auto" "$(grep -o '^gop = [a-z0-9]*' "$T/root/etc/rkfpv.conf")"
+fpv set gop iq > /dev/null 2>&1 && bad "gop iq accepted" || ok "gop iq rejected"
 check "get mcs_index (yaml)" "mcs_index = 2" "$(fpv get mcs_index)"
 check "get unset txpower -> auto" "txpower_8812eu = auto" "$(fpv get txpower_8812eu)"
 check "get commented max_bitrate -> default" "max_bitrate = 0" "$(fpv get max_bitrate)"

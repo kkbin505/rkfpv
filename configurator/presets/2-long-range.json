@@ -7,7 +7,7 @@
     "fec_n": 14,
     "rc": "cbr",
     "bitrate": 2500,
-    "gop": 30,
+    "gop": "auto",
     "stat_time": 1
   }
 }
