@@ -195,7 +195,7 @@ Use your own key pair for anything beyond bench tests: [keys.md](keys.md) shows 
 
 ## 8. Known issues (alpha)
 
-- PixelPilot: after packet loss the picture can freeze for up to about 1 s (the air unit does not get keyframe requests yet).
+- PixelPilot: after packet loss the picture can freeze for up to about 0.5 s (the air unit does not get keyframe requests yet).
 - An RTL8812CU as the **ground** card (Linux `rtw88` driver) receives video but cannot send commands to the air unit.
 - RTL8812CU as the air card: no 5 GHz hotspot (issue #16).
 - Latency has not been measured properly; by eye about 70 ms at 30 fps.

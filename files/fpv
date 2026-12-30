@@ -85,7 +85,7 @@ fps|rkfpv||int|1|60|30|video|Advanced|Frame rate, set by video_mode (above 30 ne
 rc|rkfpv||enum|cbr,vbr||cbr|venc|Video|Rate control: cbr = constant, vbr = variable
 bitrate|rkfpv||int|100|50000|3500|venc|Video|Target bitrate, kbit/s
 max_bitrate|rkfpv||int|0|50000|0|venc|Video|VBR peak, kbit/s (0 = encoder default)
-gop|rkfpv||int|1|600|30|venc|Video|Keyframe interval, frames (fps = 1 s)
+gop|rkfpv||int+auto|1|600|auto|venc|Video|Keyframe interval, frames. auto = half the fps, 2 keyframes a second. A larger number is limited to that, so a lost packet spoils the picture for about half a second at most; smaller = recovers sooner, but fewer bits for the other frames
 stat_time|rkfpv||int|1|60|1|venc|Video|Rate-control window, s (short = smaller peaks)
 slice_bytes|rkfpv||int|0|65536|0|video|Video|Slice size, bytes (0 = one slice per frame; 1300 = one per packet)
 intra_refresh|rkfpv||int|0|64|0|video|Video|Rolling intra refresh rows (0 = off, IDR every gop)
