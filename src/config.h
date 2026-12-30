@@ -71,7 +71,7 @@ typedef struct {
 	int gop;                /* frames between IDR */
 	int stat_time;          /* RC statistics window, seconds */
 	int slice_bytes;        /* 0 = one slice per frame */
-	int intra_refresh;      /* 0 = off, else rows refreshed per frame */
+	int intra_refresh;      /* rows refreshed per frame; RV1103 / RV1106: always 0 (config_check) */
 
 	/* output */
 	char dst_ip[64];

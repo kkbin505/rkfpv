@@ -135,6 +135,14 @@ int main(int argc, char **argv) {
 		config_set(&c, "dvr_size", "1152x648");
 		cbad |= config_check(&c) != 0 || c.dvr_width != 1152;
 	}
+	{
+		/* intra_refresh: an old config still loads, the encoder never gets it */
+		rkfpv_config_t c;
+		int ibad = load_text(&c, "intra_refresh = 4\n") != 0;
+		ibad |= config_check(&c) != 0 || c.intra_refresh != 0;
+		printf("intra_refresh ignored %s\n", ibad ? "FAIL" : "ok");
+		bad |= ibad;
+	}
 	printf("size/fps/sensor check %s\n", cbad ? "FAIL" : "ok");
 	bad |= jbad | cbad;
 	return r || bad;

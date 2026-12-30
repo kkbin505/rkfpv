@@ -66,7 +66,7 @@ Example: `wfb_tx_cmd 8000 set_radio -M 3 -L 1`. This works the same on rkfpv.
 | `rtsp.naluSize` | mlink − 100 | reload | RTP payload size | `pkt_size` |
 | `outgoing.servers` | udp://127.0.0.1:5600 | reload | Where RTP goes | `dst` + `port` |
 | — (RTP PT) | 96 H.264 / 97 H.265 | | | `pt` (97) |
-| — | | | Rolling intra refresh | `intra_refresh` |
+| — | | | Rolling intra refresh | not available: the RV1103 / RV1106 encoder library ignores it |
 | — | | | Max bitrate (VBR) | `max_bitrate` |
 | — | | | RC window (s) | `stat_time` |
 

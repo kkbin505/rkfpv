@@ -88,7 +88,6 @@ max_bitrate|rkfpv||int|0|50000|0|venc|Video|VBR peak, kbit/s (0 = encoder defaul
 gop|rkfpv||int|1|600|30|venc|Video|Keyframe interval, frames (fps = 1 s)
 stat_time|rkfpv||int|1|60|1|venc|Video|Rate-control window, s (short = smaller peaks)
 slice_bytes|rkfpv||int|0|65536|0|video|Video|Slice size, bytes (0 = one slice per frame; 1300 = one per packet)
-intra_refresh|rkfpv||int|0|64|0|video|Video|Rolling intra refresh rows (0 = off, IDR every gop)
 pkt_size|rkfpv||int|200|4000|1400|video|Video|RTP packet size, bytes
 pt|rkfpv||int|96|127|97|video|Video|RTP payload type (97 = H.265 for OpenIPC ground stations)
 video_mode|virtual||enum|720p30,1080p30,1296p30,648p60,custom||720p30|video|Camera|Resolution and frame rate. 720p30, 1080p30, 1296p30: full sensor, up to 30 fps; 648p60: 1152x648 at 60 fps from the 2x2-binned sensor mode (experimental: needs the patched sc3336.ko and the IQ file with 1152x648 LSC); custom: size, fps and sensor set one by one
