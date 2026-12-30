@@ -341,7 +341,6 @@
  "param.gop": "关键帧间隔，帧（等于 fps 即 1 秒）",
  "param.stat_time": "码率控制窗口，秒（短 = 峰值小）",
  "param.slice_bytes": "分片大小，字节（0 = 每帧一片；1300 = 每个包一片）",
- "param.intra_refresh": "滚动帧内刷新行数（0 = 关，每个 gop 一个 IDR）",
  "param.pkt_size": "RTP 包大小，字节",
  "param.pt": "RTP 负载类型（97 = OpenIPC 地面站用的 H.265）",
  "param.mirror": "左右镜像",

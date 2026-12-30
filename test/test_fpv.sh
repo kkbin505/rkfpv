@@ -37,6 +37,7 @@ check() { # check <name> <expected> <actual>
 
 setup
 check "get bitrate" "bitrate = 3500" "$(fpv get bitrate)"
+fpv set intra_refresh 4 > /dev/null 2>&1 && bad "intra_refresh accepted" || ok "intra_refresh: no such setting (the encoder ignores it)"
 check "get mcs_index (yaml)" "mcs_index = 2" "$(fpv get mcs_index)"
 check "get unset txpower -> auto" "txpower_8812eu = auto" "$(fpv get txpower_8812eu)"
 check "get commented max_bitrate -> default" "max_bitrate = 0" "$(fpv get max_bitrate)"
@@ -232,7 +233,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 79 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"

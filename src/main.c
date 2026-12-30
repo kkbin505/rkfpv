@@ -404,14 +404,13 @@ static int vi_chn_init(int chn, int width, int height, int tap)
 typedef struct {
 	int width, height, fps;
 	rc_mode_t rc;
-	int bitrate_kbps, max_bitrate_kbps, gop, stat_time, slice_bytes, intra_refresh;
+	int bitrate_kbps, max_bitrate_kbps, gop, stat_time, slice_bytes;
 } enc_params_t;
 
 static enc_params_t link_params(const rkfpv_config_t *c)
 {
 	enc_params_t e = { c->width, c->height, c->fps, c->rc, c->bitrate_kbps,
-			   c->max_bitrate_kbps, c->gop, c->stat_time, c->slice_bytes,
-			   c->intra_refresh };
+			   c->max_bitrate_kbps, c->gop, c->stat_time, c->slice_bytes };
 	return e;
 }
 
@@ -420,7 +419,7 @@ static enc_params_t link_params(const rkfpv_config_t *c)
 static enc_params_t dvr_params(const rkfpv_config_t *c)
 {
 	enc_params_t e = { c->dvr_width, c->dvr_height, c->fps, c->dvr_rc, c->dvr_bitrate_kbps,
-			   0, c->dvr_gop, 3, 0, 0 };
+			   0, c->dvr_gop, 3, 0 };
 	return e;
 }
 
@@ -495,18 +494,6 @@ static int venc_init(int chn, const enc_params_t *c)
 		ret = RK_MPI_VENC_SetSliceSplit(chn, &s);
 		if (ret != RK_SUCCESS)
 			fprintf(stderr, "warning: slice split: %#x\n", ret);
-	}
-
-	if (c->intra_refresh > 0) {
-		VENC_INTRA_REFRESH_S ir;
-		memset(&ir, 0, sizeof(ir));
-		ir.bRefreshEnable = RK_TRUE;
-		ir.enIntraRefreshMode = INTRA_REFRESH_ROW;
-		ir.u32RefreshNum = c->intra_refresh;
-		ir.u32ReqIQp = 30;
-		ret = RK_MPI_VENC_SetIntraRefresh(chn, &ir);
-		if (ret != RK_SUCCESS)
-			fprintf(stderr, "warning: intra refresh: %#x\n", ret);
 	}
 
 	VENC_RECV_PIC_PARAM_S r;
@@ -739,7 +726,7 @@ static void usage(const char *p)
 	fprintf(stderr,
 		"usage: %s [-c config] [-p pidfile] [-s key=value]...\n"
 		"keys: size fps sensor(WxH|auto) vi_chn iq_dir mirror flip rc(cbr|vbr) bitrate max_bitrate\n"
-		"      gop stat_time slice_bytes intra_refresh dst port pkt_size stats\n"
+		"      gop stat_time slice_bytes dst port pkt_size stats\n"
 		"defaults: size=1280x720 fps=30 rc=cbr bitrate=3500 gop=30 dst=127.0.0.1\n"
 		"          port=5600 pkt_size=1400\n", p);
 }
@@ -1044,8 +1031,8 @@ int main(int argc, char **argv)
 				    n.fps != cfg.fps || n.dst_port != cfg.dst_port ||
 				    strcmp(n.dst_ip, cfg.dst_ip) || n.pkt_size != cfg.pkt_size ||
 				    n.sensor_w != cfg.sensor_w || n.sensor_h != cfg.sensor_h ||
-				    n.slice_bytes != cfg.slice_bytes || n.intra_refresh != cfg.intra_refresh)
-					fprintf(stderr, "reload: size/fps/sensor/dst/pkt_size/slice_bytes/intra_refresh "
+				    n.slice_bytes != cfg.slice_bytes)
+					fprintf(stderr, "reload: size/fps/sensor/dst/pkt_size/slice_bytes "
 						"need a restart\n");
 				/* only the live settings; size, fps, slices: those running */
 				enc_params_t nl = link_params(&n);
@@ -1053,7 +1040,6 @@ int main(int argc, char **argv)
 				nl.height = lp.height;
 				nl.fps = lp.fps;
 				nl.slice_bytes = lp.slice_bytes;
-				nl.intra_refresh = lp.intra_refresh;
 				/* an OSD layout or ISP change must not cost an IDR */
 				if (rc_differs(&nl, &lp)) {
 					lp = nl;

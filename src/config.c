@@ -411,6 +411,14 @@ int config_check(rkfpv_config_t *c)
 		c->dvr_width = c->dvr_height = 0;
 		fixes++;
 	}
+	/* RK_MPI_VENC_SetIntraRefresh returns success on the RV1103 / RV1106, but
+	 * their MPP has no rc:refresh_* and the encoder runs without it. The key
+	 * is still read, so an older rkfpv.conf loads. */
+	if (c->intra_refresh) {
+		fprintf(stderr, "config: intra_refresh %d ignored: the RV1103 / RV1106 encoder does not support it\n",
+			c->intra_refresh);
+		c->intra_refresh = 0;
+	}
 	return fixes;
 }
 
@@ -418,7 +426,7 @@ void config_print(const rkfpv_config_t *c)
 {
 	fprintf(stderr,
 		"rkfpv: %dx%d@%d sensor=%dx%d vi_chn=%d iq=%s mirror=%d flip=%d\n"
-		"rkfpv: h265 %s %d kbps (max %d) gop=%d stat=%ds slice=%d ir=%d\n"
+		"rkfpv: h265 %s %d kbps (max %d) gop=%d stat=%ds slice=%d\n"
 		"rkfpv: rtp -> %s:%d pkt_size=%d pt=%d preview=%d\n"
 		"rkfpv: dvr=%d %s segment=%ds min_free=%dMB overwrite=%d %s buffer=%dKB trigger=%s tail=%ds\n"
 		"rkfpv: dvr stream %s %dx%d %s %d kbps gop=%d\n",
@@ -426,7 +434,7 @@ void config_print(const rkfpv_config_t *c)
 		c->iq_dir[0] ? c->iq_dir : "(none)", c->mirror, c->flip,
 		c->rc == RC_CBR ? "cbr" : "vbr", c->bitrate_kbps,
 		c->max_bitrate_kbps, c->gop, c->stat_time, c->slice_bytes,
-		c->intra_refresh, c->dst_ip, c->dst_port, c->pkt_size, c->pt, c->preview_port,
+		c->dst_ip, c->dst_port, c->pkt_size, c->pt, c->preview_port,
 		c->dvr, c->dvr_dir, c->dvr_segment, c->dvr_min_free, c->dvr_overwrite,
 		c->dvr_ts ? "ts" : "mp4", c->dvr_buffer_kb, c->dvr_trigger ? "arm" : "always", c->dvr_arm_tail,
 		c->dvr_width ? "own" : "= link", c->dvr_width, c->dvr_height,
