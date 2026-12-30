@@ -668,6 +668,15 @@ zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capabilit
 zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
 check "no profile = Luckfox: 81 keys" 81 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
+# fpv-air video-run: the encoder at its full clock (then no camera here: exit 3)
+AR=$T/airroot; VD=$AR/sys/class/devfreq/fdf40000.rkvenc
+mkdir -p "$VD" "$AR/bin"; echo venc_ondemand > "$VD/governor"; echo 400000000 > "$VD/max_freq"
+printf '#!/bin/sh\nexit 0\n' > "$AR/bin/systemctl"; cp "$AR/bin/systemctl" "$AR/bin/media-ctl"; chmod +x "$AR/bin/"*
+PATH=$AR/bin:$PATH FPV_ROOT=$AR FPV_CMD=/bin/true $SH "$HERE/zero3w/fpv-air" video-run > /dev/null 2>&1
+check "zero3w: encoder clock fixed at video start" "performance 1" "$(cat "$VD/governor") $(grep -c 'encoder clock fixed at 400 MHz' "$AR/userdata/log/fpv.log")"
+rm -rf "$AR/sys"
+PATH=$AR/bin:$PATH FPV_ROOT=$AR FPV_CMD=/bin/true $SH "$HERE/zero3w/fpv-air" video-run > /dev/null 2>&1
+check "zero3w: no clock control: the video start goes on" 1 "$(grep -c 'no encoder clock control' "$AR/userdata/log/fpv.log")"
 # fpv-air camera-sync: overlay files and extlinux.conf
 A=$HERE/zero3w/fpv-air
 mkdir -p "$T/root/boot/dtbo" "$T/root/boot/extlinux"

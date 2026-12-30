@@ -139,12 +139,28 @@ blackbox_start() {
 	log "blackbox: logging $BB_DEV @ ${baud:-1500000} to /mnt/dvr"
 }
 
+# The encoder at its full clock (400 MHz). Its default governor stays at
+# 297 MHz at 720p120: about 1.7 ms more delay per frame. Never fatal.
+venc_clock() {
+	for d in "$R"/sys/class/devfreq/*.rkvenc; do
+		[ -e "$d/governor" ] || continue
+		if { echo performance > "$d/governor"; } 2>/dev/null && [ "$(cat "$d/governor")" = performance ]; then
+			log "video: encoder clock fixed at $(($(cat "$d/max_freq" 2>/dev/null || echo 0) / 1000000)) MHz"
+		else
+			log "video: encoder clock not fixed (the video runs with more delay)"
+		fi
+		return 0
+	done
+	log "video: no encoder clock control in /sys/class/devfreq"
+}
+
 video_run() {
 	mkdir -p "$LOGDIR"
 	# the previous run's log stays one start back (fpv log rkfpv-prev)
 	[ -f "$LOGDIR/rkfpv.log" ] && mv -f "$LOGDIR/rkfpv.log" "$LOGDIR/rkfpv.prev.log"
 	# rkaiq runs inside rkcam: the separate server must not touch the ISP
 	[ -e "$ISP_FALLBACK" ] || systemctl stop rkaiq_3A 2>/dev/null
+	venc_clock
 	cam_attach
 	sensor_mode || exit 3
 	# DVR: a directory on the system disk (boards/zero3w.conf DVR_STORAGE=dir),
