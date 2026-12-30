@@ -456,6 +456,14 @@ int main(int argc, char **argv)
 			if (nc.fps != fps)	/* nc.gop is for the fps after the restart */
 				nc.gop = c.gop;
 			set_rc(cfg, &nc);
+			/* MPP 1.5.0 stops refreshing for good when gop grows with
+			 * intra refresh on (not even an IDR brings it back):
+			 * switch the refresh off and on around the change */
+			if (c.intra_refresh > 0 && nc.gop != c.gop) {
+				mpp_enc_cfg_set_u32(cfg, "rc:refresh_en", 0);
+				mpi->control(ctx, MPP_ENC_SET_CFG, cfg);
+				mpp_enc_cfg_set_u32(cfg, "rc:refresh_en", 1);
+			}
 			if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg)) {
 				fprintf(stderr, "rkcam: reload: encoder refused the new settings, keeping the old ones\n");
 				set_rc(cfg, &c);
