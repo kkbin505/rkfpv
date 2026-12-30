@@ -740,7 +740,7 @@ static void usage(const char *p)
 		"usage: %s [-c config] [-p pidfile] [-s key=value]...\n"
 		"keys: size fps sensor(WxH|auto) vi_chn iq_dir mirror flip rc(cbr|vbr) bitrate max_bitrate\n"
 		"      gop stat_time slice_bytes intra_refresh dst port pkt_size stats\n"
-		"defaults: size=1280x720 fps=30 rc=cbr bitrate=3500 gop=30 dst=127.0.0.1\n"
+		"defaults: size=1280x720 fps=30 rc=cbr bitrate=3500 gop=auto dst=127.0.0.1\n"
 		"          port=5600 pkt_size=1400\n", p);
 }
 
@@ -1054,6 +1054,8 @@ int main(int argc, char **argv)
 				nl.fps = lp.fps;
 				nl.slice_bytes = lp.slice_bytes;
 				nl.intra_refresh = lp.intra_refresh;
+				if (n.fps != lp.fps)    /* n.gop is for the fps after the restart */
+					nl.gop = lp.gop;
 				/* an OSD layout or ISP change must not cost an IDR */
 				if (rc_differs(&nl, &lp)) {
 					lp = nl;

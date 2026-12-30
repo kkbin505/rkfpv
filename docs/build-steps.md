@@ -148,7 +148,7 @@ Serial console: `/dev/ttyUSB0`, 115200, login `root` / `luckfox`.
 
 ## 9. Parameters in use
 
-**rkfpv.conf**: 1280x720@30, H.265 CBR 3500 kbps, GOP 30, stat_time 1, pkt_size 1400, PT 97, slices / intra refresh off, `mirror = 0`, `flip = 0` (camera upright; both 1 for an upside-down mount), `osd = 1`. Bad values are logged and ignored, not fatal.
+**rkfpv.conf**: 1280x720@30, H.265 CBR 3500 kbps, GOP auto (half the fps), stat_time 1, pkt_size 1400, PT 97, slices / intra refresh off, `mirror = 0`, `flip = 0` (camera upright; both 1 for an upside-down mount), `osd = 1`. Bad values are logged and ignored, not fatal.
 
 **wfb.yaml**: channel 161, 20 MHz, MCS 2, FEC 8/12, no STBC/LDPC, link_id 7669206, txpower = driver default (unset); telemetry ttyS3 @ 115200, FEC 1/2.
 

@@ -57,7 +57,7 @@ Example: `wfb_tx_cmd 8000 set_radio -M 3 -L 1`. This works the same on rkfpv.
 | `video0.codec` | h265 | restart | h264 / h265 | always H.265 |
 | `video0.bitrate` | 8000 | **live** | kbps | `bitrate` (3500), live via SIGHUP |
 | `video0.rcMode` | cbr | restart | cbr / vbr / avbr | `rc` (cbr) |
-| `video0.gopSize` | 1 (sec, default yaml) | restart | Keyframe interval | `gop` in frames (30) |
+| `video0.gopSize` | 1 (sec, default yaml) | restart | Keyframe interval | `gop` in frames (auto = half the fps, also the most it can be) |
 | `video0.maxQp` | — | restart | QP ceiling for rate control | not exposed |
 | `video0.sliceUnits` | — | restart | Slices per frame | `slice_bytes` (0 = off) |
 | `video0.noiseLevel` / `fpv.noiseLevel` | 0 | restart | 3DNR strength; 0 = off for latency | not exposed (ISP/IQ default) |
