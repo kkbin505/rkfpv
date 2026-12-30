@@ -19,6 +19,7 @@ The same `fpv` command, settings files and configurator as on the Luckfox boards
   - `SIGHUP` applies `rc`, `bitrate`, `max_bitrate` and `gop` live; `fpv set` sends it.
   - It writes rkfpv's `stats:` line to `/userdata/log/rkfpv.log`, which is what `fpv status` reads.
   - If no frame arrives for 10 s, it exits 3 and systemd restarts the pipeline.
+- **The encoder clock** is fixed at its maximum, 400 MHz, when the video starts (`fpv-air`). The kernel's own choice, 297 MHz, costs about 1.7 ms per frame at 720p120.
 - **The sensor** always reads its full picture: 1920×1080 on the IMX462 and IMX290, 1280×720 on the OV9281. The ISP scales that picture down to `size`, so 720p keeps the whole field of view. The IMX462 and IMX290 have no binning.
 - **`camera`** (`imx462`, `imx290` or `ov9281`) selects the device-tree overlay and so the IQ file (`/etc/iqfiles/imx462_*`, `imx290_*` or `ov9281_*`).
   - `fpv set camera imx290` enables `radxa-zero3-imx290.dtbo` and disables the other overlays.

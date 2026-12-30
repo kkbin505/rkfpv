@@ -338,7 +338,7 @@
  "param.rc": "码率控制：cbr = 恒定，vbr = 可变",
  "param.bitrate": "目标码率，kbit/s",
  "param.max_bitrate": "VBR 峰值，kbit/s（0 = 编码器默认）",
- "param.gop": "关键帧间隔，帧（等于 fps 即 1 秒）",
+ "param.gop": "关键帧间隔，帧。auto = fps 的一半，即每秒 2 个关键帧。更大的数字会被限制到这个值，丢包后花屏最多约半秒；越小恢复越快，但其他帧分到的码率越少",
  "param.stat_time": "码率控制窗口，秒（短 = 峰值小）",
  "param.slice_bytes": "分片大小，字节（0 = 每帧一片；1300 = 每个包一片）",
  "param.intra_refresh": "滚动帧内刷新行数（0 = 关，每个 gop 一个 IDR）",

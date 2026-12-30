@@ -37,6 +37,10 @@ check() { # check <name> <expected> <actual>
 
 setup
 check "get bitrate" "bitrate = 3500" "$(fpv get bitrate)"
+check "gop default" "gop = auto" "$(fpv get gop)"
+fpv set gop 20 > /dev/null; check "gop: a number" "gop = 20" "$(fpv get gop)"
+fpv set gop auto > /dev/null; check "gop: back to auto, written to the file" "gop = auto" "$(grep -o '^gop = [a-z0-9]*' "$T/root/etc/rkfpv.conf")"
+fpv set gop iq > /dev/null 2>&1 && bad "gop iq accepted" || ok "gop iq rejected"
 check "get mcs_index (yaml)" "mcs_index = 2" "$(fpv get mcs_index)"
 check "get unset txpower -> auto" "txpower_8812eu = auto" "$(fpv get txpower_8812eu)"
 check "get commented max_bitrate -> default" "max_bitrate = 0" "$(fpv get max_bitrate)"
@@ -572,7 +576,7 @@ check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_tim
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
-check "zero3w: defaults 720p60" "video_mode = 720p60|gop = 60|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
+check "zero3w: defaults 720p60" "video_mode = 720p60|gop = auto|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
 zf set video_mode 1080p30 > /dev/null
 check "zero3w: 1080p30 sets size and fps" "sensor = auto|size = 1920x1080|fps = 30|video_mode = 1080p30" \
 	"$(zf get sensor size fps video_mode | tr '\n' '|' | sed 's/|$//')"
@@ -664,6 +668,15 @@ zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capabilit
 zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
 check "no profile = Luckfox: 81 keys" 81 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
+# fpv-air video-run: the encoder at its full clock (then no camera here: exit 3)
+AR=$T/airroot; VD=$AR/sys/class/devfreq/fdf40000.rkvenc
+mkdir -p "$VD" "$AR/bin"; echo venc_ondemand > "$VD/governor"; echo 400000000 > "$VD/max_freq"
+printf '#!/bin/sh\nexit 0\n' > "$AR/bin/systemctl"; cp "$AR/bin/systemctl" "$AR/bin/media-ctl"; chmod +x "$AR/bin/"*
+PATH=$AR/bin:$PATH FPV_ROOT=$AR FPV_CMD=/bin/true $SH "$HERE/zero3w/fpv-air" video-run > /dev/null 2>&1
+check "zero3w: encoder clock fixed at video start" "performance 1" "$(cat "$VD/governor") $(grep -c 'encoder clock fixed at 400 MHz' "$AR/userdata/log/fpv.log")"
+rm -rf "$AR/sys"
+PATH=$AR/bin:$PATH FPV_ROOT=$AR FPV_CMD=/bin/true $SH "$HERE/zero3w/fpv-air" video-run > /dev/null 2>&1
+check "zero3w: no clock control: the video start goes on" 1 "$(grep -c 'no encoder clock control' "$AR/userdata/log/fpv.log")"
 # fpv-air camera-sync: overlay files and extlinux.conf
 A=$HERE/zero3w/fpv-air
 mkdir -p "$T/root/boot/dtbo" "$T/root/boot/extlinux"

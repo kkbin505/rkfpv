@@ -9,6 +9,6 @@
     "fec_k": 8,
     "fec_n": 12,
     "bitrate": 3500,
-    "gop": 30
+    "gop": "auto"
   }
 }
