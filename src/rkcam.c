@@ -184,6 +184,13 @@ static void load(rkfpv_config_t *c, const char *path, char **ov, int nov)
 		c->height = 720;
 		c->fps = 30;
 	}
+	/* last: it follows the fps, which may have changed above (rkfpv does
+	 * this in config_check(), whose sensor rules are the SC3336's) */
+	int gop = config_gop(c);
+	if (c->gop != GOP_AUTO && c->gop != gop)
+		fprintf(stderr, "rkcam: gop %d is less than 2 keyframes a second at %d fps; using %d\n",
+			c->gop, c->fps, gop);
+	c->gop = gop;
 }
 
 /* rate control: CBR within 1/16 of the target; VBR between half the
@@ -446,6 +453,8 @@ int main(int argc, char **argv)
 			reload = 0;
 			rkfpv_config_t nc;
 			load(&nc, conf, ov, nov);
+			if (nc.fps != fps)	/* nc.gop is for the fps after the restart */
+				nc.gop = c.gop;
 			set_rc(cfg, &nc);
 			if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg)) {
 				fprintf(stderr, "rkcam: reload: encoder refused the new settings, keeping the old ones\n");

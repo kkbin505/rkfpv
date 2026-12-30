@@ -576,7 +576,7 @@ check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_tim
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
-check "zero3w: defaults 720p60" "video_mode = 720p60|gop = 60|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
+check "zero3w: defaults 720p60" "video_mode = 720p60|gop = auto|camera = imx462" "$(zf get video_mode gop camera | tr '\n' '|' | sed 's/|$//')"
 zf set video_mode 1080p30 > /dev/null
 check "zero3w: 1080p30 sets size and fps" "sensor = auto|size = 1920x1080|fps = 30|video_mode = 1080p30" \
 	"$(zf get sensor size fps video_mode | tr '\n' '|' | sed 's/|$//')"
