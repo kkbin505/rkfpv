@@ -17,7 +17,7 @@
 
 /* preview: only allowed by fpv itself in debug and hotspot mode;
  * hotspot / iq: status and switching the IQ file (no file upload here);
- * blackbox: status only (fpvcmd_check) */
+ * blackbox: status and vibe (analysis of a recorded log) only (fpvcmd_check) */
 static const char *const ALLOWED[] = {
 	"get", "set", "schema", "status", "log", "restart", "mode", "reset", "dvr",
 	"preview", "hotspot", "iq", "blackbox", "plugins", "version", NULL
@@ -50,8 +50,8 @@ const char *fpvcmd_check(char **args, int nargs)
 		if (!strcmp(args[i], "--json"))
 			return "invalid arguments";
 	/* blackbox selftest takes over UART4 and allocates its test logs:
-	 * not from the network */
-	if (!strcmp(args[0], "blackbox") && nargs > 1 && strcmp(args[1], "status"))
+	 * not from the network (vibe only reads a log, and writes its .vibe) */
+	if (!strcmp(args[0], "blackbox") && nargs > 1 && strcmp(args[1], "status") && strcmp(args[1], "vibe"))
 		return "command not allowed";
 	return NULL;
 }

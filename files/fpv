@@ -18,6 +18,9 @@
 #   fpv blackbox status              Betaflight serial blackbox logger (UART4)
 #   fpv blackbox selftest [-r KB/s] [baud...]   UART4 TX wired to RX: send and
 #                                    compare BF-format logs (no flight controller)
+#   fpv blackbox vibe <rec_SSSS_NN.bbl> [log]   vibration analysis of a
+#                                    recorded log: peaks, likely cause; saves
+#                                    rec_SSSS_NN.vibe for the configurator
 #   fpv plugins [status]            add-on programs in /etc/fpv/plugins.d
 #   fpv iq status|list|copy-stock|install <file> <md5>|history|rollback <file> [N]
 #   fpv hotspot status               BOOT button, mode, SSID, password, clients
@@ -815,7 +818,7 @@ dvr_format() {
 }
 
 valid_rec_name() {
-	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$'
+	echo "$1" | grep -Eq '^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync|vibe)$'
 }
 
 # key=value from bblog's status line ("state=logging file=... bytes=...")
@@ -866,9 +869,10 @@ dvr_cmd() {
 		cur=$(running rkfpv && dvr_field file)
 		bb=$(bb_busy)
 		# newest first: session, then segment, numerically; a segment's
-		# blackbox log (.bbl) and its sync file right after its video
-		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync)$/ { print $5, $9 }' \
-			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "sync" ? 0 : a[4] == "bbl" ? 1 : 2), $1, $2 }' | sort -r)
+		# blackbox log (.bbl), its vibration analysis and its sync file
+		# right after its video
+		files=$(ls -ln "$DVR_DIR" 2>/dev/null | awk '$9 ~ /^rec_[0-9]+_[0-9]+\.(mp4|ts|bbl|sync|vibe)$/ { print $5, $9 }' \
+			| awk '{ split($2, a, /[_.]/); printf "%010d %010d%d %s %s\n", a[2], a[3], (a[4] == "sync" ? 0 : a[4] == "vibe" ? 1 : a[4] == "bbl" ? 2 : 3), $1, $2 }' | sort -r)
 		set -- $(dvr_space)
 		total=${1:-0}; free=${2:-0}
 		if [ "$JSON" = 1 ]; then
@@ -1033,8 +1037,45 @@ blackbox_cmd() {
 	case "$sub" in
 	status) blackbox_status ;;
 	selftest) blackbox_selftest "$@" ;;
-	*) die "blackbox: status | selftest [-r KB/s] [baud...]" ;;
+	vibe) blackbox_vibe "$@" ;;
+	*) die "blackbox: status | selftest [-r KB/s] [baud...] | vibe <rec_SSSS_NN.bbl> [log]" ;;
 	esac
+}
+
+# Vibration analysis of a recorded blackbox log (bbvibe): the text report,
+# or with --json the analysis the configurator's viewer shows. The
+# spectrogram goes to rec_SSSS_NN.vibe next to the .bbl (one per .bbl: the
+# log last analysed), and is reused until the .bbl changes.
+blackbox_vibe() {
+	[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: fpv blackbox vibe <rec_SSSS_NN.bbl> [log]"
+	n=$1
+	log=${2:-1}
+	echo "$n" | grep -Eq '^rec_[0-9]+_[0-9]+\.bbl$' || die "not a blackbox log name: $n"
+	case "$log" in ''|*[!0-9]*|0) die "log: a number from 1" ;; esac
+	dvr_mounted || die "no DVR partition mounted at /mnt/dvr"
+	[ -f "$DVR_DIR/$n" ] || die "no such blackbox log: $n"
+	[ "$n" = "$(bb_busy)" ] && die "$n is being written (flight controller armed); disarm first"
+	command -v bbvibe > /dev/null || die "bbvibe not installed"
+	base=$DVR_DIR/${n%.bbl}
+	vibe=$base.vibe
+	# reused unless the .bbl changed after it (busybox test -nt: whole seconds)
+	if [ "$JSON" = 1 ] && [ -f "$vibe" ] && ! [ "$DVR_DIR/$n" -nt "$vibe" ]; then
+		out=$(bbvibe -r "$vibe" 2>/dev/null)
+		case "$out" in
+		*'"log":'"$log"',"logs"'*) echo "$out" | sed "s#\"vibe\":\"$DVR_DIR/#\"vibe\":\"#"; return 0 ;;
+		esac
+	fi
+	set -- -l "$log"
+	[ -f "$base.sync" ] && set -- "$@" -s "$base.sync"
+	if [ "$JSON" = 1 ]; then
+		# the file name only, as dvr list gives it
+		# bbvibe writes the .vibe through a temporary file: a failed run
+		# leaves the last good one as it was
+		out=$(nice bbvibe "$DVR_DIR/$n" "$@" -o "$vibe" -j) || { echo "$out"; exit 1; }
+		echo "$out" | sed "s#\"vibe\":\"$DVR_DIR/#\"vibe\":\"#"
+	else
+		nice bbvibe "$DVR_DIR/$n" "$@" -o "$vibe"
+	fi
 }
 
 # ---------------------------------------------------------------- IQ files

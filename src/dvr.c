@@ -86,8 +86,10 @@ static int parse_name(const char *name, int *session, int *seg)
 		return 0;
 	/* .bbl: bblog's flight-controller blackbox log, named after the
 	 * recording it goes with, and .sync, where in that recording each log
-	 * starts; they share its age and are deleted with it */
-	if (strcmp(ext, "mp4") && strcmp(ext, "ts") && strcmp(ext, "bbl") && strcmp(ext, "sync"))
+	 * starts, and .vibe, its vibration analysis (bbvibe); they share its
+	 * age and are deleted with it */
+	if (strcmp(ext, "mp4") && strcmp(ext, "ts") && strcmp(ext, "bbl") && strcmp(ext, "sync") &&
+	    strcmp(ext, "vibe"))
 		return 0;
 	*session = s;
 	*seg = g;
