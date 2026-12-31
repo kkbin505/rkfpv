@@ -8,6 +8,9 @@ wireless:
   # txpower_8812eu: 40
   channel: 161
   width: 20
+  # adaptive link: none, or alink = MCS / FEC / bitrate follow the ground
+  # station's link score (PixelPilot, OpenIPC alink_gs; /etc/txprofiles.conf)
+  link_control: none
 broadcast:
   mcs_index: 2
   fec_k: 8
