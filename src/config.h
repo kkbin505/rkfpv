@@ -105,6 +105,7 @@ typedef struct {
 	int blackbox;           /* bblog: FC blackbox on UART4 (read by S99fpv) */
 	int blackbox_baud;
 	int blackbox_osd;       /* bblog -T: OSD telemetry decoded from the log */
+	int tx_backoff;         /* lower the bitrate while the radio drops packets (rkcam) */
 
 	isp_settings_t isp;
 

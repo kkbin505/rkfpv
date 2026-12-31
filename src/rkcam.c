@@ -56,6 +56,7 @@
 #include "osd_run.h"
 #include "preview.h"
 #include "rtp_h265.h"
+#include "txcong_run.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -216,6 +217,18 @@ static void set_rc(MppEncCfg cfg, const rkfpv_config_t *c)
 	mpp_enc_cfg_set_s32(cfg, "rc:gop", c->gop);
 	/* rate-control window (stat_time): short = smaller per-second peaks */
 	mpp_enc_cfg_set_s32(cfg, "rc:stats_time", c->stat_time);
+}
+
+/* tx_backoff: the running config with another bitrate, a set VBR peak in
+ * proportion */
+static void set_kbps(MppCtx ctx, MppApi *mpi, MppEncCfg cfg, const rkfpv_config_t *c, int kbps)
+{
+	rkfpv_config_t n = *c;
+	n.bitrate_kbps = kbps;
+	n.max_bitrate_kbps = (int)((long long)c->max_bitrate_kbps * kbps / c->bitrate_kbps);
+	set_rc(cfg, &n);
+	if (mpi->control(ctx, MPP_ENC_SET_CFG, cfg))
+		fprintf(stderr, "tx_backoff: encoder refused %d kbit/s\n", kbps);
 }
 
 /* slices and rolling intra refresh (venc_adv), set once at the start like
@@ -445,6 +458,7 @@ int main(int argc, char **argv)
 		c.bitrate_kbps, c.gop, c.pt, c.dst_ip, c.dst_port, rb.count);
 
 	uint64_t n = 0, frames = 0, bytes = 0, max_frame = 0, pkts0 = 0;
+	static txcong_run_t cong;
 	int got_first = 0;
 	double t0 = now_ms(), lat_sum = 0, lat_max = 0;
 	int idle = 0, rc = 0;
@@ -479,6 +493,8 @@ int main(int argc, char **argv)
 				c.stat_time = nc.stat_time;
 				c.stats_interval = nc.stats_interval ? nc.stats_interval : c.stats_interval;
 			}
+			c.tx_backoff = nc.tx_backoff;
+			txcong_run_reset(&cong);        /* set_rc: full bitrate */
 			if (use_isp) {
 				isp_apply(&nc.isp);
 				c.isp = nc.isp;
@@ -487,6 +503,9 @@ int main(int argc, char **argv)
 			dvr_run_reload(&drun, &nc, orun.telem_fd >= 0);
 		}
 		dvr_run_poll(&drun, &orun, now_us());
+		int kbps = c.tx_backoff ? txcong_run_poll(&cong, c.bitrate_kbps, now_us() / 1000) : 0;
+		if (kbps)
+			set_kbps(ctx, mpi, cfg, &c, kbps);
 		preview_poll(&pv);
 		if (preview_take_idr_request(&pv) | dvr_want_idr(dvr))
 			mpi->control(ctx, MPP_ENC_SET_IDR_FRAME, NULL);
@@ -605,6 +624,8 @@ int main(int argc, char **argv)
 				frames / s, bytes * 8 / s / 1000, (unsigned long long)max_frame,
 				(rtp.pkts_sent - pkts0) / s, (unsigned long long)rtp.send_errors,
 				frames ? lat_sum / frames : 0, lat_max, ae, pv.cfd >= 0 ? "on" : "off", ds);
+			if (c.tx_backoff)
+				txcong_run_stats(&cong, c.bitrate_kbps);
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;

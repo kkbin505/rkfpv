@@ -118,6 +118,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */
 	c->blackbox_baud = 1500000;
 	c->blackbox_osd = 1;
+	c->tx_backoff = 1;
 
 	/* iq = whatever the active IQ file sets (a custom IQ may set its own) */
 	c->isp.brightness = c->isp.contrast = c->isp.saturation = c->isp.hue = ISP_IQ;
@@ -327,6 +328,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 		return 0;
 	}
 	INT_KEY("blackbox_osd", blackbox_osd, 0, 1);
+	INT_KEY("tx_backoff", tx_backoff, 0, 1);
 	/* fpv / S99fpv's key (video memory pool at boot): rkfpv only accepts it */
 	if (!strcmp(key, "mem_pool"))
 		return strcmp(val, "auto") && strcmp(val, "24") ? -1 : 0;

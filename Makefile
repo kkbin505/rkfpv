@@ -135,7 +135,7 @@ build-z3w/inc/rockchip: | build-z3w
 # rkcam = the ZERO 3W's video backend (V4L2 + MPP, encoder OSD) around the
 # shared video code
 # VIDEO_SHARED (top of the file): the same files rkfpv is built from
-RKCAM_SRCS   := src/rkcam.c src/osd_mpp.c src/dvr_lavf.c $(VIDEO_SHARED)
+RKCAM_SRCS   := src/rkcam.c src/osd_mpp.c src/dvr_lavf.c src/txcong.c src/txcong_run.c $(VIDEO_SHARED)
 build-z3w/rkcam: $(RKCAM_SRCS) $(wildcard src/*.h) | build-z3w/inc/rockchip
 	@[ -f "$(Z3W_RKAIQ)/usr/lib/librkaiq.so" ] || { echo "Z3W_RKAIQ: no librkaiq.so in $(Z3W_RKAIQ)/usr/lib (zero3w/README.md)"; exit 1; }
 	$(Z3W_CC) $(Z3W_CFLAGS) -Isrc -Ibuild-z3w/inc $(Z3W_AIQ_CFLAGS) -o $@ $(RKCAM_SRCS) \
@@ -207,14 +207,18 @@ build-host/test_telem: test/test_telem.c src/telem.c src/telem.h | build-host
 build-host/test_preview: test/test_preview.c src/preview.c src/preview.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_preview.c src/preview.c
 
+build-host/test_txcong: test/test_txcong.c src/txcong.c src/txcong_run.c src/config.c | build-host
+	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ $^
+
 build-host/test_fpvcmd: test/test_fpvcmd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ test/test_fpvcmd.c src/fpvcmd.c
 
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv
+test: build-host/test_rtp build-host/test_txcong build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv
 	./build-host/test_rtp
+	./build-host/test_txcong 2> /dev/null
 	@# shared programs must build for every board: aarch64 too when its toolchain is here
 	@if [ -x "$(Z3W_CROSS)gcc" ] && [ -d "$(Z3W_SYSROOT)" ]; then $(MAKE) -s zero3w && echo "zero3w build: ok"; \
 	else echo "zero3w build: skipped (no aarch64 toolchain: Z3W_OUT / Z3W_SYSROOT)"; fi

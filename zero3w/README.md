@@ -83,6 +83,7 @@ tar xzf /tmp/rkfpv-zero3w.tar.gz -C /tmp && sh /tmp/rkfpv-zero3w/install.sh
 What the installer does:
 - **Backup first.** Everything it replaces goes to `/userdata/zero3w-backup/`, on the first install only. To roll back: `sudo sh /userdata/zero3w-backup/install.sh --rollback`.
 - **Settings.** It keeps existing `/etc/rkfpv.conf` and `/etc/wfb.yaml`. On a first install it takes the values from the old test kit's `/opt/rkfpv-air/air.conf`. The package's defaults are the shared files plus `BOARD_DEFAULTS` from `boards/zero3w.conf`.
+- **Bitrate back-off.** `tx_backoff` (on by default): while the WiFi driver drops packets because the radio cannot send them all (busy channel, MCS too slow for the bitrate), `rkcam` lowers the bitrate, then feels its way back up. It needs no uplink. It cannot see packets lost on the way to the ground.
 - **FC UART.** It enables UART3-M0 (pins 3/5) for telemetry, unless that UART is the console.
 - **Cameras.** It installs the drivers the package carries and all three overlays; the ones not in use stay `.disabled` until `fpv set camera` picks one. If there is no OV9281 IQ file, it makes `/etc/iqfiles/ov9281_RPI-OV9281_default.json` from the IMX462 one (`mkiq.py`).
 - **Old kit service.** `rkfpv-air.service` is disabled but stays installed.
