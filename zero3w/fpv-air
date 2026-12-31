@@ -38,21 +38,18 @@ val() { "$FPV" get "$1" 2>/dev/null | sed -n "s/^$1 = //p"; }
 
 # ---------------------------------------------------------------- camera
 
-# A sensor driver loaded as a module (imx462.ko) can come up after the ISP
-# stopped waiting for cameras ("clear unready subdev"); it is then never
-# linked. Re-probe D-PHY and ISP once to pick it up.
+# The camera driver is a module (imx462.ko, ~20 s into boot). The ISP waits
+# for it only with initcall_blacklist=rkisp_clr_unready_dev on the kernel
+# command line (install.sh adds it); without that the sensor is never linked.
+# Re-binding D-PHY + ISP would pick it up, but on this kernel that is a
+# use-after-free (kernel oops), so: say what is wrong and stop.
 cam_attach() {
 	$MEDIA -p 2>/dev/null | grep -q "entity [0-9]*: m0[0-9]_" && return 0
-	ls /sys/bus/i2c/drivers/imx462/ 2>/dev/null | grep -q "^[0-9]" || return 0
-	P=/sys/bus/platform/drivers
-	systemctl stop rkaiq_3A 2>/dev/null
-	echo rkisp-vir0 > $P/rkisp/unbind
-	echo csi2-dphy0 > $P/rockchip-csi2-dphy/unbind
-	sleep 1
-	echo csi2-dphy0 > $P/rockchip-csi2-dphy/bind
-	echo rkisp-vir0 > $P/rkisp/bind
-	sleep 2
-	log "camera attached to the ISP after a late driver load"
+	if ls /sys/bus/i2c/drivers/imx462/ 2>/dev/null | grep -q "^[0-9]" &&
+		! grep -q "initcall_blacklist=rkisp_clr_unready_dev" /proc/cmdline; then
+		log "camera driver loaded but not linked to the ISP: initcall_blacklist=rkisp_clr_unready_dev is missing from the kernel command line (reinstall, then reboot)"
+	fi
+	return 0
 }
 
 sensor_entity() {

@@ -459,22 +459,13 @@ static int from_hotspot(int fd)
 		if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET ||
 		    ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr != me.sin_addr.s_addr)
 			continue;
-		if (!strncmp(i->ifa_name, "usb", 3) || !strncmp(i->ifa_name, "rndis", 5) ||
-		    !strcmp(i->ifa_name, "lo"))
+		if (fpvcmd_cable_iface(i->ifa_name))
 			usb = 1;
 		else
 			other = 1;
 	}
 	freeifaddrs(ifs);
 	return other || !usb;
-}
-
-/* commands a hotspot client may not run: erasing the card, and the boot
- * override that keeps ADB off for good */
-static int cable_only(char **args, int n)
-{
-	return n >= 2 && ((!strcmp(args[0], "dvr") && !strcmp(args[1], "format")) ||
-			  (!strcmp(args[0], "mode") && !strcmp(args[1], "fpv")));
 }
 
 /* POST /api/fpv: body = fpv arguments separated by blanks */
@@ -488,7 +479,7 @@ static void api_fpv(int fd, char *body)
 		args[n++] = s;
 	}
 	/* fpvcmd refuses a client's own --json, so args[1] is the real subcommand */
-	if (cable_only(args, n) && from_hotspot(fd))
+	if (fpvcmd_cable_only(args, n) && from_hotspot(fd))
 		return json_error(fd, 403, "Forbidden", "only over the USB cable, not from the WiFi hotspot");
 	size_t len = 0;
 	char *out = fpvcmd_run(g_fpv, args, n, FPV_TIMEOUT_MS, &len);

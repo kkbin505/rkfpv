@@ -3,8 +3,8 @@
 The same `fpv` command, settings files and configurator as on the Luckfox boards, on a Radxa ZERO 3W running Radxa OS (Debian bookworm). The camera is an IMX462 or IMX290 module (2-lane, Raspberry Pi style) through the RK3566 ISP. The radio is wfb-ng with an RTL8812AU or RTL8812CU on the USB host port.
 
 **Status: first port.**
-- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...) and the OSD.
-- Not on this board yet: DVR, blackbox, frame tap, hotspot, and IQ file management (`fpv iq`).
+- Supported: video, radio, camera mode, mirror/flip, status, MAVLink telemetry, the image controls (`isp_*`: white balance, exposure limits, metering, saturation, DRC, noise reduction, ...), the OSD and the frame tap (`frame_tap`: a grey copy of the picture in `/dev/shm/rkfpv-frame` for programs on the board, same format as on the Mini, see `docs/extending.md`).
+- Not on this board yet: DVR, blackbox, hotspot, and IQ file management (`fpv iq`).
 - Their capabilities are missing from `CAPS` in `boards/zero3w.conf`, so `fpv` hides those settings and refuses their commands, and the configurator shows only what works.
 
 ## How it fits together
@@ -68,4 +68,9 @@ What the installer does:
 - **Settings.** It keeps existing `/etc/rkfpv.conf` and `/etc/wfb.yaml`. On a first install it takes the values from the old test kit's `/opt/rkfpv-air/air.conf`. The package's defaults are the shared files plus `BOARD_DEFAULTS` from `boards/zero3w.conf`.
 - **FC UART.** It enables UART3-M0 (pins 3/5) for telemetry, unless that UART is the console.
 - **Old kit service.** `rkfpv-air.service` is disabled but stays installed.
+- **Camera at boot.** It adds `initcall_blacklist=rkisp_clr_unready_dev` to the kernel command line in `extlinux.conf`.
+  - The camera driver is a module that loads about 20 s into boot. Without this option the ISP stops waiting for cameras at about 13 s and the sensor is never linked.
+  - The old kit picked the sensor up by re-binding the D-PHY and the ISP. On this kernel that is a use-after-free: the D-PHY's `remove()` leaves its async notifier registered, and the next bind can oops in `rockchip_csi2_dphy_probe`. `fpv-air` no longer re-binds anything.
 - **sudo rule.** `/etc/sudoers.d/rkfpv-fpv` lets `fpv` run as root without a password. adb's shell user is not root, and `fpv` validates every value before writing.
+  - adbd runs the shell as uid 2000, which Radxa OS has no account for, and sudo refuses a user it can't find. The installer adds a no-login account `shell` for it; `--rollback` removes it.
+  - Root under adb keeps only setuid/setgid (adbd's capability bounding set), so `fpv` changes services through systemd, which has full rights.

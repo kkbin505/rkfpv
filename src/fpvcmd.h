@@ -23,6 +23,16 @@ int fpvcmd_allowed(const char *cmd);
  * and subcommand whitelist), else the reason */
 const char *fpvcmd_check(char **args, int nargs);
 
+/* 1 if args (args[0] = subcommand) need the USB cable: a hotspot client
+ * (anyone with the WiFi password) may not erase the card (`dvr format`) or
+ * lock the board into FPV at every boot (`mode fpv`, which turns ADB off) */
+int fpvcmd_cable_only(char **args, int nargs);
+
+/* 1 if a request that arrived on interface `ifname` came over the USB cable
+ * (usb*, rndis*) or from the board itself (lo); anything else, or NULL,
+ * counts as the hotspot */
+int fpvcmd_cable_iface(const char *ifname);
+
 /* 1 if one argument contains only safe characters (and is 1..512 long) */
 int fpvcmd_valid_arg(const char *s);
 

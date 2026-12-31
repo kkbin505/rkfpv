@@ -203,6 +203,35 @@ def main():
         d.terminate()
         _, err = d.communicate(timeout=5)
         check("clean exit, no sanitizer report", d.returncode == 0 and b"ERROR" not in err, err[-500:])
+
+        # hotspot rule (as in dvrhttpd): a fake fpv that only says ok, so
+        # dvr format / mode fpv never touch anything. The same fpvd on
+        # loopback (counts as the cable) runs them; with -W (every client is
+        # a hotspot client) they are refused before fpv runs.
+        fake = f"{root}/fake_fpv"
+        with open(fake, "w") as w:
+            w.write(f'#!/bin/sh\necho "$*" >> {root}/fake_runs\necho \'{{"ok":true}}\'\n')
+        os.chmod(fake, 0o755)
+        fake_runs = lambda: open(f"{root}/fake_runs").read().splitlines() if os.path.exists(f"{root}/fake_runs") else []
+        for hot in (False, True):
+            d = subprocess.Popen([FPVD, "-p", str(PORT), "-b", "127.0.0.1", "-f", fake] + (["-W"] if hot else []),
+                                 env=env, stderr=subprocess.PIPE)
+            time.sleep(0.4)
+            who = "hotspot" if hot else "cable"
+            for i, cmd in enumerate(("dvr format --yes", "mode fpv")):
+                before = len(fake_runs())
+                r, _, _ = request(s, f"h{int(hot)}{i}", cmd)
+                ran = len(fake_runs()) > before
+                if hot:
+                    check(f"{who}: refused {cmd}", r and r["ok"] is False and "USB cable" in r["error"] and not ran, r)
+                else:
+                    check(f"{who}: runs {cmd}", r == {"ok": True} and ran, r)
+            for i, cmd in enumerate(("get bitrate", "mode debug", "dvr list", "reset")):
+                r, _, _ = request(s, f"a{int(hot)}{i}", cmd)
+                check(f"{who}: runs {cmd}", r == {"ok": True}, r)
+            d.terminate()
+            _, err = d.communicate(timeout=5)
+            check(f"{who}: clean exit", d.returncode == 0 and b"ERROR" not in err, err[-500:])
     finally:
         shutil.rmtree(root)
     print(f"{passed}/{passed + failed} passed")

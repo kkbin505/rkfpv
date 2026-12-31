@@ -41,9 +41,9 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 # for the ZERO 3W): config, RTP, ISP (rkaiq), OSD drawing / layout / loop,
 # telemetry. A video feature written here reaches both (docs/porting.md).
 VIDEO_SHARED := src/config.c src/rtp_h265.c src/isp.c src/osd.c src/osd_run.c src/osd_ext.c \
-		src/osd_layout.c src/telem.c
+		src/osd_layout.c src/telem.c src/frametap.c
 # rkfpv = the Luckfox backend (rockit: VI, VENC, RGN) + Luckfox-only features
-SRCS     := src/main.c src/osd_rgn.c src/dvr.c src/dvr_rkmuxer.c src/preview.c src/frametap.c $(VIDEO_SHARED)
+SRCS     := src/main.c src/osd_rgn.c src/dvr.c src/dvr_rkmuxer.c src/preview.c $(VIDEO_SHARED)
 OBJS     := $(SRCS:src/%.c=build/%.o)
 
 # ---- programs ----
@@ -240,6 +240,7 @@ test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/f
 	./build-host/test_frametap build-host/ftdump > build-host/frametap.log || { cat build-host/frametap.log; exit 1; }; tail -1 build-host/frametap.log
 	test/test_plugins.sh > build-host/plugins.log || { cat build-host/plugins.log; exit 1; }; grep "all passed" build-host/plugins.log
 	python3 -I test/test_preview_relay.py > build-host/t8.log 2>&1 || { cat build-host/t8.log; exit 1; }; tail -1 build-host/t8.log
+	python3 -I test/test_rkfpvconf.py > build-host/t9.log 2>&1 || { cat build-host/t9.log; exit 1; }; tail -1 build-host/t9.log
 
 clean:
 	rm -rf build build-host

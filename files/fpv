@@ -879,11 +879,11 @@ cmd_restart() {
 cmd_mode() {
 	case "$1" in
 		"") ;;
-		fpv) rm -f "$USERDATA/fpv.off"; touch "$USERDATA/fpv.force" ;;
-		debug) rm -f "$USERDATA/fpv.force"; touch "$USERDATA/fpv.off" ;;
+		fpv) rm -f "$USERDATA/fpv.off" && touch "$USERDATA/fpv.force" ;;
+		debug) rm -f "$USERDATA/fpv.force" && touch "$USERDATA/fpv.off" ;;
 		auto) rm -f "$USERDATA/fpv.force" "$USERDATA/fpv.off" ;;
 		*) die "mode: fpv | debug | auto" ;;
-	esac
+	esac 2>/dev/null || die "mode: cannot write $USERDATA (not root?)"
 	sync
 	m=auto
 	[ -e "$USERDATA/fpv.off" ] && m=debug
