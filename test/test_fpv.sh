@@ -246,7 +246,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 86 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 87 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -582,7 +582,7 @@ cp "$HERE/boards/zero3w.conf" "$T/root/etc/fpv/board.conf"
 printf '#!/bin/sh\necho "$*" >> "%s/init.log"\n' "$T" > "$T/init"; chmod +x "$T/init"
 zf() { FPV_ROOT=$T/root FPV_INIT=$T/init $SH "$FPV" "$@" 2>/dev/null; }
 zkeys=$(zf schema --json | python3 -c 'import json,sys; print(" ".join(p["key"] for p in json.load(sys.stdin)["params"]))')
-check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id link_control alink_max_bitrate alink_fallback_ms alink_keyframe alink_signal telemetry_enabled remote_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze iq_dir hotspot_ssid hotspot_pass hotspot_channel hotspot_country osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format blackbox blackbox_baud blackbox_osd camera hotspot_mode" "$zkeys"
+check "zero3w: schema keys" "size sensor fps rc bitrate max_bitrate gop stat_time slice_bytes intra_refresh pkt_size pt video_mode mirror flip frame_tap frame_tap_fps frame_tap_scale channel width txpower_8812au txpower_8812cu txpower_8812eu mcs_index stbc ldpc fec_k fec_n link_id link_control alink_max_bitrate alink_fallback_ms alink_keyframe alink_signal tx_backoff telemetry_enabled remote_enabled baud mav_local_port mav_request_hz isp_brightness isp_contrast isp_saturation isp_hue isp_sharpness isp_wb isp_exp_max isp_gain_max isp_antiflicker isp_metering isp_ae_delay isp_ae_damp isp_blc isp_hlc isp_ev isp_ae_strategy isp_drc isp_gamma isp_nr_spatial isp_nr_temporal isp_dehaze iq_dir hotspot_ssid hotspot_pass hotspot_channel hotspot_country osd osd_ext_port osd_ext_ttl_ms osd_layout dvr dvr_usb dvr_trigger dvr_arm_tail dvr_segment dvr_min_free dvr_overwrite dvr_format blackbox blackbox_baud blackbox_osd camera hotspot_mode" "$zkeys"
 check "zero3w: OSD on by default, layout settable" "osd = 1|osd_layout = timer:0:10:20" "$(zf set osd_layout timer:0:10:20 > /dev/null; zf get osd osd_layout | tr '\n' '|' | sed 's/|$//')"
 check "zero3w: white balance can be locked" "isp_wb = daylight" "$(zf set isp_wb daylight > /dev/null; zf get isp_wb)"
 check "zero3w: telemetry on by default" "telemetry_enabled = true|baud = 115200" "$(zf get telemetry_enabled baud | tr '\n' '|' | sed 's/|$//')"
@@ -676,7 +676,7 @@ zc set osd 0 > /dev/null && ok "capability osd: settable" || bad "capability osd
 zc get isp_wb > /dev/null && bad "capability isp absent: isp_wb visible" || ok "other capabilities stay hidden"
 zc dvr status > /dev/null && ok "capability dvr: command runs" || bad "capability dvr: command refused"
 zc blackbox status > /dev/null && bad "capability blackbox absent: command runs" || ok "command without its capability refused"
-check "no profile = Luckfox: 86 keys" 86 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "no profile = Luckfox: 87 keys" 87 "$(FPV_BOARD_CONF=/dev/null FPV_ROOT=$T/root $SH "$FPV" schema --json 2>/dev/null | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # fpv-air video-run: the encoder at its full clock (then no camera here: exit 3)
 AR=$T/airroot; VD=$AR/sys/class/devfreq/fdf40000.rkvenc

@@ -284,6 +284,8 @@ void alink_reconfigure(alink_t *a, const alink_profile_t *p, int n, int fallback
 	a->keyframe = keyframe;
 	a->cur = -1;             /* the encoder was just reset: apply again */
 	a->up_since_ms = 0;
+	memset(a->bar_until_ms, 0, sizeof(a->bar_until_ms));
+	memset(a->bar_ms, 0, sizeof(a->bar_ms));
 }
 
 void alink_init(alink_t *a, const alink_profile_t *p, int n, int fallback_ms, int keyframe)
@@ -307,6 +309,16 @@ static void change(alink_t *a, int to, uint64_t now, alink_action_t *act, const 
 	a->cur = to;
 	a->last_change_ms = now;
 	a->up_since_ms = 0;
+}
+
+/* the current row lost packets: keep off it for a while */
+static void bar(alink_t *a, uint64_t now)
+{
+	int i = a->cur;
+	int again = a->bar_ms[i] && now < a->bar_until_ms[i] + ALINK_BAR_AGAIN_MS;
+	a->bar_ms[i] = !again ? ALINK_BAR_MS
+		: a->bar_ms[i] * 2 > ALINK_BAR_MAX_MS ? ALINK_BAR_MAX_MS : a->bar_ms[i] * 2;
+	a->bar_until_ms[i] = now + a->bar_ms[i];
 }
 
 static int in_fallback(const alink_t *a, uint64_t now)
@@ -356,21 +368,29 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	}
 	int fast = now - a->last_change_ms >= ALINK_MIN_CHANGE_MS;
 
-	/* lost packets: the picture broke up. One row down at once, whatever
-	 * the signal says, then a while before going back up. Not into the
-	 * fallback row: that one is for "no reports". */
-	if (m->lost > 0 && now >= a->loss_hold_until_ms) {
-		a->loss_hold_until_ms = now + ALINK_LOSS_HOLD_MS;
-		a->up_block_until_ms = now + ALINK_LOSS_UP_BLOCK_MS;
+	/* lost packets: the picture broke up. One row down, whatever the signal
+	 * says, if it was many or not the first time. Not into the fallback
+	 * row: that one is for "no reports". */
+	if (m->lost > 0) {
+		int fresh = !a->loss_ms || now - a->loss_ms >= ALINK_LOSS_HOLD_MS;
+		int again = fresh && a->loss_ms && now - a->loss_ms <= ALINK_LOSS_AGAIN_MS;
+		if (fresh) {
+			a->loss_ms = now;
+			a->loss_stepped = 0;
+		}
 		a->up_since_ms = 0;
-		int down = to < a->cur ? to : a->cur - 1;
-		if (down >= 0 && a->prof[down].hi >= 1000) {
-			a->loss_steps++;
-			change(a, down, now, act, "lost");
-			/* the SNR still says the old row: start from the new one */
-			if (a->smoothed > a->prof[down].hi)
-				a->smoothed = a->prof[down].hi;
-			return;
+		if (!a->loss_stepped && (again || m->lost >= ALINK_LOSS_MANY)) {
+			int down = to < a->cur ? to : a->cur - 1;
+			a->loss_stepped = 1;
+			if (down >= 0 && a->prof[down].hi >= 1000) {
+				a->loss_steps++;
+				bar(a, now);
+				change(a, down, now, act, "lost");
+				/* the SNR still says the old row: start from the new one */
+				if (a->smoothed > a->prof[down].hi)
+					a->smoothed = a->prof[down].hi;
+				return;
+			}
 		}
 	}
 	if (to < a->cur) {                   /* worse: at once */
@@ -384,8 +404,10 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	if (by_snr)
 		to = alink_find(a, v - ALINK_UP_MARGIN_DB * ALINK_SNR_SCALE);
 	int fallback = a->prof[a->cur].lo <= 999;
-	if (to <= a->cur || (!fallback && (now < a->up_block_until_ms ||
-					   m->lost > 0 || m->fec_rec > ALINK_FEC_HOLD))) {
+	for (int i = a->cur + 1; i <= to; i++)
+		if (now < a->bar_until_ms[i])
+			to = i - 1;
+	if (to <= a->cur || (!fallback && (m->lost > 0 || m->fec_rec > ALINK_FEC_HOLD))) {
 		a->up_since_ms = 0;
 		return;
 	}

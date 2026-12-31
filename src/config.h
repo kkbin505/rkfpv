@@ -126,6 +126,7 @@ typedef struct {
 	int alink_fallback_ms;
 	int alink_keyframe;
 	int alink_signal;       /* 0 snr (ALINK_SIG_SNR), 1 score */
+	int tx_backoff;         /* lower the bitrate while the radio drops packets */
 	int wfb_cmd_port;       /* wfb_tx -C: MCS / FEC changes */
 } rkfpv_config_t;
 

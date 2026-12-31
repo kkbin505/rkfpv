@@ -2,6 +2,10 @@
  * The adaptive link's I/O, shared by the video programs (rkfpv, rkcam): the
  * ground's reports come in on alink_port, alink.c picks a profile, MCS and
  * FEC go to wfb_tx's command port, the bitrate to the encoder (ops).
+ *
+ * Next to that, and also without reports or link_control = alink: when the
+ * radio cannot send everything (the interface's tx_dropped rises), the
+ * bitrate backs off (txcong.c, setting tx_backoff).
  */
 #ifndef RKFPV_ALINK_RUN_H
 #define RKFPV_ALINK_RUN_H
@@ -10,6 +14,7 @@
 
 #include "alink.h"
 #include "config.h"
+#include "txcong.h"
 
 typedef struct {
 	int (*set_kbps)(void *ctx, int kbps);   /* 0 = ok; must not force a keyframe */
@@ -23,7 +28,12 @@ typedef struct {
 	int cmd;                /* -> wfb_tx -C */
 	alink_t a;
 	alink_ops_t ops;
-	int kbps;               /* bitrate alink set, 0 = config's */
+	int kbps;               /* bitrate the encoder was given, 0 = config's */
+	int target;             /* the one wanted before the back-off, 0 = config's */
+	txcong_t cong;
+	uint64_t cong_ms;       /* next look at the counter */
+	unsigned long cong_logged;
+	const char *drop_path;  /* tests: this file instead of the interface's counter */
 	uint64_t check_ms;      /* next comparison with what wfb_tx runs */
 	int cmd_err;            /* wfb_tx did not take the last command (logged) */
 	uint32_t req_id;
@@ -32,12 +42,17 @@ typedef struct {
 } alink_run_t;
 
 #define ALINK_CHECK_MS 1000
+/* packets the air unit dropped are missing on the ground too, which shows in
+ * its reports this much later at most (they count the last second) */
+#define ALINK_OWN_LOSS_MS 2000
+#define ALINK_DEV_FILE "/var/run/wfb_dev"   /* wfb.sh: the interface in use */
 /* wfb.sh keeps this file while link_control = alink. When it goes away the
  * adaptive link was switched off: back to the config's settings, not the
  * fallback for lost reports */
 #define ALINK_FLAG "/tmp/alink.on"
 
-/* 0 = on, -1 = off (alink_port = 0, or an error, logged) */
+/* 0 = on, -1 = off (alink_port = 0, or an error, logged); the back-off
+ * works either way */
 int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops);
 /* after SIGHUP: copies n's alink_* keys into c. The caller has just set the
  * encoder to the config's bitrate; the next report applies a profile again */

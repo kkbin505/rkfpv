@@ -155,6 +155,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->alink_fallback_ms = 1000;
 	c->alink_keyframe = 1;
 	c->alink_signal = 0;
+	c->tx_backoff = 1;
 	c->wfb_cmd_port = 8000;
 }
 
@@ -355,6 +356,7 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("alink_max_bitrate", alink_max_bitrate, 0, 50000);
 	INT_KEY("alink_fallback_ms", alink_fallback_ms, 200, 10000);
 	INT_KEY("alink_keyframe", alink_keyframe, 0, 1);
+	INT_KEY("tx_backoff", tx_backoff, 0, 1);
 	INT_KEY("wfb_cmd_port", wfb_cmd_port, 1, 65535);
 	return -1;
 }

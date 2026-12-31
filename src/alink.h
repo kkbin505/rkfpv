@@ -15,11 +15,15 @@
  * the controller ignores it and uses the raw fields every sender fills:
  *   snr      best-antenna SNR, dB -> picks the row, as 1000 + 30 * snr
  *            (alink_snr_score); 0 or missing = unknown, the score is used
- *   lost     packets FEC could not repair -> one row down at once
+ *   lost     packets FEC could not repair -> one row down: at once when it is
+ *            many, else when it happens again within ALINK_LOSS_AGAIN_MS (a
+ *            single short hole is no reason: the uplink itself causes some).
+ *            The row left that way is barred for a while, longer each time
+ *            it fails again (idea: Open8030's error rule)
  *   fec_rec  packets FEC repaired -> no step up while it is high
  * Senders report counts over their own window (PixelPilot: the last second,
- * every 100 ms), so one loss shows in several reports in a row: after a
- * loss step the next ALINK_LOSS_HOLD_MS of losses are the same event.
+ * every 100 ms), so one loss shows in several reports in a row: losses
+ * within ALINK_LOSS_HOLD_MS of the first are the same event.
  * ALINK_SIG_SCORE follows the sender's score as before.
  *
  * The profile table uses alink_drone's txprofiles.conf format, so tables
@@ -106,7 +110,10 @@ typedef struct {
 	double smoothed;
 	int last_score;          /* what picked the row (from SNR or the sender) */
 	int last_snr, last_lost, last_fec;
-	uint64_t loss_hold_until_ms, up_block_until_ms;
+	uint64_t loss_ms;        /* start of the last loss event, 0 = none */
+	int loss_stepped;        /* that event has moved a row down */
+	uint64_t bar_until_ms[ALINK_MAX_PROFILES];   /* row failed: not before this */
+	uint32_t bar_ms[ALINK_MAX_PROFILES];         /* how long that was */
 	unsigned long loss_steps;
 	uint64_t last_msg_ms, last_change_ms, up_since_ms;
 	char last_idr[8];
@@ -121,8 +128,12 @@ typedef struct {
 #define ALINK_SMOOTH_UP 0.1
 #define ALINK_SMOOTH_DOWN 1.0
 #define ALINK_UP_MARGIN_DB 3      /* SNR mode: up only this far into the next row */
-#define ALINK_LOSS_HOLD_MS 1000   /* losses this soon after a loss step: same event */
-#define ALINK_LOSS_UP_BLOCK_MS 10000 /* no step up this long after a loss step */
+#define ALINK_LOSS_HOLD_MS 1500   /* losses this soon after the first: same event */
+#define ALINK_LOSS_AGAIN_MS 10000 /* a second event within this: step down */
+#define ALINK_LOSS_MANY 50        /* lost per report (= per second): step at once */
+#define ALINK_BAR_MS 10000        /* a row that lost packets is barred this long */
+#define ALINK_BAR_MAX_MS 80000    /* doubled per failure up to this */
+#define ALINK_BAR_AGAIN_MS 60000  /* failed this soon after the bar: double it */
 #define ALINK_FEC_HOLD 20         /* fec_rec above this (per report): no step up */
 
 typedef struct {

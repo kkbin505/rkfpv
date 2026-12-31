@@ -127,6 +127,7 @@ int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops)
 	r->sock = r->cmd = -1;
 	r->ops = ops;
 	r->flag = ALINK_FLAG;
+	r->cong_logged = 0;
 	if (!c->alink_port)
 		return -1;
 	int n = profiles_load(c, p);
@@ -179,8 +180,12 @@ static int profile_kbps(const rkfpv_config_t *c, const alink_profile_t *p)
 	return p->bitrate < cap ? p->bitrate : cap;
 }
 
+/* kbps is what the profile wants; the back-off may hold it lower */
 static void set_kbps(alink_run_t *r, const rkfpv_config_t *c, int kbps)
 {
+	r->target = kbps;
+	if (c->tx_backoff)
+		kbps = txcong_limit(&r->cong, kbps);
 	if (kbps == (r->kbps ? r->kbps : c->bitrate_kbps)) {
 		r->kbps = kbps;
 		return;
@@ -199,9 +204,11 @@ static void act(alink_run_t *r, const rkfpv_config_t *c, const alink_action_t *x
 		return;
 	const alink_profile_t *p = &r->a.prof[x->to];
 	int kbps = profile_kbps(c, p);
+	if (x->from >= 0 && p->mcs > r->a.prof[x->from].mcs)
+		txcong_reset(&r->cong);         /* more room now */
 	/* the bitrate never exceeds what the link carries in between: lower it
 	 * before slowing the radio, raise it after speeding the radio up */
-	int down = kbps < (r->kbps ? r->kbps : c->bitrate_kbps);
+	int down = kbps < (r->target ? r->target : c->bitrate_kbps);
 	if (down)
 		set_kbps(r, c, kbps);
 	/* radio refused: stay at the lower bitrate, poll tries again */
@@ -222,6 +229,9 @@ void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n
 	c->alink_fallback_ms = n->alink_fallback_ms;
 	c->alink_keyframe = n->alink_keyframe;
 	c->alink_signal = n->alink_signal;
+	c->tx_backoff = n->tx_backoff;
+	r->kbps = r->target = 0;
+	txcong_reset(&r->cong);
 	snprintf(c->alink_profiles, sizeof(c->alink_profiles), "%s", n->alink_profiles);
 	if (!r->on)
 		return;
@@ -232,7 +242,6 @@ void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n
 	}
 	alink_reconfigure(&r->a, p, np, c->alink_fallback_ms, c->alink_keyframe);
 	r->a.signal = c->alink_signal;
-	r->kbps = 0;
 }
 
 /* link_control went from alink to none: wfb.sh has started wfb_tx with
@@ -250,7 +259,8 @@ static int switched_off(alink_run_t *r, const rkfpv_config_t *c)
 	r->flag_seen = 0;
 	if (r->kbps && r->kbps != c->bitrate_kbps && r->ops.set_kbps(r->ops.ctx, c->bitrate_kbps))
 		fprintf(stderr, "alink: bitrate %d failed\n", c->bitrate_kbps);
-	r->kbps = 0;
+	r->kbps = r->target = 0;
+	txcong_reset(&r->cong);
 	r->cmd_err = 0;
 	int sig = r->a.signal;
 	alink_profile_t p[ALINK_MAX_PROFILES];
@@ -262,9 +272,58 @@ static int switched_off(alink_run_t *r, const rkfpv_config_t *c)
 	return 1;
 }
 
-static void message(alink_run_t *r, const rkfpv_config_t *c, const alink_msg_t *m, uint64_t now)
+/* tx_dropped of the wfb interface, -1 = no adapter */
+static long long tx_dropped(const alink_run_t *r)
+{
+	char dev[32] = "", path[96];
+	long long v = -1;
+	FILE *f;
+
+	if (!r->drop_path) {
+		if (!(f = fopen(ALINK_DEV_FILE, "re")))
+			return -1;
+		if (fscanf(f, "%31s", dev) != 1 || strchr(dev, '/'))
+			dev[0] = '\0';
+		fclose(f);
+		if (!dev[0])
+			return -1;
+		snprintf(path, sizeof(path), "/sys/class/net/%s/statistics/tx_dropped", dev);
+	}
+	if (!(f = fopen(r->drop_path ? r->drop_path : path, "re")))
+		return -1;
+	if (fscanf(f, "%lld", &v) != 1)
+		v = -1;
+	fclose(f);
+	return v;
+}
+
+static void backoff(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
+{
+	if (now < r->cong_ms)
+		return;
+	r->cong_ms = now + TXCONG_PERIOD_MS;
+	int target = r->target ? r->target : c->bitrate_kbps;
+	int was = r->cong.cap;
+	unsigned long cuts = r->cong.cuts;
+	/* counted with tx_backoff = 0 too: message() needs to know */
+	if (!txcong_step(&r->cong, tx_dropped(r), target, now) || !c->tx_backoff)
+		return;
+	set_kbps(r, c, target);
+	/* the way down and the end, not every step up */
+	if (r->cong.cuts != cuts)
+		fprintf(stderr, "alink: the radio cannot send it all (%lu packets dropped): %d kbps\n",
+			r->cong.drops - r->cong_logged, txcong_limit(&r->cong, target));
+	else if (was && !r->cong.cap)
+		fprintf(stderr, "alink: the radio keeps up again: %d kbps\n", target);
+	r->cong_logged = r->cong.drops;
+}
+
+static void message(alink_run_t *r, const rkfpv_config_t *c, alink_msg_t *m, uint64_t now)
 {
 	alink_action_t x;
+	/* our own drops: a slower MCS would only make them worse */
+	if (m->lost > 0 && txcong_recent(&r->cong, now, ALINK_OWN_LOSS_MS))
+		m->lost = 0;
 	alink_on_msg(&r->a, m, now, &x);
 	act(r, c, &x, now);
 }
@@ -275,7 +334,10 @@ void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 	alink_action_t x;
 	ssize_t n;
 
-	if (!r->on || switched_off(r, c))        /* before anything touches wfb_tx */
+	if (r->on && switched_off(r, c))         /* before anything touches wfb_tx */
+		return;
+	backoff(r, c, now);
+	if (!r->on)
 		return;
 	for (int i = 0; i < 32 && (n = recv(r->sock, buf, sizeof(buf), MSG_DONTWAIT)) >= 0; i++) {
 		const uint8_t *pl;
@@ -314,6 +376,9 @@ void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 void alink_run_stats(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 {
 	const alink_t *a = &r->a;
+	if (r->cong.cap && c->tx_backoff)
+		fprintf(stderr, "alink: backed off to %d of %d kbps, %lu packets dropped by the radio so far\n",
+			r->cong.cap, r->target ? r->target : c->bitrate_kbps, r->cong.drops);
 	if (!r->on || !a->have_msg || a->cur < 0)
 		return;
 	fprintf(stderr, "alink: snr %d dB, lost %d, fec %d, score %d, %d-%d, mcs %d%s, %d kbps, %lu loss steps, %lu reports, last %llu ms ago\n",

@@ -64,6 +64,57 @@ static void report(int snr, int lost, const char *code)
 	sendto(out, m, strlen(m), 0, (struct sockaddr *)&to, sizeof(to));
 }
 
+static void drops(const char *path, long n)
+{
+	FILE *f = fopen(path, "w");
+	fprintf(f, "%ld\n", n);
+	fclose(f);
+}
+
+/* a radio that carries `room` kbit/s and drops the rest, for `s` seconds;
+ * returns the dropped packets of the last half, *avg = kbit/s there */
+static long radio(txcong_t *g, long long *cnt, uint64_t *t, int room, int s, int *avg)
+{
+	long late = 0, sum = 0;
+	for (int i = 0; i < s * 10; i++) {
+		int k = txcong_limit(g, 5000);
+		long d = k > room ? (k - room) / 100 + 1 : 0;
+		*cnt += d;
+		txcong_step(g, *cnt, 5000, *t += 100);
+		if (i >= s * 5) { late += d; sum += k; }
+	}
+	*avg = (int)(sum / (s * 5));
+	return late;
+}
+
+static void congestion(void)
+{
+	txcong_t g;
+	long long cnt = 12345;
+	uint64_t t = 50000;
+	int avg;
+
+	memset(&g, 0, sizeof(g));
+	CHECK(radio(&g, &cnt, &t, 9000, 10, &avg) == 0 && g.cuts == 0 && avg == 5000);
+	/* room for 3500 of 5000: settles close under it, tries less and less */
+	long d = radio(&g, &cnt, &t, 3500, 120, &avg);
+	CHECK(avg > 2700 && avg <= 3500 && d < 60 && g.hold_ms > TXCONG_HOLD_MS);
+	/* free again: all the way back */
+	radio(&g, &cnt, &t, 9000, 90, &avg);
+	CHECK(g.cap == 0 && avg == 5000);
+	/* no room at all: stops at the floor */
+	radio(&g, &cnt, &t, 100, 20, &avg);
+	CHECK(g.cap == TXCONG_FLOOR_KBPS);
+	/* one or two drops alone change nothing */
+	t += 2000;
+	txcong_reset(&g);
+	CHECK(!txcong_step(&g, cnt += 2, 5000, t += 100) && !g.cap && txcong_recent(&g, t + 100, 200));
+	/* adapter unplugged, new one counts from 0 or from more: no cut */
+	unsigned long cuts = g.cuts;
+	CHECK(!txcong_step(&g, -1, 5000, t += 100) && !txcong_step(&g, 99999999, 5000, t += 100));
+	CHECK(!txcong_step(&g, 0, 5000, t += 100) && g.cuts == cuts);
+}
+
 int main(int argc, char **argv)
 {
 	rkfpv_config_t c, c2;
@@ -89,6 +140,10 @@ int main(int argc, char **argv)
 	close(creat(flag, 0600));
 	r.flag = flag;
 	uint64_t t = 1000;
+	char cnt[64];
+	snprintf(cnt, sizeof(cnt), "/tmp/test_alink_cnt.%d", (int)getpid());
+	r.drop_path = cnt;
+	drops(cnt, 700);                        /* what it counted before we came */
 	alink_run_poll(&r, &c, t);
 	CHECK(tx.sets == 0);                    /* no report yet: the config's settings */
 	report(22, 0, "");
@@ -119,8 +174,17 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 11; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
 	CHECK(tx.mcs == 4 && kbps == 3800 && !r.cmd_err);
 
-	/* lost packets: one row down */
-	report(30, 3, "");
+	/* the radio drops packets: bitrate down, and the loss the ground reports
+	 * for it does not slow the MCS */
+	drops(cnt, 740);
+	report(30, 80, "");
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 3040 && tx.mcs == 4);
+	for (int i = 0; i < 60; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
+	CHECK(kbps == 3800 && tx.mcs == 4 && !r.cong.cap);
+
+	/* lost packets on the way: one row down */
+	report(30, 80, "");
 	alink_run_poll(&r, &c, t += 1500 - 600);
 	CHECK(tx.mcs == 3);
 
@@ -145,8 +209,25 @@ int main(int argc, char **argv)
 	report(22, 0, "");
 	alink_run_poll(&r, &c, t += 100);
 	CHECK(tx.mcs == 3);
+	alink_run_poll(&r, &c, t += 100);
+	/* link_control = none: the back-off works all the same */
 	unlink(flag);
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 5000);
+	drops(cnt, 800);
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 4000);
+	/* and can be switched off */
+	c2 = c;
+	c2.tx_backoff = 0;
+	kbps = 5000;                            /* the reload set the encoder */
+	alink_run_reload(&r, &c, &c2);
+	drops(cnt, 900);
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 5000);
+	unlink(cnt);
 	alink_run_close(&r);
+	congestion();
 
 	/* every board's table loads without a bitrate the MCS cannot carry */
 	for (int i = 1; i < argc; i++) {

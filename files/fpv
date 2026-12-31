@@ -176,6 +176,7 @@ alink_max_bitrate|rkfpv||int|0|50000|0|venc|Radio|Adaptive link: highest bitrate
 alink_fallback_ms|rkfpv||int|200|10000|1000|venc|Radio|Adaptive link: no report from the ground this long, ms -> most robust profile|
 alink_keyframe|rkfpv||bool|0|1|1|venc|Radio|Adaptive link: send a keyframe when the ground station asks|
 alink_signal|rkfpv||enum|snr,score||snr|venc|Radio|Adaptive link: steer by the reported SNR, lost and FEC repairs (snr) or by the ground station's own score (score)|
+tx_backoff|rkfpv||bool|0|1|1|venc|Radio|Lower the bitrate while the radio cannot send everything (its tx_dropped counter rises), then feel the way back up. Works with and without the adaptive link|
 telemetry_enabled|wfb|telemetry|enum|true,false||true|link|Telemetry|MAVLink telemetry over wfb-ng|telemetry
 remote_enabled|wfb|remote|enum|true,false||false|link|Telemetry|fpv commands from the ground station over wfb-ng (radio ports 145 up / 17 down). Allowed over the radio: get, set, schema, status, log, restart, version, dvr status/start/stop/list, blackbox status, iq status/list. Off by default: anyone with the link key can send commands, so install your own key first (docs/keys.md)|remote
 baud|wfb|telemetry|enum|57600,115200,230400,460800,921600||115200|link|Telemetry|Flight-controller UART baud rate|telemetry

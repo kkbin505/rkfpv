@@ -368,16 +368,29 @@ static void test_snr(void)
 	int n = until_change(&a, rep(24, 0, 0), &t, 80, &act);
 	CHECK(n >= 30 && n <= 45 && act.to == 3 && !strcmp(act.why, "snr"));
 
-	/* lost packets: one row down at once, though the SNR is fine */
-	m = rep(24, 3, 0);
-	alink_on_msg(&a, &m, t += 100, &act);
-	CHECK(act.change && act.to == 2 && !strcmp(act.why, "lost") && a.loss_steps == 1);
-	/* the same 1 s count again in the next reports: one event, not more steps */
-	for (int i = 0; i < 9; i++) {
+	/* one short hole, counted in ten reports: no reason to step down */
+	m = rep(24, 15, 0);
+	for (int i = 0; i < 10; i++) {
 		alink_on_msg(&a, &m, t += 100, &act);
 		CHECK(!act.change);
 	}
-	/* still losing a second later: one more row */
+	/* the next one long after: again none */
+	CHECK(until_change(&a, rep(24, 0, 0), &t, 110, &act) < 0 && a.cur == 3);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(!act.change && a.loss_steps == 0);
+	CHECK(until_change(&a, rep(24, 0, 0), &t, 110, &act) < 0 && a.cur == 3);
+
+	/* many lost packets: one row down at once, though the SNR is fine */
+	m = rep(24, ALINK_LOSS_MANY, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 2 && !strcmp(act.why, "lost") && a.loss_steps == 1);
+	/* the same 1 s count again in the next reports: one event, not more steps */
+	m = rep(24, 3, 0);
+	for (int i = 0; i < 14; i++) {
+		alink_on_msg(&a, &m, t += 100, &act);
+		CHECK(!act.change);
+	}
+	/* still losing after that: one more row, however few */
 	alink_on_msg(&a, &m, t += 100, &act);
 	CHECK(act.change && act.to == 1 && a.loss_steps == 2);
 	/* the bottom row (MCS 1): loss does not push it into the fallback row */
@@ -387,12 +400,13 @@ static void test_snr(void)
 	}
 	CHECK(a.cur == 1);
 
-	/* clean again with a strong signal: no step up for 10 s after the last
-	 * loss step, then the 3 s hold */
-	uint64_t last_loss = a.loss_hold_until_ms - ALINK_LOSS_HOLD_MS;
+	/* clean again with a strong signal: the rows that failed stay barred,
+	 * then the 3 s hold */
+	uint64_t last_loss = a.bar_until_ms[2] - ALINK_BAR_MS;
+	CHECK(a.bar_until_ms[3] && a.bar_until_ms[3] < a.bar_until_ms[2]);
 	n = until_change(&a, rep(30, 0, 0), &t, 200, &act);
-	CHECK(n > 0 && t - last_loss >= ALINK_LOSS_UP_BLOCK_MS + ALINK_HOLD_UP_MS);
-	CHECK(t - last_loss <= ALINK_LOSS_UP_BLOCK_MS + ALINK_HOLD_UP_MS + 1000);
+	CHECK(n > 0 && t - last_loss >= ALINK_BAR_MS + ALINK_HOLD_UP_MS);
+	CHECK(t - last_loss <= ALINK_BAR_MS + ALINK_HOLD_UP_MS + 1000);
 	CHECK(act.to == 4);
 
 	/* SNR falls: down at once, straight to its row */
@@ -404,6 +418,24 @@ static void test_snr(void)
 	CHECK(until_change(&a, rep(30, 0, ALINK_FEC_HOLD + 1), &t, 100, &act) < 0 && a.cur == 1);
 	n = until_change(&a, rep(30, 0, ALINK_FEC_HOLD), &t, 100, &act);
 	CHECK(n >= 30 && n <= 50 && act.to == 4);
+
+	/* the top row fails, comes back after the bar, fails again: the bar
+	 * doubles, up to the limit; the rows below stay in use */
+	uint32_t want = ALINK_BAR_MS;
+	for (int i = 0; i < 6; i++) {
+		m = rep(30, ALINK_LOSS_MANY, 0);
+		alink_on_msg(&a, &m, t += 2000, &act);
+		CHECK(act.change && act.to == 3 && a.bar_ms[4] == want);
+		uint64_t t0 = t;
+		n = until_change(&a, rep(30, 0, 0), &t, 1000, &act);
+		CHECK(n > 0 && act.to == 4 && t - t0 >= want);
+		want = want * 2 > ALINK_BAR_MAX_MS ? ALINK_BAR_MAX_MS : want * 2;
+	}
+	/* clean for long: a failure counts as the first again */
+	until_change(&a, rep(30, 0, 0), &t, 1000, &act);
+	m = rep(30, ALINK_LOSS_MANY, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 3 && a.bar_ms[4] == ALINK_BAR_MS);
 
 	/* no SNR in the report (0 / empty): the sender's score is used */
 	m = rep(0, 0, 0);
