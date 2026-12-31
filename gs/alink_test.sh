@@ -39,8 +39,10 @@ def csum(b):
     return ~(t + (t >> 16)) & 0xffff
 
 def batch(score):
+    # the SNR that means this score on the air (alink_signal = snr)
+    snr = max(1, round((score - 1000) / 30))
     # alink_gs: f"{ts}:{score}:{score}:{fec_rec}:{lost}:{rssi}:{snr}:{ants}:{penalty}:{fec_change}"
-    text = f"{int(time.time())}:{score}:{score}:0:0:-60:20:1:0:0".encode()
+    text = f"{int(time.time())}:{score}:{score}:0:0:-60:{snr}:1:0:0".encode()
     pl = struct.pack('!I', len(text)) + text
     udp = struct.pack('!HHHH', 40000, 9999, 8 + len(pl), 0) + pl
     hdr = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0,

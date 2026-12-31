@@ -1,0 +1,142 @@
+/* alink_run.c against a fake wfb_tx: profile applied, a restarted wfb_tx
+ * brought back, no bitrate raise while the radio does not answer. */
+#include "alink_run.h"
+
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+static int bad, n;
+#define CHECK(c) do { n++; if (!(c)) { bad++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+static struct { volatile int run, mcs, k, n, ldpc, sets, extra; int s, port; } tx = { .run = 1, .mcs = 2, .k = 8, .n = 12, .ldpc = 1 };
+
+static void *fake_tx(void *arg)
+{
+	uint8_t b[64], o[16];
+	struct sockaddr_in f;
+	(void)arg;
+	for (;;) {
+		socklen_t l = sizeof(f);
+		ssize_t r = recvfrom(tx.s, b, sizeof(b), 0, (struct sockaddr *)&f, &l);
+		if (r < 0) return NULL;
+		if (r < 5 || !tx.run) { if (r == 1) return NULL; continue; }
+		size_t ol = 8;
+		memset(o, 0, sizeof(o));
+		memcpy(o, b, 4);
+		switch (b[4]) {
+		case 1: tx.k = b[5]; tx.n = b[6]; tx.sets++; break;
+		case 2:
+			if (r != 12 + tx.extra || (tx.extra && b[12] != 9)) { o[7] = 22; break; }    /* EINVAL, as wfb_tx */
+			tx.ldpc = b[6]; tx.mcs = b[9]; tx.sets++; break;
+		case 3: o[8] = tx.k; o[9] = tx.n; ol = 10; break;
+		case 4: o[9] = tx.ldpc; o[11] = 20; o[12] = tx.mcs; o[15] = 9; ol = 15 + tx.extra; break;
+		}
+		sendto(tx.s, o, ol, 0, (struct sockaddr *)&f, l);
+	}
+}
+
+static int kbps, idrs;
+static int set_kbps(void *c, int k) { (void)c; kbps = k; return 0; }
+static void idr(void *c) { (void)c; idrs++; }
+
+static int udp(int port, int *got)
+{
+	int s = socket(AF_INET, SOCK_DGRAM, 0);
+	struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	socklen_t l = sizeof(a);
+	if (bind(s, (struct sockaddr *)&a, sizeof(a)) || getsockname(s, (struct sockaddr *)&a, &l)) return -1;
+	*got = ntohs(a.sin_port);
+	return s;
+}
+
+static int out;
+static struct sockaddr_in to;
+static void report(int snr, int lost, const char *code)
+{
+	char m[100];
+	snprintf(m, sizeof(m), "1:1500:1500:0:%d:-60:%d:1:0:0:%s\n", lost, snr, code);
+	sendto(out, m, strlen(m), 0, (struct sockaddr *)&to, sizeof(to));
+}
+
+int main(int argc, char **argv)
+{
+	rkfpv_config_t c, c2;
+	alink_run_t r;
+	pthread_t th;
+	int p;
+
+	config_defaults(&c);
+	tx.s = udp(0, &tx.port);
+	close(udp(0, &p));
+	c.alink_port = p;
+	c.wfb_cmd_port = tx.port;
+	c.bitrate_kbps = 5000;
+	snprintf(c.alink_profiles, sizeof(c.alink_profiles), "%s", argc > 1 ? argv[1] : "files/txprofiles.conf");
+	pthread_create(&th, NULL, fake_tx, NULL);
+	out = socket(AF_INET, SOCK_DGRAM, 0);
+	to = (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = htons(p), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+
+	CHECK(alink_run_open(&r, &c, (alink_ops_t){ set_kbps, idr, NULL }) == 0);
+	tx.extra = argc > 2;                    /* a wfb-ng with subch: one byte more */
+	uint64_t t = 1000;
+	alink_run_poll(&r, &c, t);
+	CHECK(tx.sets == 0);                    /* no report yet: the config's settings */
+	report(22, 0, "");
+	alink_run_poll(&r, &c, t += 10);
+	CHECK(tx.mcs == 3 && tx.k == 8 && tx.n == 16 && tx.ldpc == 1 && kbps == 3800);
+
+	/* wfb_tx restarted with wfb.yaml's values */
+	tx.mcs = 5; tx.n = 12;
+	for (int i = 0; i < 11; i++) { report(22, 0, ""); alink_run_poll(&r, &c, t += 100); }
+	CHECK(tx.mcs == 3 && tx.n == 16);
+	int s0 = tx.sets;
+	for (int i = 0; i < 30; i++) { report(22, 0, ""); alink_run_poll(&r, &c, t += 100); }
+	CHECK(tx.sets == s0);                   /* nothing to correct, nothing sent */
+
+	report(22, 0, "ab1c");
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(idrs == 1);
+
+	/* reports stop: fallback, bitrate down */
+	alink_run_poll(&r, &c, t += 1500);
+	CHECK(tx.mcs == 1 && kbps == 2500);
+	/* back, but wfb_tx does not answer: the bitrate must not go up */
+	tx.run = 0;
+	for (int i = 0; i < 20; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
+	CHECK(r.a.prof[r.a.cur].mcs == 4 && tx.mcs == 1 && kbps == 2500 && r.cmd_err);
+	tx.run = 1;
+	usleep(50000);
+	for (int i = 0; i < 11; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
+	CHECK(tx.mcs == 4 && kbps == 3800 && !r.cmd_err);
+
+	/* lost packets: one row down */
+	report(30, 3, "");
+	alink_run_poll(&r, &c, t += 1500 - 600);
+	CHECK(tx.mcs == 3);
+
+	/* reload: a lower limit, applied at the next report */
+	c2 = c;
+	c2.alink_max_bitrate = 3000;
+	alink_run_reload(&r, &c, &c2);
+	report(30, 0, "");
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 3000);
+	alink_run_close(&r);
+
+	/* every board's table loads without a bitrate the MCS cannot carry */
+	for (int i = 1; i < argc; i++) {
+		alink_profile_t q[ALINK_MAX_PROFILES];
+		char e[160], w[512];
+		int k = alink_load_profiles(argv[i], q, ALINK_MAX_PROFILES, e, sizeof(e), w, sizeof(w));
+		CHECK(k > 0 && !w[0]);
+	}
+	sendto(out, "x", 1, 0, (struct sockaddr *)&(struct sockaddr_in){ .sin_family = AF_INET, .sin_port = htons(tx.port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }, sizeof(to));
+	pthread_join(th, NULL);
+	printf("alink_run: %d/%d ok\n", n - bad, n);
+	return bad != 0;
+}

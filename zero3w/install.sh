@@ -11,7 +11,7 @@
 #   - /usr/bin: the programs listed in `bins` (fpv, fpv-air, wfb.sh, rkcam,
 #     mavbridge, fpvd, ...)
 #   - /etc/fpv/defaults, /etc/fpv/version, /etc/fpv/board.conf (board profile)
-#   - /etc/rkfpv.conf and /etc/wfb.yaml only if missing: from the defaults,
+#   - /etc/rkfpv.conf, /etc/wfb.yaml and /etc/txprofiles.conf only if missing: from the defaults,
 #     plus the old test kit's /opt/rkfpv-air/air.conf values when it exists
 #   - systemd: rkfpv-link + rkfpv-video + rkfpv-cmd + rkfpv-wifi enabled,
 #     the test kit's rkfpv-air.service disabled (kept installed)
@@ -72,12 +72,12 @@ fi
 # + the scripts), so a new shared program needs no change here
 [ -f bins ] || die "package incomplete: bins missing"
 BINS=$(cat bins)
-for f in $BINS rkfpv.conf wfb.yaml board.conf $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
+for f in $BINS rkfpv.conf wfb.yaml txprofiles.conf board.conf $UNITS; do [ -f "$f" ] || die "package incomplete: $f missing"; done
 
 # 1. backup (first install only)
 targets=
 for b in $BINS; do targets="$targets /usr/bin/$b"; done
-targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/fpv/version /etc/fpv/board.conf /etc/fpv/defaults/rkfpv.conf
+targets="$targets /etc/rkfpv.conf /etc/wfb.yaml /etc/txprofiles.conf /etc/fpv/version /etc/fpv/board.conf /etc/fpv/defaults/rkfpv.conf
 	/etc/fpv/defaults/wfb.yaml /etc/sudoers.d/rkfpv-fpv /boot/extlinux/extlinux.conf
 	/etc/systemd/system/rkfpv-link.service /etc/systemd/system/rkfpv-video.service
 	$OV9281_IQ $OV9281_OPTS"
@@ -127,6 +127,8 @@ fi
 fresh=0
 [ -f /etc/rkfpv.conf ] || { cp rkfpv.conf /etc/rkfpv.conf; fresh=1; }
 [ -f /etc/wfb.yaml ] || { cp wfb.yaml /etc/wfb.yaml; fresh=1; }
+# the adaptive link's table: yours stays, like the settings
+[ -f /etc/txprofiles.conf ] || install -m 644 txprofiles.conf /etc/txprofiles.conf
 if [ $fresh = 1 ] && [ -f /opt/rkfpv-air/air.conf ]; then
 	echo "taking the settings of /opt/rkfpv-air/air.conf"
 	A=$(sh -c '. /opt/rkfpv-air/air.conf; set -- \

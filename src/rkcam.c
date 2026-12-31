@@ -40,12 +40,16 @@
  * Preview (preview_port, 127.0.0.1 only): the stream for the configurator's
  * wired preview, as rkfpv (preview.c).
  *
+ * Adaptive link (link_control = alink): MCS, FEC and bitrate follow the
+ * ground's reports, the same code as rkfpv (alink.c, alink_run.c).
+ *
  * Exit codes: 3 = camera / stream stalled (restart the pipeline), 4 = rkaiq
  * did not start (IQ file?), 1 = other error.
  *
  * Stats every `stats` seconds on stderr, in rkfpv's format (fpv status):
  *   stats: 60.0 fps, 3501 kbps, max frame 41230 B, 420 pkt/s, send errors 0 | latency avg 21.3 max 27.9 ms | exp 8.3 ms gain 2.1x
  */
+#include "alink_run.h"
 #include "config.h"
 #include "dvr.h"
 #include "dvr_run.h"
@@ -235,6 +239,36 @@ static void set_adv(MppEncCfg cfg, const rkfpv_config_t *c)
 	}
 }
 
+/* adaptive link: the running config with another bitrate */
+typedef struct {
+	MppCtx ctx;
+	MppApi *mpi;
+	MppEncCfg cfg;
+	const rkfpv_config_t *c;
+} venc_ref_t;
+
+static int alink_kbps(void *ctx, int kbps)
+{
+	const venc_ref_t *v = ctx;
+	rkfpv_config_t c = *v->c;
+	c.bitrate_kbps = kbps;
+	c.max_bitrate_kbps = 0;         /* VBR peak scales with it */
+	set_rc(v->cfg, &c);
+	return v->mpi->control(v->ctx, MPP_ENC_SET_CFG, v->cfg);
+}
+
+/* the ground lost packets and asks for a keyframe. With intra refresh on,
+ * the picture repairs itself within a gop (half a second at most), and a
+ * big IDR on a link that just lost packets only adds delay */
+static void alink_idr(void *ctx)
+{
+	const venc_ref_t *v = ctx;
+	if (v->c->intra_refresh > 0)
+		return;
+	v->mpi->control(v->ctx, MPP_ENC_SET_IDR_FRAME, NULL);
+	fprintf(stderr, "alink: keyframe requested by the ground station\n");
+}
+
 static void usage(void)
 {
 	fprintf(stderr, "usage: rkcam [-c rkfpv.conf] [-d /dev/videoN] [-i iqdir] [-n] [-s key=value ...] [-v]\n");
@@ -381,6 +415,10 @@ int main(int argc, char **argv)
 	preview_t pv;
 	preview_open(&pv, "127.0.0.1", c.preview_port);
 
+	venc_ref_t venc = { ctx, mpi, cfg, &c };
+	static alink_run_t al;
+	alink_run_open(&al, &c, (alink_ops_t){ alink_kbps, alink_idr, &venc });
+
 	static osd_run_t orun;          /* ~5 KB: not on the stack */
 	/* the telemetry is also dvr_trigger = arm's arm source, and always read
 	 * for FC_STATUS (the hotspot turns off while the FC is armed) */
@@ -483,10 +521,12 @@ int main(int argc, char **argv)
 				isp_apply(&nc.isp);
 				c.isp = nc.isp;
 			}
+			alink_run_reload(&al, &c, &nc);
 			memcpy(c.osd_pos, nc.osd_pos, sizeof c.osd_pos);	/* next OSD redraw */
 			dvr_run_reload(&drun, &nc, orun.telem_fd >= 0);
 		}
 		dvr_run_poll(&drun, &orun, now_us());
+		alink_run_poll(&al, &c, now_us() / 1000);
 		preview_poll(&pv);
 		if (preview_take_idr_request(&pv) | dvr_want_idr(dvr))
 			mpi->control(ctx, MPP_ENC_SET_IDR_FRAME, NULL);
@@ -605,6 +645,7 @@ int main(int argc, char **argv)
 				frames / s, bytes * 8 / s / 1000, (unsigned long long)max_frame,
 				(rtp.pkts_sent - pkts0) / s, (unsigned long long)rtp.send_errors,
 				frames ? lat_sum / frames : 0, lat_max, ae, pv.cfd >= 0 ? "on" : "off", ds);
+			alink_run_stats(&al, &c, now_us() / 1000);
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;
@@ -616,6 +657,7 @@ int main(int argc, char **argv)
 		dvr_destroy(dvr);       /* finishes the current file */
 		dvr_run_end(&drun);
 	}
+	alink_run_close(&al);
 	preview_close(&pv);
 	if (!got_first && stop && rc == 0)
 		iq_stopped_early();

@@ -1,0 +1,43 @@
+/*
+ * The adaptive link's I/O, shared by the video programs (rkfpv, rkcam): the
+ * ground's reports come in on alink_port, alink.c picks a profile, MCS and
+ * FEC go to wfb_tx's command port, the bitrate to the encoder (ops).
+ */
+#ifndef RKFPV_ALINK_RUN_H
+#define RKFPV_ALINK_RUN_H
+
+#include <stdint.h>
+
+#include "alink.h"
+#include "config.h"
+
+typedef struct {
+	int (*set_kbps)(void *ctx, int kbps);   /* 0 = ok; must not force a keyframe */
+	void (*idr)(void *ctx);
+	void *ctx;
+} alink_ops_t;
+
+typedef struct {
+	int on;
+	int sock;               /* wfb_rx -p 160 -> tunnel batches */
+	int cmd;                /* -> wfb_tx -C */
+	alink_t a;
+	alink_ops_t ops;
+	int kbps;               /* bitrate alink set, 0 = config's */
+	uint64_t check_ms;      /* next comparison with what wfb_tx runs */
+	int cmd_err;            /* wfb_tx did not take the last command (logged) */
+	uint32_t req_id;
+} alink_run_t;
+
+#define ALINK_CHECK_MS 1000
+
+/* 0 = on, -1 = off (alink_port = 0, or an error, logged) */
+int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops);
+/* after SIGHUP: copies n's alink_* keys into c. The caller has just set the
+ * encoder to the config's bitrate; the next report applies a profile again */
+void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n);
+void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now_ms);
+void alink_run_stats(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now_ms);
+void alink_run_close(alink_run_t *r);
+
+#endif
