@@ -237,9 +237,9 @@ void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n
 
 /* link_control went from alink to none: wfb.sh has started wfb_tx with
  * wfb.yaml's MCS and FEC, the bitrate is ours to put back */
-static int switched_off(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
+static int switched_off(alink_run_t *r, const rkfpv_config_t *c)
 {
-	if (now < r->check_ms || (!r->flag_seen && !r->a.have_msg))
+	if (!r->flag_seen && !r->a.have_msg)
 		return 0;
 	if (access(r->flag, F_OK) == 0) {
 		r->flag_seen = 1;
@@ -275,7 +275,7 @@ void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 	alink_action_t x;
 	ssize_t n;
 
-	if (!r->on)
+	if (!r->on || switched_off(r, c))        /* before anything touches wfb_tx */
 		return;
 	for (int i = 0; i < 32 && (n = recv(r->sock, buf, sizeof(buf), MSG_DONTWAIT)) >= 0; i++) {
 		const uint8_t *pl;
@@ -295,8 +295,6 @@ void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 		if (k < 0 && off == 0 && alink_parse(buf, (size_t)n, &m) == 0)
 			message(r, c, &m, now);
 	}
-	if (switched_off(r, c, now))
-		return;
 	alink_tick(&r->a, now, &x);
 	act(r, c, &x, now);
 

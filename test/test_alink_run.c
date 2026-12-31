@@ -137,6 +137,7 @@ int main(int argc, char **argv)
 	unlink(flag);
 	tx.mcs = 5; tx.n = 12;
 	s0 = tx.sets;
+	alink_run_poll(&r, &c, t += 1500);      /* reports lost at the same moment: no fallback */
 	for (int i = 0; i < 40; i++) alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 5000 && tx.mcs == 5 && tx.n == 12 && tx.sets == s0 && r.a.cur < 0);
 	/* and on again */

@@ -27,6 +27,7 @@ PYPID=$HERE/build/alink_gs.pid
 KEY=${KEY:-$HERE/../../openipc/keys/gs.key}
 TX=$(readlink -f "$HERE/build/wfb/wfb_tx")	# real path: /proc/<pid>/exe shows that one
 PORT=5801
+COPIES=${COPIES:-5}	# times each report is sent; the card receives no video meanwhile
 
 if [ "$1" = "--dry" ]; then
 	exec python3 -I "$HERE/alink_gs.py" --dry "${2:-$LOG}"
@@ -61,8 +62,8 @@ done
 [ -x "$TX" ] || { echo "no $TX; run gs/build.sh first"; exit 1; }
 [ -r "$KEY" ] || { echo "no key $KEY"; exit 1; }
 
-# uplink like PixelPilot's: MCS 0, FEC 1/5
-nohup "$TX" -K "$KEY" -i 7669206 -p 160 -u $PORT -k 1 -n 5 -M 0 -B 20 "$IF" \
+# uplink like PixelPilot's: MCS 0, FEC 1/COPIES
+nohup "$TX" -K "$KEY" -i 7669206 -p 160 -u $PORT -k 1 -n "$COPIES" -M 0 -B 20 "$IF" \
 	> "$HERE/build/alink_tx.log" 2>&1 &
 echo $! > "$TXPID"
 sleep 1
