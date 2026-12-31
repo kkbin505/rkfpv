@@ -3,6 +3,7 @@
 #include "alink_run.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -83,6 +84,10 @@ int main(int argc, char **argv)
 
 	CHECK(alink_run_open(&r, &c, (alink_ops_t){ set_kbps, idr, NULL }) == 0);
 	tx.extra = argc > 2;                    /* a wfb-ng with subch: one byte more */
+	char flag[64];
+	snprintf(flag, sizeof(flag), "/tmp/test_alink_run.%d", (int)getpid());
+	close(creat(flag, 0600));
+	r.flag = flag;
 	uint64_t t = 1000;
 	alink_run_poll(&r, &c, t);
 	CHECK(tx.sets == 0);                    /* no report yet: the config's settings */
@@ -126,6 +131,20 @@ int main(int argc, char **argv)
 	report(30, 0, "");
 	alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 3000);
+
+	/* switched off (wfb.sh removes the file, starts wfb_tx with its own
+	 * values): config's bitrate, no fallback, wfb_tx left alone */
+	unlink(flag);
+	tx.mcs = 5; tx.n = 12;
+	s0 = tx.sets;
+	for (int i = 0; i < 40; i++) alink_run_poll(&r, &c, t += 100);
+	CHECK(kbps == 5000 && tx.mcs == 5 && tx.n == 12 && tx.sets == s0 && r.a.cur < 0);
+	/* and on again */
+	close(creat(flag, 0600));
+	report(22, 0, "");
+	alink_run_poll(&r, &c, t += 100);
+	CHECK(tx.mcs == 3);
+	unlink(flag);
 	alink_run_close(&r);
 
 	/* every board's table loads without a bitrate the MCS cannot carry */

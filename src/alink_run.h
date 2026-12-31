@@ -27,9 +27,15 @@ typedef struct {
 	uint64_t check_ms;      /* next comparison with what wfb_tx runs */
 	int cmd_err;            /* wfb_tx did not take the last command (logged) */
 	uint32_t req_id;
+	const char *flag;       /* ALINK_FLAG (tests: another path) */
+	int flag_seen;
 } alink_run_t;
 
 #define ALINK_CHECK_MS 1000
+/* wfb.sh keeps this file while link_control = alink. When it goes away the
+ * adaptive link was switched off: back to the config's settings, not the
+ * fallback for lost reports */
+#define ALINK_FLAG "/tmp/alink.on"
 
 /* 0 = on, -1 = off (alink_port = 0, or an error, logged) */
 int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops);

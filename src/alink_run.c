@@ -126,6 +126,7 @@ int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops)
 	memset(r, 0, sizeof(*r));
 	r->sock = r->cmd = -1;
 	r->ops = ops;
+	r->flag = ALINK_FLAG;
 	if (!c->alink_port)
 		return -1;
 	int n = profiles_load(c, p);
@@ -234,6 +235,33 @@ void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n
 	r->kbps = 0;
 }
 
+/* link_control went from alink to none: wfb.sh has started wfb_tx with
+ * wfb.yaml's MCS and FEC, the bitrate is ours to put back */
+static int switched_off(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
+{
+	if (now < r->check_ms || (!r->flag_seen && !r->a.have_msg))
+		return 0;
+	if (access(r->flag, F_OK) == 0) {
+		r->flag_seen = 1;
+		return 0;
+	}
+	if (!r->flag_seen)              /* a bench sender without wfb.sh */
+		return 0;
+	r->flag_seen = 0;
+	if (r->kbps && r->kbps != c->bitrate_kbps && r->ops.set_kbps(r->ops.ctx, c->bitrate_kbps))
+		fprintf(stderr, "alink: bitrate %d failed\n", c->bitrate_kbps);
+	r->kbps = 0;
+	r->cmd_err = 0;
+	int sig = r->a.signal;
+	alink_profile_t p[ALINK_MAX_PROFILES];
+	int n = r->a.nprof;
+	memcpy(p, r->a.prof, sizeof(*p) * n);
+	alink_init(&r->a, p, n, c->alink_fallback_ms, c->alink_keyframe);
+	r->a.signal = sig;
+	fprintf(stderr, "alink: switched off, back to %d kbps and wfb.yaml's MCS and FEC\n", c->bitrate_kbps);
+	return 1;
+}
+
 static void message(alink_run_t *r, const rkfpv_config_t *c, const alink_msg_t *m, uint64_t now)
 {
 	alink_action_t x;
@@ -267,6 +295,8 @@ void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now)
 		if (k < 0 && off == 0 && alink_parse(buf, (size_t)n, &m) == 0)
 			message(r, c, &m, now);
 	}
+	if (switched_off(r, c, now))
+		return;
 	alink_tick(&r->a, now, &x);
 	act(r, c, &x, now);
 

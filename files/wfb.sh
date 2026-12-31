@@ -323,7 +323,9 @@ start_osd_telemetry() {
 # OpenIPC. No wfb_tun here: rkfpv takes the tunnel batches on udp 5800 and
 # picks out the UDP packets for port 9999 itself (alink.h).
 start_alink() {
-	[ "$link_control" = "alink" ] || return 0
+	# rkfpv / rkcam: gone = switched off (alink_run.h)
+	[ "$link_control" = "alink" ] || { rm -f /tmp/alink.on; return 0; }
+	: > /tmp/alink.on
 	log "adaptive link: tunnel radio port 160 -> udp 5800 (rkfpv)"
 	wfb_rx -K "$wfb_key" -i "$link_id" -p 160 -R 131072 -u 5800 "$wfb_dev" > /dev/null 2>&1 &
 }
