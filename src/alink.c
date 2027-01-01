@@ -334,8 +334,10 @@ static int losses(alink_t *a, int lost, uint64_t now, uint64_t dt)
 
 	if (a->loss_step_ms && now - a->loss_step_ms < ALINK_LOSS_HOLD_MS)
 		return lost > 0 ? 0 : -1;
-	if (dt > 500)                                    /* reports were missing */
-		dt = 500;
+	if (dt > 500) {                                  /* reports were missing: */
+		dt = 500;                                /* not "in every report" */
+		a->loss_run_ms = 0;
+	}
 	a->loss_sum += lost * (dt / 1000.0) - a->loss_sum * dt / ALINK_LOSS_WIN_MS;
 	if (lost <= 0)
 		a->loss_run_ms = 0;

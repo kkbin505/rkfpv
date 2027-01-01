@@ -458,6 +458,16 @@ static void test_snr(void)
 			n = i;
 	}
 	CHECK(n >= 10 && n <= 30 && act.to == 3 && !strcmp(act.why, "lost"));
+	/* a weak uplink, a report every 800 ms, a small hole in each: these are
+	 * not losses without end */
+	setup_snr(&a);
+	m = rep(24, 0, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	m = rep(24, 5, 0);
+	for (int i = 0; i < 20; i++) {
+		alink_on_msg(&a, &m, t += 800, &act);
+		CHECK(!act.change);
+	}
 	/* the share is of what is really sent: half the bitrate, half the limit */
 	setup_snr(&a);
 	a.max_kbps = 1900;
