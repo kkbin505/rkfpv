@@ -619,6 +619,9 @@ int main(int argc, char **argv)
 			char rec[16];
 			dvr_run_rec_label(&drun, rec, sizeof rec);
 			osd_run_view(&orun, &v, rec, (unsigned long)n, now_us(), w, h, c.osd_pos);
+			char link[24];
+			alink_run_osd(&al, &c, now_us() / 1000, link, sizeof link);
+			v.alink = link;
 			uint64_t d = osd_run_draw(osd, &v, now_us);
 			if (d > osd_worst) {
 				osd_worst = d;

@@ -11,6 +11,7 @@
  *  MODE            REC          T 03:12
  *  ARMED                         CPU 52C
  *                   +
+ *                           MCS5 5.0M 8/12   (adaptive link, only while it is on)
  *                           1152x648 60fps
  *  1234 mAh                 UL -48dBm 98%
  *  16.4V 12.3A 78%                LQ 99%      */
@@ -113,6 +114,9 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 	else
 		snprintf(s, sizeof s, "LQ --");
 	put(&l, OSD_LQ, s);
+
+	if (v->alink)
+		put(&l, OSD_ALINK, v->alink);
 
 	if (l.pos[OSD_CROSS].on)
 		osd_cross(o, l.pos[OSD_CROSS].x * l.w / 1000, l.pos[OSD_CROSS].y * l.h / 1000, l.h / 40);

@@ -386,3 +386,30 @@ void alink_run_stats(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now
 		a->prof[a->cur].mcs, r->cmd_err ? " (not applied)" : "", r->kbps ? r->kbps : c->bitrate_kbps,
 		a->loss_steps, a->msgs, (unsigned long long)(now - a->last_msg_ms));
 }
+
+void alink_run_osd(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now, char *buf, size_t len)
+{
+	const alink_t *a = &r->a;
+	int kbps = r->kbps ? r->kbps : c->bitrate_kbps;
+	int full = c->tx_backoff && r->cong.cap;
+
+	buf[0] = '\0';
+	if (!r->on || !a->have_msg || a->cur < 0) {
+		if (full)
+			snprintf(buf, len, "TX FULL %d.%dM", kbps / 1000, kbps % 1000 / 100);
+		else if (r->on && access(r->flag, F_OK) == 0)
+			snprintf(buf, len, "ALINK NO GS");
+		return;
+	}
+	const alink_profile_t *p = &a->prof[a->cur];
+	char mcs[8] = "--", tail[16];
+	if (!r->cmd_err)
+		snprintf(mcs, sizeof(mcs), "%d", p->mcs);
+	if (now - a->last_msg_ms > (uint64_t)a->fallback_ms)
+		snprintf(tail, sizeof(tail), "NO GS");
+	else if (full)
+		snprintf(tail, sizeof(tail), "TX FULL");
+	else
+		snprintf(tail, sizeof(tail), "%d/%d", p->fec_k, p->fec_n);
+	snprintf(buf, len, "MCS%s %d.%dM %s", mcs, kbps / 1000, kbps % 1000 / 100, tail);
+}

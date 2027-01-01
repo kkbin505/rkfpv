@@ -960,6 +960,9 @@ int main(int argc, char **argv)
 			dvr_run_rec_label(&drun, rec, sizeof rec);
 			osd_view_t v;
 			osd_run_view(&orun, &v, rec, g_nframes, now_us(), cfg.width, cfg.height, cfg.osd_pos);
+			char link[24];
+			alink_run_osd(&al, &cfg, now_us() / 1000, link, sizeof link);
+			v.alink = link;
 			uint64_t d1 = osd_run_draw(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;

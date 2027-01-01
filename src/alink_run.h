@@ -10,6 +10,7 @@
 #ifndef RKFPV_ALINK_RUN_H
 #define RKFPV_ALINK_RUN_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "alink.h"
@@ -59,6 +60,16 @@ int alink_run_open(alink_run_t *r, const rkfpv_config_t *c, alink_ops_t ops);
 void alink_run_reload(alink_run_t *r, rkfpv_config_t *c, const rkfpv_config_t *n);
 void alink_run_poll(alink_run_t *r, const rkfpv_config_t *c, uint64_t now_ms);
 void alink_run_stats(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now_ms);
+/* what the link runs now, for the OSD (at most 19 characters):
+ *   MCS5 5.0M 8/12       MCS, bitrate, FEC
+ *   MCS5 3.2M TX FULL    backed off: the radio cannot send it all
+ *   MCS1 2.5M NO GS      fallback, no reports from the ground
+ *   MCS-- 5.0M 8/12      wfb_tx did not take the MCS (tried every second)
+ *   ALINK NO GS          switched on, no report yet
+ *   TX FULL 3.2M         backed off without the adaptive link
+ * "" = nothing to show */
+void alink_run_osd(const alink_run_t *r, const rkfpv_config_t *c, uint64_t now_ms,
+		   char *buf, size_t len);
 void alink_run_close(alink_run_t *r);
 
 #endif

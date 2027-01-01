@@ -55,6 +55,15 @@ static int udp(int port, int *got)
 	return s;
 }
 
+static char osd[24];
+static const char *shown(const alink_run_t *r, const rkfpv_config_t *c, uint64_t t)
+{
+	alink_run_osd(r, c, t, osd, sizeof(osd));
+	if (strlen(osd) > (size_t)osd_elem_chars[OSD_ALINK]) printf("too long: %s\n", osd), bad++;
+	return osd;
+}
+#define SHOWS(s) do { n++; if (strcmp(shown(&r, &c, t), s)) { bad++; printf("FAIL line %d: OSD '%s', not '%s'\n", __LINE__, osd, s); } } while (0)
+
 static int out;
 static struct sockaddr_in to;
 static void report(int snr, int lost, const char *code)
@@ -146,9 +155,11 @@ int main(int argc, char **argv)
 	drops(cnt, 700);                        /* what it counted before we came */
 	alink_run_poll(&r, &c, t);
 	CHECK(tx.sets == 0);                    /* no report yet: the config's settings */
+	SHOWS("ALINK NO GS");
 	report(22, 0, "");
 	alink_run_poll(&r, &c, t += 10);
 	CHECK(tx.mcs == 3 && tx.k == 8 && tx.n == 16 && tx.ldpc == 1 && kbps == 3800);
+	SHOWS("MCS3 3.8M 8/16");
 
 	/* wfb_tx restarted with wfb.yaml's values */
 	tx.mcs = 5; tx.n = 12;
@@ -165,10 +176,12 @@ int main(int argc, char **argv)
 	/* reports stop: fallback, bitrate down */
 	alink_run_poll(&r, &c, t += 1500);
 	CHECK(tx.mcs == 1 && kbps == 2500);
+	SHOWS("MCS1 2.5M NO GS");
 	/* back, but wfb_tx does not answer: the bitrate must not go up */
 	tx.run = 0;
 	for (int i = 0; i < 20; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
 	CHECK(r.a.prof[r.a.cur].mcs == 4 && tx.mcs == 1 && kbps == 2500 && r.cmd_err);
+	SHOWS("MCS-- 2.5M 8/16");
 	tx.run = 1;
 	usleep(50000);
 	for (int i = 0; i < 11; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
@@ -180,6 +193,7 @@ int main(int argc, char **argv)
 	report(30, 80, "");
 	alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 3040 && tx.mcs == 4);
+	SHOWS("MCS4 3.0M TX FULL");
 	for (int i = 0; i < 60; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }
 	CHECK(kbps == 3800 && tx.mcs == 4 && !r.cong.cap);
 
@@ -204,6 +218,7 @@ int main(int argc, char **argv)
 	alink_run_poll(&r, &c, t += 1500);      /* reports lost at the same moment: no fallback */
 	for (int i = 0; i < 40; i++) alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 5000 && tx.mcs == 5 && tx.n == 12 && tx.sets == s0 && r.a.cur < 0);
+	SHOWS("");
 	/* and on again */
 	close(creat(flag, 0600));
 	report(22, 0, "");
@@ -217,6 +232,7 @@ int main(int argc, char **argv)
 	drops(cnt, 800);
 	alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 4000);
+	SHOWS("TX FULL 4.0M");
 	/* and can be switched off */
 	c2 = c;
 	c2.tx_backoff = 0;
