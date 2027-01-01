@@ -21,6 +21,7 @@ typedef struct {
 	int fps_x10;                     /* measured link frame rate x10, <0 = not yet */
 	const osd_pos_t *pos;            /* element positions (osd_layout); NULL = defaults */
 	const char *alink;               /* adaptive link (alink_run_osd); NULL or "" = not shown */
+	const char *txdrop;              /* lost before the air (txdrop_osd), same */
 } osd_view_t;
 
 /* one full redraw: begin, draw, commit */

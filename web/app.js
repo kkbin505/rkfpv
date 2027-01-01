@@ -773,6 +773,7 @@ const OSD_ELEMS = [
   ["lq", "LQ 100%", "LQ 99%"],
   ["cross", "+", "+"],
   ["alink", "MCS-- 12.5M TX FULL", "MCS5 5.0M 8/12"],
+  ["txdrop", "DROP 100%", "DROP 0%"],
 ];
 // only what this board's firmware knows (its default layout names every
 // element): an older one refuses a layout with a name it has never heard of

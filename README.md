@@ -122,7 +122,7 @@ fpv log rkfpv | grep alink    # 看每次切换的原因（snr / lost / fallback
 - 默认的表固定 FEC 8/16 和 3800 kbit/s，只换 MCS（SNR < 12 → MCS 1，12–19 → MCS 2，20–25 → MCS 3，26 以上 → MCS 4）；MCS 3/4 的门槛是初值，要飞行验证。
 - 档位表和 OpenIPC 的 `txprofiles.conf` 格式相同，社区的表可以直接用（社区的表按分数写，配 `alink_signal = score`）。gop、power、roi、qpDelta 这几列暂时不生效。
 
-**OSD**（元素 `alink`，默认在右下角分辨率上面一行，可在 OSD 页移动或关掉），显示实际生效的值：
+**OSD**（元素 `alink`，默认在画面顶端左侧，可在 OSD 页移动或关掉），显示实际生效的值：
 
 | 显示 | 意思 |
 |---|---|
@@ -134,6 +134,8 @@ fpv log rkfpv | grep alink    # 看每次切换的原因（snr / lost / fallback
 | `TX FULL 3.2M` | 没开自适应链路，只是网卡来不及发 |
 
 自适应链路没打开、网卡也没丢包时不显示。发射功率不归它管，所以不在这里。
+
+它右边的 `DROP 2.3%`（元素 `txdrop`，不开自适应链路也显示）是最近一秒**还没发到空中就丢了**的视频包：网卡驱动丢的（`tx_dropped`），加上 wfb_tx 来不及读、在它的 UDP 接收队列里溢出的。正常是 0%。空中丢的包不算在内，那个只有地面端知道。
 
 **发送拥塞时降码率**（`tx_backoff`，默认开，不开自适应链路也有效）：信道忙或 MCS 太低时，网卡来不及发，会自己丢包（`tx_dropped` 上涨）。板子每 100 ms 看一次：
 - 在丢就立刻把码率降 20%，还丢就继续降，最低 1000 kbit/s；

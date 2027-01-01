@@ -8,10 +8,10 @@
 /* Default layout (osd_default_layout in config.c); every element can be
  * moved or hidden with osd_layout (the configurator's OSD tab):
  *
+ *  MCS5 5.0M 8/12  DROP 0%             (MCS: only with the adaptive link on)
  *  MODE            REC          T 03:12
  *  ARMED                         CPU 52C
  *                   +
- *                           MCS5 5.0M 8/12   (adaptive link, only while it is on)
  *                           1152x648 60fps
  *  1234 mAh                 UL -48dBm 98%
  *  16.4V 12.3A 78%                LQ 99%      */
@@ -117,6 +117,8 @@ void osd_draw_view(osd_t *o, const osd_view_t *v)
 
 	if (v->alink)
 		put(&l, OSD_ALINK, v->alink);
+	if (v->txdrop)
+		put(&l, OSD_TXDROP, v->txdrop);
 
 	if (l.pos[OSD_CROSS].on)
 		osd_cross(o, l.pos[OSD_CROSS].x * l.w / 1000, l.pos[OSD_CROSS].y * l.h / 1000, l.h / 40);

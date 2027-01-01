@@ -83,7 +83,7 @@ int main(int argc, char **argv)
 	t.armed_since_ms = now - 192000;
 	t.have_sys = 1; t.volts = 15.4f; t.amps = 12.3f; t.remaining = 78; t.mah = 1234;
 	t.rc_rssi = 251; t.rc_ms = now;
-	osd_view_t v = { &t, "REC", 1, -48, 98, now, 1, 52, NULL, 0, 1152, 648, 599, NULL, "MCS5 5.0M 8/12" };
+	osd_view_t v = { &t, "REC", 1, -48, 98, now, 1, 52, NULL, 0, 1152, 648, 599, NULL, "MCS5 5.0M 8/12", "DROP 2.3%" };
 	osd_draw_view(o, &v);
 	/* clipping at the edges must not crash */
 	osd_begin(o);
@@ -128,7 +128,7 @@ int main(int argc, char **argv)
 	}
 
 	/* hidden element draws nothing; a moved one draws where it was put */
-	osd_layout_parse("mode:0:25:44,armed:0:25:81,timer:1:30:500,cross:0:500:500,lq:0:0:0,alink:1:0:700,uplink:0:0:0,video:0:0:0,temp:0:0:0,rec:0:0:0", pos);
+	osd_layout_parse("mode:0:25:44,armed:0:25:81,timer:1:30:500,cross:0:500:500,lq:0:0:0,alink:1:0:700,txdrop:0:0:0,uplink:0:0:0,video:0:0:0,temp:0:0:0,rec:0:0:0", pos);
 	v.pos = pos;
 	osd_draw_view(o, &v);
 	int top_left = 0, timer_px = 0;

@@ -58,6 +58,7 @@
 #include "isp.h"
 #include "osd_mpp.h"
 #include "osd_run.h"
+#include "txdrop.h"
 #include "preview.h"
 #include "rtp_h265.h"
 
@@ -425,6 +426,8 @@ int main(int argc, char **argv)
 	osd_run_open(&orun, osd != NULL, 1, c.osd_ext_port, c.osd_ext_ttl_ms, now_us());
 	uint64_t fc_next = 0;
 	uint64_t osd_worst = 0;
+	txdrop_t txd;
+	txdrop_init(&txd);
 
 	/* frame tap: the CPU reads the Y plane of the same buffers */
 	frametap_t *tap = NULL;
@@ -610,6 +613,7 @@ int main(int argc, char **argv)
 		n++;
 
 		osd_run_poll(&orun, now_us());
+		txdrop_poll(&txd, c.dst_port, rtp.pkts_sent, now_us() / 1000);
 		if (now_us() >= fc_next) {
 			fc_status(&orun, now_us());
 			fc_next = now_us() + 1000000;
@@ -622,6 +626,9 @@ int main(int argc, char **argv)
 			char link[24];
 			alink_run_osd(&al, &c, now_us() / 1000, link, sizeof link);
 			v.alink = link;
+			char lost[16];
+			txdrop_osd(&txd, lost, sizeof lost);
+			v.txdrop = lost;
 			uint64_t d = osd_run_draw(osd, &v, now_us);
 			if (d > osd_worst) {
 				osd_worst = d;

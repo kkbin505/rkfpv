@@ -43,6 +43,7 @@
  "osd.el.lq": "RC link quality",
  "osd.el.cross": "Crosshair",
  "osd.el.alink": "Adaptive link: MCS / bitrate / FEC",
+ "osd.el.txdrop": "Lost before sending (radio too slow)",
  "tab.dvr": "DVR",
  "tab.presets": "Presets",
  "tab.logs": "Logs",

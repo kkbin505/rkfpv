@@ -11,7 +11,7 @@
 
 const char *const osd_elem_name[OSD_N] = {
 	"mode", "armed", "rec", "timer", "temp", "battery", "mah",
-	"video", "uplink", "lq", "cross", "alink",
+	"video", "uplink", "lq", "cross", "alink", "txdrop",
 };
 
 /* longest text of each element, in characters (keep in sync with the
@@ -29,6 +29,7 @@ const int osd_elem_chars[OSD_N] = {
 	7,      /* LQ 100% */
 	1,      /* crosshair */
 	19,     /* MCS-- 12.5M TX FULL */
+	9,      /* DROP 100% */
 };
 
 /* the layout before it could be moved (1280x720, 20 px font) */
@@ -44,7 +45,8 @@ const osd_pos_t osd_default_layout[OSD_N] = {
 	{ 1, 833, 883 }, /* uplink     2nd line */
 	{ 1, 908, 919 }, /* lq         bottom line */
 	{ 1, 500, 500 }, /* cross      centre */
-	{ 1, 795, 811 }, /* alink      bottom right, above video */
+	{ 1, 25, 8 },    /* alink      top line, left (where OpenIPC has it) */
+	{ 1, 215, 8 },   /* txdrop     next to it */
 };
 
 int osd_layout_parse(const char *s, osd_pos_t pos[OSD_N])

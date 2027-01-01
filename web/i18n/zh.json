@@ -43,6 +43,7 @@
  "osd.el.lq": "遥控链路质量",
  "osd.el.cross": "准星",
  "osd.el.alink": "自适应链路：MCS / 码率 / FEC",
+ "osd.el.txdrop": "发送丢包率（网卡发不过来）",
  "tab.dvr": "录像",
  "tab.presets": "预设",
  "tab.logs": "日志",

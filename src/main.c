@@ -70,6 +70,7 @@
 #include "osd_ext.h"
 #include "osd_layout.h"
 #include "osd_run.h"
+#include "txdrop.h"
 #include "telem.h"
 #include "preview.h"
 #include "rtp_h265.h"
@@ -788,6 +789,8 @@ int main(int argc, char **argv)
 				"the recording is the radio stream, with its OSD\n");
 	}
 	uint64_t osd_worst = 0;
+	txdrop_t txd;
+	txdrop_init(&txd);
 	/* the OSD's telemetry; also the arm source for dvr_trigger = arm
 	 * when there is no blackbox */
 	int telem_arm = dvr && cfg.dvr_trigger;  /* with the blackbox: when bblog has no log */
@@ -955,6 +958,7 @@ int main(int argc, char **argv)
 		}
 
 		osd_run_poll(&orun, now_us());
+		txdrop_poll(&txd, cfg.dst_port, rtp.pkts_sent, now_us() / 1000);
 		if ((osd_link || osd_dvr) && osd_run_due(&orun, now_us())) {
 			char rec[16];
 			dvr_run_rec_label(&drun, rec, sizeof rec);
@@ -963,6 +967,9 @@ int main(int argc, char **argv)
 			char link[24];
 			alink_run_osd(&al, &cfg, now_us() / 1000, link, sizeof link);
 			v.alink = link;
+			char lost[16];
+			txdrop_osd(&txd, lost, sizeof lost);
+			v.txdrop = lost;
 			uint64_t d1 = osd_run_draw(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;
