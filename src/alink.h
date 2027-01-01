@@ -103,13 +103,15 @@ int alink_snr_score(int snr_db);
 typedef struct {
 	alink_profile_t prof[ALINK_MAX_PROFILES];
 	int nprof;
-	int fallback_ms;         /* no message for this long -> profile for 999 */
+	int fallback_ms;         /* no message for this long -> one row down,
+	                          * twice as long -> profile for 999 */
 	int keyframe;            /* honour keyframe requests */
 	int signal;              /* ALINK_SIG_*, set after init / reconfigure */
 
 	/* state */
 	int cur;                 /* applied profile, -1 = none yet (static config) */
 	int have_msg, paused;
+	int quiet_from;          /* row before the reports stopped, 0 = none */
 	double smoothed;
 	int last_score;          /* what picked the row (from SNR or the sender) */
 	int last_snr, last_lost, last_fec;

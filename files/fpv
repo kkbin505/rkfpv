@@ -173,7 +173,7 @@ fec_n|wfb|broadcast|int|2|32|12|fec|Radio|FEC packets per block incl. recovery (
 link_id|wfb|broadcast|int|0|16777215|7669206|link|Radio|Link ID (ground station must match)|
 link_control|wfb|wireless|enum|none,alink||none|link|Radio|Adaptive link: alink = MCS / FEC / bitrate follow the ground station's reports (PixelPilot, OpenIPC alink_gs, gs/alink_gs.sh)|
 alink_max_bitrate|rkfpv||int|0|50000|0|venc|Radio|Adaptive link: highest bitrate it may pick, kbit/s (0 = bitrate)|
-alink_fallback_ms|rkfpv||int|200|10000|500|venc|Radio|Adaptive link: no report from the ground this long, ms -> most robust profile and a keyframe|
+alink_fallback_ms|rkfpv||int|200|10000|500|venc|Radio|Adaptive link: no report from the ground this long, ms -> one profile down, twice as long -> the most robust one, each with a keyframe|
 alink_keyframe|rkfpv||bool|0|1|1|venc|Radio|Adaptive link: send a keyframe when the ground station asks|
 alink_signal|rkfpv||enum|snr,score||snr|venc|Radio|Adaptive link: steer by the reported SNR, lost and FEC repairs (snr) or by the ground station's own score (score)|
 tx_backoff|rkfpv||bool|0|1|1|venc|Radio|Lower the bitrate while the radio cannot send everything (its tx_dropped counter rises), then feel the way back up. Works with and without the adaptive link|

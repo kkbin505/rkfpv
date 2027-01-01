@@ -252,9 +252,12 @@ static void test_controller(void)
 	alink_tick(&a, last + 900, &act);
 	CHECK(!act.change);
 	alink_tick(&a, last + 1001, &act);
-	CHECK(act.change && act.to == 0 && a.prof[a.cur].lo == 999);
-	CHECK(act.keyframe == (a.prof[act.from].mcs > a.prof[0].mcs));
+	CHECK(act.change && act.to == act.from - 1 && act.to > 0);   /* one row */
 	alink_tick(&a, last + 2000, &act);
+	CHECK(!act.change);
+	alink_tick(&a, last + 2001, &act);
+	CHECK(act.change && act.to == 0 && a.prof[a.cur].lo == 999);
+	alink_tick(&a, last + 4000, &act);
 	CHECK(!act.change);
 
 	/* reports again: no smoothing from the old value, 1 s hold out of fallback */
@@ -469,16 +472,38 @@ static void test_snr(void)
 		alink_on_msg(&a, &m, t += 800, &act);
 		CHECK(!act.change);
 	}
-	/* no reports: a keyframe after a real step down, none from the same MCS */
+	/* no reports: one row, then the fallback, each with a keyframe */
 	setup_snr(&a);
-	m = rep(24, 0, 0);
+	m = rep(20, 0, 0);
 	alink_on_msg(&a, &m, t += 100, &act);
-	alink_tick(&a, t += 1100, &act);
+	CHECK(a.cur == 3);
+	alink_tick(&a, t + 1100, &act);
+	CHECK(act.change && act.to == 2 && act.keyframe);
+	alink_tick(&a, t + 2100, &act);
 	CHECK(act.change && act.to == 0 && act.keyframe);
+	/* reports again: back to the row it had in a second, no 3 dB margin */
+	t += 3000;
+	n = until_change(&a, m, &t, 50, &act);
+	CHECK(n >= 10 && n <= 12 && act.to == 3);
+	/* the same after the first step only, also with some repairs */
+	alink_tick(&a, t += 1100, &act);
+	CHECK(act.change && act.to == 2);
+	n = until_change(&a, rep(20, 0, ALINK_FEC_HOLD + 5), &t, 50, &act);
+	CHECK(n >= 10 && n <= 12 && act.to == 3);
+	/* weaker than before: stays where the signal says */
+	alink_tick(&a, t += 1100, &act);
+	CHECK(act.change && act.to == 2);
+	CHECK(until_change(&a, rep(17, 0, 0), &t, 50, &act) < 0 && a.cur == 2);
+	/* a long gap seen at once: straight to the fallback */
+	alink_tick(&a, t += 2500, &act);
+	CHECK(act.change && act.to == 0 && act.keyframe);
+	/* at the slowest MCS already: no keyframe, and no first step */
 	setup_snr(&a);
 	m = rep(8, 0, 0);
 	alink_on_msg(&a, &m, t += 100, &act);
-	alink_tick(&a, t += 1100, &act);
+	alink_tick(&a, t + 1100, &act);
+	CHECK(!act.change);
+	alink_tick(&a, t += 2100, &act);
 	CHECK(act.change && act.to == 0 && !act.keyframe);
 	/* the share is of what is really sent: half the bitrate, half the limit */
 	setup_snr(&a);

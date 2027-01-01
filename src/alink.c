@@ -284,6 +284,7 @@ void alink_reconfigure(alink_t *a, const alink_profile_t *p, int n, int fallback
 	a->keyframe = keyframe;
 	a->cur = -1;             /* the encoder was just reset: apply again */
 	a->up_since_ms = 0;
+	a->quiet_from = 0;
 	a->loss_sum = 0;
 	a->loss_run_ms = a->loss_step_ms = 0;
 	memset(a->bar_until_ms, 0, sizeof(a->bar_until_ms));
@@ -309,6 +310,7 @@ static void change(alink_t *a, int to, uint64_t now, alink_action_t *act, const 
 	act->from = a->cur;
 	act->to = to;
 	a->cur = to;
+	a->quiet_from = 0;
 	a->last_change_ms = now;
 	a->up_since_ms = 0;
 }
@@ -427,7 +429,11 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	 * repairs, and after it has lasted a while (shorter out of fallback) */
 	if (by_snr)
 		to = alink_find(a, v - ALINK_UP_MARGIN_DB * ALINK_SNR_SCALE);
-	int fallback = a->prof[a->cur].lo <= 999;
+	/* after a gap in the reports: back to the row it had, if the signal is
+	 * still good for it, without the margin and the long wait */
+	int fallback = a->prof[a->cur].lo <= 999 || a->quiet_from > a->cur;
+	if (a->quiet_from > to && alink_find(a, v) >= a->quiet_from)
+		to = a->quiet_from;
 	for (int i = a->cur + 1; i <= to; i++)
 		if (now < a->bar_until_ms[i])
 			to = i - 1;
@@ -447,16 +453,27 @@ void alink_tick(alink_t *a, uint64_t now, alink_action_t *act)
 	memset(act, 0, sizeof(*act));
 	if (a->paused || !in_fallback(a, now))
 		return;
+	/* two steps: maybe only a few reports were lost, so one row first */
 	int fb = alink_find(a, 999);
-	if (a->cur == fb)
+	int to = fb;
+	if (now - a->last_msg_ms <= 2 * (uint64_t)a->fallback_ms) {
+		if (a->quiet_from)
+			return;                  /* done that */
+		if (a->cur > fb + 1)
+			to = a->cur - 1;
+		else if (a->cur > fb)
+			return;                  /* the lowest real row */
+	}
+	if (a->cur == to)
 		return;
 	int mcs = a->cur >= 0 ? a->prof[a->cur].mcs : 0;
-	change(a, fb, now, act, "fallback");
+	int from = a->quiet_from ? a->quiet_from : a->cur;
+	change(a, to, now, act, "fallback");
+	a->quiet_from = from > 0 ? from : 0;
 	/* the ground may have lost the picture and cannot ask: a keyframe, for
 	 * the slower MCS to carry. Not when it was that slow already: with the
 	 * link at its limit a big frame only hurts. */
-	if (a->keyframe && mcs > a->prof[fb].mcs &&
-	    (!a->last_idr_ms || now - a->last_idr_ms >= ALINK_IDR_MIN_MS)) {
+	if (a->keyframe && mcs > a->prof[to].mcs) {
 		act->keyframe = 1;
 		a->last_idr_ms = now;
 	}
