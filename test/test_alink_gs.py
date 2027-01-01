@@ -35,9 +35,10 @@ check('first PKT gives nothing', out[0] is None)
 r = out[4]
 check('report at PKT', r is not None)
 check('best antenna SNR', r['snr'] == 24 and r['rssi'] == -55 and r['ants'] == 2)
-check('per second', r['fec_rec'] == 30 and r['lost'] == 10 and r['interval_ms'] == 200)
+check('counts', r['fec_rec'] == 6 and r['lost'] == 2 and r['new_lost'] == 2 and r['interval_ms'] == 200)
 e = out[5]
-check('no packets: SNR 0', e is not None and e['snr'] == 0 and e['ants'] == 0 and e['lost'] == 0)
+check('no packets: SNR 0', e is not None and e['snr'] == 0 and e['ants'] == 0 and e['new_lost'] == 0)
+check('loss stays for a second', e['lost'] == 2 and e['fec_rec'] == 6)
 check('garbage ignored', out[6] is None)
 check('gap: no rate', out[7] is None)
 
@@ -45,7 +46,7 @@ m = g.message(r, 'ab12')
 f = m.rstrip('\n').split(':')
 check('11 fields', len(f) == 11)
 check('score from SNR', f[1] == f[2] == str(1000 + 30 * 24))
-check('fields', f[3:8] == ['30', '10', '-55', '24', '2'] and f[10] == 'ab12')
+check('fields', f[3:8] == ['6', '2', '-55', '24', '2'] and f[10] == 'ab12')
 check('no SNR: score 1000', g.message(e, '').split(':')[1] == '1000')
 check('score capped', g.message(dict(r, snr=50), '').split(':')[1] == '2000')
 

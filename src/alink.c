@@ -325,10 +325,50 @@ static void bar(alink_t *a, uint64_t now)
 	a->bar_until_ms[i] = now + a->bar_ms[i];
 }
 
-/* counts the report's losses, dt after the one before.
+/* Brings the report's counts to "in the last second", what the limits are
+ * for. dt = since the report before. */
+static void last_second(alink_t *a, const alink_msg_t *m, uint64_t now, uint64_t dt, int *lost, int *fec)
+{
+	int busy = m->lost > 0 || m->fec_rec > 0, n = 0;
+
+	if (dt > ALINK_PULSE_MS)
+		a->count_since_ms = 0;          /* its start or end was not seen */
+	if (busy && !a->count_since_ms && dt && dt <= ALINK_PULSE_MS && !a->last_busy)
+		a->count_since_ms = now;
+	if (!busy && a->count_since_ms) {
+		uint64_t t = now - a->count_since_ms;
+		if (t <= ALINK_PULSE_MS)
+			a->short_counts += a->short_counts < 5;
+		else if (a->short_counts && t >= 900)
+			a->short_counts--;
+		a->count_since_ms = 0;
+	}
+	a->last_busy = busy;
+
+	for (int i = 0; i < a->nrecent; i++)
+		if (now - a->recent[i].ms < 1000)
+			a->recent[n++] = a->recent[i];
+	if (n == ALINK_RECENT)
+		memmove(a->recent, a->recent + 1, sizeof(a->recent[0]) * --n);
+	a->recent[n].ms = now;
+	a->recent[n].lost = m->lost;
+	a->recent[n++].fec = m->fec_rec;
+	a->nrecent = n;
+
+	*lost = m->lost;
+	*fec = m->fec_rec;
+	if (a->short_counts >= 2)
+		for (int i = 0; i < n - 1; i++) {
+			*lost += a->recent[i].lost;
+			*fec += a->recent[i].fec;
+		}
+}
+
+/* counts the losses of the last second, dt after the report before; in_report:
+ * this report has some itself.
  * 2 = a large share at once, 1 = too many for this row, 0 = a few lately,
  * -1 = none worth mentioning */
-static int losses(alink_t *a, int lost, uint64_t now, uint64_t dt)
+static int losses(alink_t *a, int lost, int in_report, uint64_t now, uint64_t dt)
 {
 	const alink_profile_t *p = &a->prof[a->cur];
 	int kbps = a->max_kbps > 0 && a->max_kbps < p->bitrate ? a->max_kbps : p->bitrate;
@@ -342,13 +382,13 @@ static int losses(alink_t *a, int lost, uint64_t now, uint64_t dt)
 		a->loss_run_ms = 0;
 	}
 	a->loss_sum += lost * (dt / 1000.0) - a->loss_sum * dt / ALINK_LOSS_WIN_MS;
-	if (lost <= 0)
+	if (!in_report)
 		a->loss_run_ms = 0;
 	else if (!a->loss_run_ms)
 		a->loss_run_ms = now;
 	if (lost > 0 && lost >= rate * ALINK_LOSS_NOW_PCT / 100)
 		return 2;
-	if (lost > 0 && (a->loss_sum >= limit || now - a->loss_run_ms >= ALINK_LOSS_RUN_MS))
+	if (lost > 0 && (a->loss_sum >= limit || (a->loss_run_ms && now - a->loss_run_ms >= ALINK_LOSS_RUN_MS)))
 		return 1;
 	return a->loss_sum >= limit / 2 ? 0 : -1;
 }
@@ -379,9 +419,11 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	if (a->paused)
 		return;
 
+	int lost, fec;
+	last_second(a, m, now, dt, &lost, &fec);
 	a->last_snr = m->snr;
-	a->last_lost = m->lost;
-	a->last_fec = m->fec_rec;
+	a->last_lost = lost;
+	a->last_fec = fec;
 	int by_snr = a->signal == ALINK_SIG_SNR && m->snr > 0;
 	int s = by_snr ? alink_snr_score(m->snr)
 		: m->score < 1000 ? 1000 : m->score > 2000 ? 2000 : m->score;
@@ -407,7 +449,7 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	 * Once below the row the signal is good for, only a large loss goes
 	 * further down: a slower MCS keeps the channel busy longer, so what
 	 * comes from interference gets worse there, not better. */
-	int loss = losses(a, m->lost, now, dt);
+	int loss = losses(a, lost, m->lost > 0, now, dt);
 	int below = a->cur < to;
 	if (loss > below) {
 		int down = to < a->cur ? to : a->cur - 1;
@@ -435,7 +477,7 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	 * repairs, and after it has lasted a while (shorter out of fallback).
 	 * Losses that do not end hold it longer, not for ever: this slower row
 	 * does not cure them. The bar below spaces the tries. */
-	if (loss >= 0 || m->fec_rec > ALINK_FEC_HOLD)
+	if (loss >= 0 || fec > ALINK_FEC_HOLD)
 		a->noisy_ms = now;
 	if (by_snr)
 		to = alink_find(a, v - ALINK_UP_MARGIN_DB * ALINK_SNR_SCALE);

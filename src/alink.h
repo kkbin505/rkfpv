@@ -29,7 +29,8 @@
  * Senders report counts over their own window (PixelPilot: the last second,
  * every 100 ms), so one loss shows in several reports in a row: after a
  * step, losses are not counted for ALINK_LOSS_HOLD_MS. alink_gs 26.8 counts
- * per 100 ms instead of per second, ten times less: the run rule is for it.
+ * each 100 ms on its own instead: a count that is back at 0 within
+ * ALINK_PULSE_MS gives that away, and then the last second is summed up here.
  * ALINK_SIG_SCORE follows the sender's score as before.
  *
  * The profile table uses alink_drone's txprofiles.conf format, so tables
@@ -44,6 +45,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define ALINK_RECENT 32           /* reports kept: a second of them */
 #define ALINK_MAX_PROFILES 20
 #define ALINK_PORT 9999          /* UDP port the ground stations send to */
 
@@ -120,6 +122,11 @@ typedef struct {
 	int last_snr, last_lost, last_fec;
 	int max_kbps;            /* the caller's bitrate limit, 0 = the row's */
 	uint64_t noisy_ms;       /* last report with losses or many repairs */
+	/* a sender that counts each interval on its own (alink_gs): what it
+	 * reported in the last second. short_counts >= 2 = it is one */
+	struct { uint64_t ms; int lost, fec; } recent[ALINK_RECENT];
+	int nrecent, short_counts, last_busy;
+	uint64_t count_since_ms; /* counts above 0 since then, 0 = not */
 	double loss_sum;         /* packets lost lately, fading over LOSS_WIN_MS */
 	uint64_t loss_run_ms;    /* every report since then had losses, 0 = no */
 	uint64_t loss_step_ms;   /* last step down for losses, 0 = none */
@@ -132,6 +139,7 @@ typedef struct {
 	unsigned long msgs;
 } alink_t;
 
+#define ALINK_PULSE_MS 500        /* a count over the last second lasts longer */
 #define ALINK_MIN_CHANGE_MS 200   /* between two profile changes */
 #define ALINK_HOLD_UP_MS 3000     /* a better score must last this long */
 #define ALINK_HOLD_NOISY_MS 10000 /* the same while losses or many repairs go on */

@@ -30,12 +30,15 @@ def parse(line, st):
     ants, st['ants'] = st['ants'], {}
     if not 100 <= dt <= 5000:          # first line, or a gap: no rate yet
         return None
-    per_s = 1000.0 / dt
+    # counts over the last second, like PixelPilot: a loss shows in the
+    # reports of a whole second, so a lost report does not hide it
+    st['win'] = [w for w in st.get('win', []) if ts - w[0] < 1000] + [(ts, p[6], p[7])]
     snr = max((s for _, s in ants.values()), default=0)
     rssi = max((r for r, _ in ants.values()), default=-101)
     return {
         'snr': snr, 'rssi': rssi, 'ants': len(ants),
-        'fec_rec': round(p[6] * per_s), 'lost': round(p[7] * per_s),
+        'fec_rec': sum(w[1] for w in st['win']), 'lost': sum(w[2] for w in st['win']),
+        'new_lost': p[7],
         'interval_ms': dt,
     }
 
@@ -94,7 +97,7 @@ def send(port, path):
                 line, buf = buf.split('\n', 1)
                 r = parse(line, st)
                 if r:
-                    if r['lost']:
+                    if r['new_lost']:
                         idr = new_idr()
                     last, last_at = r, time.monotonic()
         else:

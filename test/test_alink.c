@@ -453,14 +453,14 @@ static void test_snr(void)
 	alink_on_msg(&a, &m, t += 100, &act);
 	CHECK(act.change && act.to == 3 && a.bar_ms[4] == ALINK_BAR_MS);
 
-	/* as measured at SNR 20: 3 to 9 packets lost once a second or two (200 ms
-	 * statistics, so two reports each). Stays, and may still go up. */
+	/* as measured at SNR 20: 3 to 9 packets lost every second and a half
+	 * (counted per report). Stays, and may still go up. */
 	setup_snr(&a);
 	m = rep(20, 0, 0);
 	alink_on_msg(&a, &m, t += 100, &act);
 	CHECK(a.cur == 3);
 	for (int i = 0; i < 600; i++) {
-		m = rep(i < 300 ? 20 : 30, i % 15 < 2 ? (i % 4 ? 15 : 45) : 0, 0);
+		m = rep(i < 300 ? 20 : 30, i % 15 == 5 ? (i % 4 ? 3 : 9) : 0, 0);
 		alink_on_msg(&a, &m, t += 100, &act);
 		CHECK(a.loss_steps == 0);
 	}
@@ -468,7 +468,7 @@ static void test_snr(void)
 	/* 5 %, in holes: down within three seconds */
 	n = -1;
 	for (int i = 0; i < 40 && n < 0; i++) {
-		m = rep(30, i % 10 < 2 ? 80 : 0, 0);
+		m = rep(30, i % 10 == 0 ? 22 : 0, 0);
 		alink_on_msg(&a, &m, t += 100, &act);
 		if (act.change)
 			n = i;
@@ -545,6 +545,70 @@ static void test_snr(void)
 	CHECK(m.snr == 19 && m.lost == 2 && m.fec_rec == 7);
 }
 
+/* alink_gs 26.8: counts per 100 ms, each on its own */
+static void test_interval_counts(void)
+{
+	alink_t a;
+	alink_action_t act;
+	alink_msg_t m;
+	uint64_t t = 10000;
+	int n = 0;
+
+	setup_snr(&a);
+	/* repairs now and then, as on a good link: recognised by that */
+	for (int i = 0; i < 40; i++) {
+		m = rep(24, 0, i % 7 == 3 ? 2 : 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+	}
+	CHECK(a.short_counts >= 2 && a.cur == 3);
+	/* a hole of 15 packets: shown for a second, no reason to step */
+	m = rep(24, 15, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(!act.change && a.last_lost == 15);
+	CHECK(until_change(&a, rep(24, 0, 0), &t, 9, &act) < 0 && a.last_lost == 15);
+	CHECK(until_change(&a, rep(24, 0, 0), &t, 60, &act) < 0 && a.last_lost == 0 && a.loss_steps == 0);
+	/* every fourth packet gone: 10 per report, one row down in under a second
+	 * (limit 84 of 422 a second) */
+	m = rep(24, 12, 0);
+	n = until_change(&a, m, &t, 20, &act);
+	CHECK(n >= 5 && n <= 8 && act.to == 2 && !strcmp(act.why, "lost"));
+	/* 1 packet in every other report: 5 a second, 1 %: stays */
+	setup_snr(&a);
+	a.short_counts = 5;
+	for (int i = 0; i < 200; i++) {
+		m = rep(24, i & 1, 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+	}
+	CHECK(a.loss_steps == 0 && a.cur == 3);
+	/* 4 %: 3.4 in every other report, down within three seconds */
+	n = -1;
+	for (int i = 0; i < 40 && n < 0; i++) {
+		m = rep(24, i & 1 ? 4 : 0, 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+		if (act.change)
+			n = i;
+	}
+	CHECK(n >= 10 && n <= 30 && act.to == 2);
+
+	/* counts over the last second: one loss shows in ten reports and is not
+	 * summed up again, whatever the repairs do */
+	setup_snr(&a);
+	for (int i = 0; i < 300; i++) {
+		m = rep(24, i % 40 < 10 ? 15 : 0, i % 25 < 12 ? 3 : 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+		CHECK(a.last_lost == m.lost);
+	}
+	CHECK(a.short_counts == 0 && a.loss_steps == 0);
+	/* the same with reports missing */
+	for (int i = 0; i < 300; i++) {
+		if (i % 3 == 1)
+			continue;
+		m = rep(24, i % 40 < 10 ? 15 : 0, 0);
+		alink_on_msg(&a, &m, t = 1000000 + i * 100, &act);
+	}
+	CHECK(a.short_counts == 0);
+}
+
 int main(int argc, char **argv)
 {
 	test_parse();
@@ -552,6 +616,7 @@ int main(int argc, char **argv)
 	test_profiles(argc > 1 ? argv[1] : "files/txprofiles.conf");
 	test_controller();
 	test_snr();
+	test_interval_counts();
 	printf("alink: %d/%d ok\n", total - fails, total);
 	return fails != 0;
 }
