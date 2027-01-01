@@ -286,7 +286,7 @@ void alink_reconfigure(alink_t *a, const alink_profile_t *p, int n, int fallback
 	a->up_since_ms = 0;
 	a->quiet_from = 0;
 	a->loss_sum = 0;
-	a->loss_run_ms = a->loss_step_ms = 0;
+	a->loss_run_ms = a->loss_step_ms = a->noisy_ms = 0;
 	memset(a->bar_until_ms, 0, sizeof(a->bar_until_ms));
 	memset(a->bar_ms, 0, sizeof(a->bar_ms));
 }
@@ -326,7 +326,8 @@ static void bar(alink_t *a, uint64_t now)
 }
 
 /* counts the report's losses, dt after the one before.
- * 1 = too many for this row, 0 = a few lately, -1 = none worth mentioning */
+ * 2 = a large share at once, 1 = too many for this row, 0 = a few lately,
+ * -1 = none worth mentioning */
 static int losses(alink_t *a, int lost, uint64_t now, uint64_t dt)
 {
 	const alink_profile_t *p = &a->prof[a->cur];
@@ -345,8 +346,9 @@ static int losses(alink_t *a, int lost, uint64_t now, uint64_t dt)
 		a->loss_run_ms = 0;
 	else if (!a->loss_run_ms)
 		a->loss_run_ms = now;
-	if (lost > 0 && (lost >= rate * ALINK_LOSS_NOW_PCT / 100 || a->loss_sum >= limit ||
-			 now - a->loss_run_ms >= ALINK_LOSS_RUN_MS))
+	if (lost > 0 && lost >= rate * ALINK_LOSS_NOW_PCT / 100)
+		return 2;
+	if (lost > 0 && (a->loss_sum >= limit || now - a->loss_run_ms >= ALINK_LOSS_RUN_MS))
 		return 1;
 	return a->loss_sum >= limit / 2 ? 0 : -1;
 }
@@ -401,9 +403,13 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 
 	/* lost packets: the picture broke up. One row down, whatever the signal
 	 * says, if it was more than a hole now and then. Not into the
-	 * fallback row: that one is for "no reports". */
+	 * fallback row: that one is for "no reports".
+	 * Once below the row the signal is good for, only a large loss goes
+	 * further down: a slower MCS keeps the channel busy longer, so what
+	 * comes from interference gets worse there, not better. */
 	int loss = losses(a, m->lost, now, dt);
-	if (loss > 0) {
+	int below = a->cur < to;
+	if (loss > below) {
 		int down = to < a->cur ? to : a->cur - 1;
 		a->up_since_ms = 0;
 		if (down >= 0 && a->prof[down].hi >= 1000) {
@@ -426,7 +432,11 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 		return;
 	}
 	/* better: only past a margin into the next row, without much loss or many
-	 * repairs, and after it has lasted a while (shorter out of fallback) */
+	 * repairs, and after it has lasted a while (shorter out of fallback).
+	 * Losses that do not end hold it longer, not for ever: this slower row
+	 * does not cure them. The bar below spaces the tries. */
+	if (loss >= 0 || m->fec_rec > ALINK_FEC_HOLD)
+		a->noisy_ms = now;
 	if (by_snr)
 		to = alink_find(a, v - ALINK_UP_MARGIN_DB * ALINK_SNR_SCALE);
 	/* after a gap in the reports: back to the row it had, if the signal is
@@ -437,15 +447,19 @@ void alink_on_msg(alink_t *a, const alink_msg_t *m, uint64_t now, alink_action_t
 	for (int i = a->cur + 1; i <= to; i++)
 		if (now < a->bar_until_ms[i])
 			to = i - 1;
-	if (to <= a->cur || (!fallback && (loss >= 0 || m->fec_rec > ALINK_FEC_HOLD))) {
+	if (to <= a->cur || (!fallback && loss > 1)) {
 		a->up_since_ms = 0;
 		return;
 	}
-	uint64_t hold = fallback ? ALINK_HOLD_FALLBACK_MS : ALINK_HOLD_UP_MS;
+	uint64_t hold = fallback ? ALINK_HOLD_FALLBACK_MS
+		: a->noisy_ms && now - a->noisy_ms < ALINK_HOLD_UP_MS ? ALINK_HOLD_NOISY_MS : ALINK_HOLD_UP_MS;
 	if (!a->up_since_ms)
 		a->up_since_ms = now;
-	if (now - a->up_since_ms >= hold && fast)
+	if (now - a->up_since_ms >= hold && fast) {
+		a->loss_sum = 0;             /* the old row's */
+		a->loss_run_ms = 0;
 		change(a, to, now, act, why);
+	}
 }
 
 void alink_tick(alink_t *a, uint64_t now, alink_action_t *act)

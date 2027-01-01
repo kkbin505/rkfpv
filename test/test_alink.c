@@ -394,10 +394,19 @@ static void test_snr(void)
 		alink_on_msg(&a, &m, t += 100, &act);
 		CHECK(!act.change);
 	}
-	/* a few in every report and it does not end: one more row */
+	/* a few in every report and it does not end: already below the SNR's
+	 * row, so no further down, and after the bar back up in spite of it
+	 * (the Mini sat at MCS 1 for minutes at SNR 18) */
+	uint64_t t0 = t, until = a.bar_until_ms[3];
+	n = until_change(&a, m, &t, 300, &act);
+	CHECK(n > 0 && act.to == 3 && a.loss_steps == 1 && t >= until && t - t0 >= 10000);
+	/* there it goes on: down again, barred for longer */
 	n = until_change(&a, m, &t, 30, &act);
-	CHECK(n >= 14 && n <= 17 && act.to == 1 && a.loss_steps == 2);
-	/* the bottom row (MCS 1): loss does not push it into the fallback row */
+	CHECK(n >= 10 && act.to == 2 && a.loss_steps == 2 && a.bar_ms[3] == 2 * ALINK_BAR_MS);
+	/* a large loss goes further down, but not into the fallback row */
+	m = rep(24, 90, 0);
+	n = until_change(&a, m, &t, 30, &act);
+	CHECK(n >= 14 && n <= 17 && act.to == 1 && a.loss_steps == 3);
 	for (int i = 0; i < 20; i++) {
 		alink_on_msg(&a, &m, t += 100, &act);
 		CHECK(!act.change);
@@ -406,20 +415,23 @@ static void test_snr(void)
 
 	/* clean again with a strong signal: the rows that failed stay barred,
 	 * then the 3 s hold */
-	uint64_t last_loss = a.bar_until_ms[2] - ALINK_BAR_MS;
-	CHECK(a.bar_until_ms[3] && a.bar_until_ms[3] < a.bar_until_ms[2]);
-	n = until_change(&a, rep(30, 0, 0), &t, 200, &act);
-	CHECK(n > 0 && t - last_loss >= ALINK_BAR_MS + ALINK_HOLD_UP_MS);
-	CHECK(t - last_loss <= ALINK_BAR_MS + ALINK_HOLD_UP_MS + 1000);
-	CHECK(act.to == 4);
+	n = until_change(&a, rep(30, 0, 0), &t, 400, &act);
+	CHECK(n > 0 && act.to == 2 && t >= a.bar_until_ms[2] + ALINK_HOLD_UP_MS);
+	CHECK(t <= a.bar_until_ms[2] + ALINK_HOLD_UP_MS + 1000);
+	n = until_change(&a, rep(30, 0, 0), &t, 400, &act);
+	CHECK(n > 0 && act.to == 4 && t >= a.bar_until_ms[3]);
 
 	/* SNR falls: down at once, straight to its row */
 	m = rep(10, 0, 0);
 	alink_on_msg(&a, &m, t += 300, &act);
 	CHECK(act.change && act.to == 1 && !strcmp(act.why, "snr"));
 
-	/* many FEC repairs hold it down; few do not */
-	CHECK(until_change(&a, rep(30, 0, ALINK_FEC_HOLD + 1), &t, 100, &act) < 0 && a.cur == 1);
+	/* many FEC repairs hold it down for longer; few do not */
+	n = until_change(&a, rep(30, 0, ALINK_FEC_HOLD + 1), &t, 200, &act);
+	CHECK(n >= 100 && n <= 120 && act.to == 4);
+	m = rep(10, 0, 0);
+	alink_on_msg(&a, &m, t += 4000, &act);
+	CHECK(act.to == 1);
 	n = until_change(&a, rep(30, 0, ALINK_FEC_HOLD), &t, 100, &act);
 	CHECK(n >= 30 && n <= 50 && act.to == 4);
 
@@ -430,7 +442,7 @@ static void test_snr(void)
 		m = rep(30, 90, 0);
 		alink_on_msg(&a, &m, t += 2000, &act);
 		CHECK(act.change && act.to == 3 && a.bar_ms[4] == want);
-		uint64_t t0 = t;
+		t0 = t;
 		n = until_change(&a, rep(30, 0, 0), &t, 1000, &act);
 		CHECK(n > 0 && act.to == 4 && t - t0 >= want);
 		want = want * 2 > ALINK_BAR_MAX_MS ? ALINK_BAR_MAX_MS : want * 2;

@@ -20,9 +20,12 @@
  *            ALINK_LOSS_PCT over ALINK_LOSS_WIN_MS, or some in every report
  *            for ALINK_LOSS_RUN_MS. A short hole now and then is no reason:
  *            the uplink and interference cause those at every MCS.
+ *            Once below the SNR's row only a large loss goes further down:
+ *            a slower MCS keeps the channel busy longer and so catches more
+ *            interference (Mini, SNR 18: MCS 1 lost more than MCS 3).
  *            The row left that way is barred for a while, longer each time
  *            it fails again (idea: Open8030's error rule)
- *   fec_rec  packets FEC repaired -> no step up while it is high
+ *   fec_rec  packets FEC repaired -> a longer wait before a step up
  * Senders report counts over their own window (PixelPilot: the last second,
  * every 100 ms), so one loss shows in several reports in a row: after a
  * step, losses are not counted for ALINK_LOSS_HOLD_MS. alink_gs 26.8 counts
@@ -116,6 +119,7 @@ typedef struct {
 	int last_score;          /* what picked the row (from SNR or the sender) */
 	int last_snr, last_lost, last_fec;
 	int max_kbps;            /* the caller's bitrate limit, 0 = the row's */
+	uint64_t noisy_ms;       /* last report with losses or many repairs */
 	double loss_sum;         /* packets lost lately, fading over LOSS_WIN_MS */
 	uint64_t loss_run_ms;    /* every report since then had losses, 0 = no */
 	uint64_t loss_step_ms;   /* last step down for losses, 0 = none */
@@ -130,6 +134,7 @@ typedef struct {
 
 #define ALINK_MIN_CHANGE_MS 200   /* between two profile changes */
 #define ALINK_HOLD_UP_MS 3000     /* a better score must last this long */
+#define ALINK_HOLD_NOISY_MS 10000 /* the same while losses or many repairs go on */
 #define ALINK_HOLD_FALLBACK_MS 1000
 #define ALINK_IDR_MIN_MS 1000
 #define ALINK_SMOOTH_UP 0.1
