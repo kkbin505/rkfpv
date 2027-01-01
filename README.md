@@ -119,7 +119,7 @@ fpv log rkfpv | grep alink    # 看每次切换的原因（snr / lost / fallback
 - 降档先降码率再降 MCS，升档反过来，任何时候码率都不超过链路能承载的。
 - 超过 `alink_fallback_ms`（默认 0.5 s）收不到地面端的消息，先降一档；断到两倍时间（1 s）就切到 999 那一档（最稳的）。每次降完补一个关键帧（MCS 没变时不补；`alink_keyframe = 0` 时也不补）。上报恢复 1 秒后，信号还够就直接回到原来那一档。
 - 码率不超过 `alink_max_bitrate`（0 = 用 `bitrate`）。
-- 默认的表固定 FEC 8/16 和 3800 kbit/s，只换 MCS（SNR < 12 → MCS 1，12–19 → MCS 2，20–25 → MCS 3，26 以上 → MCS 4）；MCS 3/4 的门槛是初值，要飞行验证。
+- 默认的表固定 FEC 8/12，只换 MCS 和码率上限（SNR < 12 → MCS 1 / 2500，12–15 → MCS 2 / 3800，16–19 → MCS 3 / 5000，20–25 → MCS 4 / 6000，26 以上 → MCS 5 / 8000 kbit/s；实际码率不超过 `bitrate`）；门槛是用 ZERO 3W + 8812AU 实测的，还没飞行验证。
 - 档位表和 OpenIPC 的 `txprofiles.conf` 格式相同，社区的表可以直接用（社区的表按分数写，配 `alink_signal = score`）。gop、power、roi、qpDelta 这几列暂时不生效。
 
 **OSD**（元素 `alink`，默认在画面顶端左侧，可在 OSD 页移动或关掉），显示实际生效的值：

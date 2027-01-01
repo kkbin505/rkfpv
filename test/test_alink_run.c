@@ -125,6 +125,15 @@ static void congestion(void)
 	CHECK(!txcong_step(&g, 0, 5000, t += 100) && g.cuts == cuts);
 }
 
+/* the test's own table: the shipped ones may change */
+static const char TABLE[] =
+	"999  - 999   long 1 8 16 2500 30 20 0,0,0,0 20 0\n"
+	"1000 - 1359  long 1 8 16 2500 30 20 0,0,0,0 20 0\n"
+	"1360 - 1599  long 2 8 16 3800 30 20 0,0,0,0 20 0\n"
+	"1600 - 1779  long 3 8 16 3800 30 20 0,0,0,0 20 0\n"
+	"1780 - 2000  long 4 8 16 3800 30 20 0,0,0,0 20 0\n";
+
+/* test_alink_run [shipped table ...]: these must load without a warning */
 int main(int argc, char **argv)
 {
 	rkfpv_config_t c, c2;
@@ -138,7 +147,12 @@ int main(int argc, char **argv)
 	c.alink_port = p;
 	c.wfb_cmd_port = tx.port;
 	c.bitrate_kbps = 5000;
-	snprintf(c.alink_profiles, sizeof(c.alink_profiles), "%s", argc > 1 ? argv[1] : "files/txprofiles.conf");
+	char table[64];
+	snprintf(table, sizeof(table), "/tmp/test_alink_table.%d", (int)getpid());
+	FILE *tf = fopen(table, "w");
+	if (!tf || fputs(TABLE, tf) < 0 || fclose(tf))
+		return 2;
+	snprintf(c.alink_profiles, sizeof(c.alink_profiles), "%s", table);
 	pthread_create(&th, NULL, fake_tx, NULL);
 	out = socket(AF_INET, SOCK_DGRAM, 0);
 	to = (struct sockaddr_in){ .sin_family = AF_INET, .sin_port = htons(p), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
@@ -246,6 +260,7 @@ int main(int argc, char **argv)
 	alink_run_poll(&r, &c, t += 100);
 	CHECK(kbps == 5000);
 	unlink(cnt);
+	unlink(table);
 	alink_run_close(&r);
 	congestion();
 

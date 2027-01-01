@@ -132,15 +132,15 @@ static void test_profiles(const char *shipped)
 	char err[160], warn[256];
 
 	int n = alink_load_profiles(shipped, p, ALINK_MAX_PROFILES, err, sizeof(err), warn, sizeof(warn));
-	CHECK(n == 5);
-	if (n != 5)
+	CHECK(n == 6);
+	if (n != 6)
 		printf("     %s\n", err);
 	CHECK(warn[0] == '\0');                  /* shipped table needs no capping */
-	CHECK(p[0].lo == 999 && p[0].mcs == 1 && p[4].hi == 2000 && p[4].mcs == 4);
+	CHECK(p[0].lo == 999 && p[0].mcs == 1 && p[5].hi == 2000 && p[5].mcs == 5);
 	for (int i = 0; i < n; i++)              /* fixed FEC: no session restarts */
-		CHECK(p[i].fec_k == 8 && p[i].fec_n == 16);
-	for (int i = 2; i < n; i++)              /* fixed bitrate above the bottom row */
-		CHECK(p[i].bitrate == 3800);
+		CHECK(p[i].fec_k == 8 && p[i].fec_n == 12);
+	for (int i = 2; i < n; i++)              /* one MCS and more bitrate each row up */
+		CHECK(p[i].mcs == p[i - 1].mcs + 1 && p[i].bitrate > p[i - 1].bitrate);
 
 	/* OpenIPC README example row, unsorted, comments */
 	n = alink_parse_profiles(
