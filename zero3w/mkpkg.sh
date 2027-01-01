@@ -31,6 +31,7 @@ cp zero3w/install.sh zero3w/rkfpv-link.service zero3w/rkfpv-video.service zero3w
 # the web configurator's own files: http://<board>/ works offline
 python3 configurator/build_site.py --board "$P/web" > /dev/null
 cp boards/zero3w.conf "$P/board.conf"
+cp zero3w/txprofiles.conf "$P/txprofiles.conf"
 # defaults: the shared files + the profile's BOARD_DEFAULTS
 boards/defaults.sh boards/zero3w.conf "$P"
 

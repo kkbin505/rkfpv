@@ -41,7 +41,7 @@ LDLIBS   := -lrockit -lrkaiq -lrockchip_mpp -lrga -lrkmuxer -lpthread -lm -lstdc
 # for the ZERO 3W): config, RTP, ISP (rkaiq), OSD drawing / layout / loop,
 # telemetry. A video feature written here reaches both (docs/porting.md).
 VIDEO_SHARED := src/config.c src/rtp_h265.c src/isp.c src/osd.c src/osd_run.c src/osd_ext.c \
-		src/osd_layout.c src/telem.c src/frametap.c src/dvr.c src/dvr_run.c src/preview.c src/iq.c
+		src/osd_layout.c src/telem.c src/frametap.c src/dvr.c src/dvr_run.c src/preview.c src/iq.c src/alink.c src/alink_run.c src/txcong.c src/txdrop.c
 # rkfpv = the Luckfox backend (rockit: VI, VENC, RGN) + Luckfox-only features
 SRCS     := src/main.c src/osd_rgn.c src/dvr_rkmuxer.c $(VIDEO_SHARED)
 OBJS     := $(SRCS:src/%.c=build/%.o)
@@ -213,8 +213,22 @@ build-host/test_fpvcmd: test/test_fpvcmd.c src/fpvcmd.c src/fpvcmd.h | build-hos
 build-host/fpvd: src/fpvd.c src/fpvcmd.c src/fpvcmd.h | build-host
 	gcc $(LFS) -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -o $@ src/fpvd.c src/fpvcmd.c
 
-test: build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv
+build-host/test_alink: test/test_alink.c src/alink.c | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ $^
+
+build-host/test_alink_run: test/test_alink_run.c src/alink_run.c src/alink.c src/txcong.c src/config.c | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ $^ -lpthread
+
+build-host/test_txdrop: test/test_txdrop.c src/txdrop.c src/txdrop.h | build-host
+	gcc -std=gnu99 -Wall -Wextra -O1 -g -fsanitize=address,undefined -Isrc -o $@ test/test_txdrop.c src/txdrop.c
+
+test: build-host/test_txdrop build-host/test_rtp build-host/send_file build-host/mavbridge build-host/fpvd build-host/test_fpvcmd build-host/test_dvr build-host/test_config build-host/dvrhttpd build-host/test_osd build-host/test_osd_ext build-host/test_telem build-host/test_preview build-host/bblog build-host/bbsend build-host/bbsim build-host/ftdump build-host/test_frametap build-host/test_bbdec build-host/bootenv build-host/test_alink build-host/test_alink_run
 	./build-host/test_rtp
+	./build-host/test_alink files/txprofiles.conf
+	./build-host/test_alink_run files/txprofiles.conf 2> /dev/null
+	./build-host/test_txdrop
+	./build-host/test_alink_run files/txprofiles.conf zero3w/txprofiles.conf 2> /dev/null
+	python3 -I test/test_alink_gs.py
 	@# shared programs must build for every board: aarch64 too when its toolchain is here
 	@if [ -x "$(Z3W_CROSS)gcc" ] && [ -d "$(Z3W_SYSROOT)" ]; then $(MAKE) -s zero3w && echo "zero3w build: ok"; \
 	else echo "zero3w build: skipped (no aarch64 toolchain: Z3W_OUT / Z3W_SYSROOT)"; fi

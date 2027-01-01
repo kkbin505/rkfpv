@@ -120,7 +120,7 @@ void osd_run_view(osd_run_t *r, osd_view_t *v, const char *rec, unsigned long fr
 		r->fps_t0 = now_ms;
 	}
 	osd_view_t n = { &r->telem, rec, 0, 0, 0, now_ms, r->temp_ok, r->temp_c,
-			 &r->ext, r->ext_ttl_ms, w, h, r->fps_x10, pos };
+			 &r->ext, r->ext_ttl_ms, w, h, r->fps_x10, pos, NULL, NULL };
 	*v = n;
 }
 

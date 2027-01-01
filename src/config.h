@@ -35,7 +35,7 @@ typedef struct {
 
 /* OSD elements, in the order of their names in osd_layout (config.c) */
 enum { OSD_MODE, OSD_ARMED, OSD_REC, OSD_TIMER, OSD_TEMP, OSD_BATTERY, OSD_MAH,
-       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_CROSS, OSD_N };
+       OSD_VIDEO, OSD_UPLINK, OSD_LQ, OSD_CROSS, OSD_ALINK, OSD_TXDROP, OSD_N };
 
 /* Where one element goes. x, y: top-left corner of the element's box in
  * 1/1000 of the picture (the crosshair: its centre). The box is as wide as
@@ -117,6 +117,17 @@ typedef struct {
 	osd_pos_t osd_pos[OSD_N];  /* osd_layout */
 
 	int stats_interval;     /* seconds, 0 = off */
+
+	/* adaptive link (alink.h): wfb_rx -p 160 delivers the ground's tunnel
+	 * packets to alink_port; nothing arrives unless link_control = alink */
+	int alink_port;         /* 0 = off */
+	char alink_profiles[128];
+	int alink_max_bitrate;  /* kbit/s ceiling, 0 = bitrate */
+	int alink_fallback_ms;
+	int alink_keyframe;
+	int alink_signal;       /* 0 snr (ALINK_SIG_SNR), 1 score */
+	int tx_backoff;         /* lower the bitrate while the radio drops packets */
+	int wfb_cmd_port;       /* wfb_tx -C: MCS / FEC changes */
 } rkfpv_config_t;
 
 /* SC3336 modes (sc3336.c supported_modes): the full one is the driver's

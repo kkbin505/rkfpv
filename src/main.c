@@ -32,9 +32,14 @@
  *   ISP main path (VI chn 0, e.g. 1920x1080) -> VENC 1 -> DVR (TF card)
  *   ISP self path (VI chn 1, e.g. 1280x720)  -> VENC 0 -> RTP -> wfb-ng
  * If the DVR pipeline cannot be created, the link stream is recorded.
+ *
+ * Adaptive link (alink_* keys, also live on SIGHUP): the ground station's
+ * report arrives on alink_port (see alink.h); rkfpv sets bitrate itself and
+ * MCS / FEC through wfb_tx's command port.
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/time.h>
 #include <getopt.h>
 #include <pthread.h>
 #include <signal.h>
@@ -53,6 +58,7 @@
 #include "rk_mpi_venc.h"
 #include "rk_mpi_vi.h"
 
+#include "alink_run.h"
 #include "config.h"
 #include "dvr.h"
 #include "dvr_run.h"
@@ -64,6 +70,7 @@
 #include "osd_ext.h"
 #include "osd_layout.h"
 #include "osd_run.h"
+#include "txdrop.h"
 #include "telem.h"
 #include "preview.h"
 #include "rtp_h265.h"
@@ -370,21 +377,31 @@ static int rc_differs(const enc_params_t *a, const enc_params_t *b)
 	       a->stat_time != b->stat_time || a->fps != b->fps;
 }
 
-/* Applies the rate-control part of a new config without restarting. */
-static void venc_apply_rc(int chn, const enc_params_t *c)
+/* Sets the rate-control part of an encoder's settings without restarting it.
+ * idr = 0: no keyframe (adaptive link: a big IDR on a weak link hurts). */
+static int venc_set_rc(int chn, const enc_params_t *c, int idr)
 {
 	VENC_CHN_ATTR_S a;
 	if (RK_MPI_VENC_GetChnAttr(chn, &a) != RK_SUCCESS) {
-		fprintf(stderr, "reload: GetChnAttr failed\n");
-		return;
+		fprintf(stderr, "venc %d: GetChnAttr failed\n", chn);
+		return -1;
 	}
 	fill_rc(&a.stRcAttr, c);
 	RK_S32 ret = RK_MPI_VENC_SetChnAttr(chn, &a);
 	if (ret != RK_SUCCESS) {
-		fprintf(stderr, "reload: SetChnAttr(%d): %#x\n", chn, ret);
-		return;
+		fprintf(stderr, "venc %d: SetChnAttr: %#x\n", chn, ret);
+		return -1;
 	}
-	RK_MPI_VENC_RequestIDR(chn, RK_TRUE);
+	if (idr)
+		RK_MPI_VENC_RequestIDR(chn, RK_TRUE);
+	return 0;
+}
+
+/* Applies the rate-control part of a new config without restarting. */
+static void venc_apply_rc(int chn, const enc_params_t *c)
+{
+	if (venc_set_rc(chn, c, 1))
+		return;
 	fprintf(stderr, "reload: %s stream %s %d kbps gop=%d applied\n",
 		chn == VENC_CHN ? "link" : "dvr", c->rc == RC_CBR ? "cbr" : "vbr",
 		c->bitrate_kbps, c->gop);
@@ -503,6 +520,23 @@ static void *tap_thread(void *arg)
 	}
 	frametap_destroy(t);
 	return NULL;
+}
+
+/* ---- adaptive link (alink_run.c) ---------------------------------------- */
+
+static int alink_kbps(void *ctx, int kbps)
+{
+	enc_params_t e = *(const enc_params_t *)ctx;    /* the running link encoder, new bitrate */
+	e.bitrate_kbps = kbps;
+	e.max_bitrate_kbps = 0;          /* VBR peak scales with it */
+	return venc_set_rc(VENC_CHN, &e, 0);
+}
+
+static void alink_idr(void *ctx, int fallback)
+{
+	(void)ctx;
+	RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
+	fprintf(stderr, "alink: keyframe%s\n", fallback ? ", no reports" : " requested by the ground station");
 }
 
 /* ---- main -------------------------------------------------------------- */
@@ -693,6 +727,9 @@ int main(int argc, char **argv)
 	}
 	bound = 1;
 
+	alink_run_t al;
+	alink_run_open(&al, &cfg, (alink_ops_t){ alink_kbps, alink_idr, &lp });
+
 	VENC_STREAM_S st;
 	memset(&st, 0, sizeof(st));
 		st.pstPack = calloc(MAX_PACKS, sizeof(VENC_PACK_S));
@@ -752,6 +789,8 @@ int main(int argc, char **argv)
 				"the recording is the radio stream, with its OSD\n");
 	}
 	uint64_t osd_worst = 0;
+	txdrop_t txd;
+	txdrop_init(&txd);
 	/* the OSD's telemetry; also the arm source for dvr_trigger = arm
 	 * when there is no blackbox */
 	int telem_arm = dvr && cfg.dvr_trigger;  /* with the blackbox: when bblog has no log */
@@ -816,6 +855,7 @@ int main(int argc, char **argv)
 				cfg.max_bitrate_kbps = n.max_bitrate_kbps;
 				cfg.gop = n.gop;
 				cfg.stat_time = n.stat_time;
+				alink_run_reload(&al, &cfg, &n);
 				memcpy(cfg.osd_pos, n.osd_pos, sizeof cfg.osd_pos);   /* next OSD redraw */
 				dvr_run_reload(&drun, &n, orun.telem_fd >= 0);
 				cfg.dvr_trigger = n.dvr_trigger;
@@ -827,6 +867,7 @@ int main(int argc, char **argv)
 		dvr_run_poll(&drun, &orun, now_us());
 
 		preview_poll(&pv);
+		alink_run_poll(&al, &cfg, now_us() / 1000);
 		if (preview_take_idr_request(&pv))
 			RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
 
@@ -917,11 +958,18 @@ int main(int argc, char **argv)
 		}
 
 		osd_run_poll(&orun, now_us());
+		txdrop_poll(&txd, cfg.dst_port, rtp.pkts_sent, now_us() / 1000);
 		if ((osd_link || osd_dvr) && osd_run_due(&orun, now_us())) {
 			char rec[16];
 			dvr_run_rec_label(&drun, rec, sizeof rec);
 			osd_view_t v;
 			osd_run_view(&orun, &v, rec, g_nframes, now_us(), cfg.width, cfg.height, cfg.osd_pos);
+			char link[24];
+			alink_run_osd(&al, &cfg, now_us() / 1000, link, sizeof link);
+			v.alink = link;
+			char lost[16];
+			txdrop_osd(&txd, lost, sizeof lost);
+			v.txdrop = lost;
 			uint64_t d1 = osd_run_draw(osd_link, &v, now_us);
 			/* the recording's own encoder: its own size */
 			v.vid_w = dp.width;
@@ -965,12 +1013,14 @@ int main(int argc, char **argv)
 				(rtp.pkts_sent - pkts0) / s,
 				(unsigned long long)rtp.send_errors, ae,
 				pv.cfd >= 0 ? "on" : "off", tr, dr, ds);
+			alink_run_stats(&al, &cfg, t / 1000);
 			t0 = t;
 			frames = bytes = max_frame = 0;
 			pkts0 = rtp.pkts_sent;
 		}
 	}
 	free(st.pstPack);
+	alink_run_close(&al);
 	ret = stalled ? EXIT_STALL : 0;
 	fprintf(stderr, "rkfpv: stopping (%s)\n", stalled ? "no frames" : "signal");
 	if (stalled)

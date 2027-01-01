@@ -772,7 +772,16 @@ const OSD_ELEMS = [
   ["uplink", "UL -100dBm 100%", "UL -48dBm 98%"],
   ["lq", "LQ 100%", "LQ 99%"],
   ["cross", "+", "+"],
+  ["alink", "MCS-- 12.5M TX FULL", "MCS5 5.0M 8/12"],
+  ["txdrop", "DROP 100%", "DROP 0%"],
 ];
+// only what this board's firmware knows (its default layout names every
+// element): an older one refuses a layout with a name it has never heard of
+function osdElems() {
+  const p = state.schema.find((x) => x.key === "osd_layout");
+  const known = osdParse(p ? p.default : "");
+  return OSD_ELEMS.filter(([n]) => known[n]);
+}
 const osdLabel = (n) => t(`osd.el.${n}`);
 const osd = { pos: {}, drag: null };
 
@@ -788,12 +797,11 @@ function osdParse(s) {
 function osdDefault() {
   const p = state.schema.find((x) => x.key === "osd_layout");
   const pos = osdParse(p ? p.default : "");
-  for (const [n] of OSD_ELEMS) if (!pos[n]) pos[n] = { on: false, x: 500, y: 500 };
   return pos;
 }
 
 function osdString() {
-  return OSD_ELEMS.map(([n]) => { const p = osd.pos[n]; return `${n}:${p.on ? 1 : 0}:${p.x}:${p.y}`; }).join(",");
+  return osdElems().map(([n]) => { const p = osd.pos[n]; return `${n}:${p.on ? 1 : 0}:${p.x}:${p.y}`; }).join(",");
 }
 
 // picture size and font metrics as rkfpv uses them (osd.c: 30 px font from 1000 lines)
@@ -821,7 +829,7 @@ function renderOsd() {
   $("#osdOff").hidden = state.values.osd === "1";
   const list = $("#osdItems");
   list.innerHTML = "";
-  for (const [n] of OSD_ELEMS) {
+  for (const [n] of osdElems()) {
     const label = osdLabel(n);
     const l = document.createElement("label");
     const cb = document.createElement("input");
@@ -842,7 +850,7 @@ function osdDraw() {
   const sw = stage.clientWidth, s = sw / g.w;
   if (!sw) return;
   boxes.innerHTML = "";
-  for (const [n, longest, sample] of OSD_ELEMS) {
+  for (const [n, longest, sample] of osdElems()) {
     const label = osdLabel(n);
     const p = osd.pos[n];
     if (!p.on) continue;
@@ -1152,7 +1160,7 @@ function validValue(p, v) {
     case "layout": {
       // name:on:x:y items, single commas, names the board knows, x y 0..1000
       if (!v || v.length > p.max || /[^a-z0-9:,]/.test(v)) return false;
-      const item = new RegExp(`^(${OSD_ELEMS.map(([n]) => n).join("|")}):[01]:${OSD_COORD}:${OSD_COORD}$`);
+      const item = new RegExp(`^(${Object.keys(osdParse(p.default)).join("|")}):[01]:${OSD_COORD}:${OSD_COORD}$`);
       return v.split(",").every((it) => item.test(it));
     }
     default:   // int, bool: a whole number, negative ones too (isp_ev -30)

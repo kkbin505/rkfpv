@@ -8,7 +8,7 @@
 # EXTRA_OVERLAY: the same directories as for mkoverlay.sh, copied over the
 # board's root after rkfpv's files.
 #
-# Settings (/etc/rkfpv.conf, /etc/wfb.yaml) and the wfb key are left alone;
+# Settings (/etc/rkfpv.conf, /etc/wfb.yaml, /etc/txprofiles.conf) and the wfb key are left alone;
 # the shipped defaults for `fpv reset` are updated. Reboot afterwards.
 # On Windows, run the same `adb push` lines by hand.
 set -e
@@ -45,7 +45,7 @@ $ADB shell 'mount -o remount,rw / 2>/dev/null; mkdir -p /tmp/rkfpv-update'
 for b in $BINS bins; do
 	$ADB push "$TMP/$b" /tmp/rkfpv-update/ > /dev/null
 done
-for f in fpv fpv-plugins wfb.sh S99fpv rkfpv.conf wfb.yaml iptables.conf; do
+for f in fpv fpv-plugins wfb.sh S99fpv rkfpv.conf wfb.yaml iptables.conf txprofiles.conf; do
 	$ADB push "$HERE/files/$f" /tmp/rkfpv-update/ > /dev/null
 done
 $ADB push "$TMP/web.tar" /tmp/rkfpv-update/ > /dev/null
@@ -75,6 +75,8 @@ $ADB shell 'set -e; cd /tmp/rkfpv-update
 	for b in $(cat bins) fpv fpv-plugins wfb.sh; do cp "$b" /usr/bin/"$b".new && chmod 755 /usr/bin/"$b".new && mv /usr/bin/"$b".new /usr/bin/"$b"; done
 	cp S99fpv /etc/init.d/S99fpv.new && chmod 755 /etc/init.d/S99fpv.new && mv /etc/init.d/S99fpv.new /etc/init.d/S99fpv
 	mkdir -p /etc/fpv/plugins.d /etc/fpv/defaults && cp rkfpv.conf wfb.yaml /etc/fpv/defaults/
+	# adaptive link table: images before it have none; your own is kept
+	[ -f /etc/txprofiles.conf ] || cp txprofiles.conf /etc/txprofiles.conf
 	# ADB TCP 5555 closed from the next boot (S35iptables); a rule file of
 	# your own (not empty, not ours) is kept
 	if [ ! -s /etc/iptables.conf ] || grep -q "^# rkfpv:" /etc/iptables.conf; then cp iptables.conf /etc/iptables.conf; fi

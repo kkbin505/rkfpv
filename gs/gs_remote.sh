@@ -4,7 +4,9 @@
 #   gs/fpv_air.py <- udp 127.0.0.1:7002 <- wfb_rx -p 17 <==air== fpvd
 # The air unit runs its half when remote_enabled is true (wfb.yaml, default).
 #   sudo gs/gs_remote.sh [key]          start (or restart)
-#   sudo gs/gs_remote.sh stop
+#   sudo gs/gs_remote.sh stop           (also stops gs/alink_gs.sh)
+#   sudo ALINK=1 gs/gs_remote.sh        also report the link for the adaptive
+#                                       link (gs/alink_gs.sh start)
 # The uplink input is an abstract unix socket, so only programs on this PC
 # can send commands; wfb-ng encrypts the radio side with the link keys.
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,7 +31,11 @@ stop() {
 }
 
 stop
-[ "$1" = stop ] && { echo "remote link stopped"; exit 0; }
+if [ "$1" = stop ]; then
+	"$HERE/alink_gs.sh" stop
+	echo "remote link stopped"
+	exit 0
+fi
 
 [ -x "$TX" ] && [ -x "$RX" ] || { echo "no $TX / $RX; run gs/build.sh first"; exit 1; }
 [ -r "$KEY" ] || { echo "no key $KEY"; exit 1; }
@@ -54,3 +60,7 @@ for f in "$TXPID" "$RXPID"; do
 	kill -0 "$(cat "$f")" 2>/dev/null || { echo "failed to start, see $LOG:"; tail -5 "$LOG"; stop; exit 1; }
 done
 echo "remote link up on $IF: try gs/fpv_air.py status"
+if [ "$ALINK" = 1 ]; then
+	KEY="$KEY" "$HERE/alink_gs.sh" start || exit 1
+	echo "adaptive link test: gs/alink_run.py --enable"
+fi

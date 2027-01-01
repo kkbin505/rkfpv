@@ -201,14 +201,14 @@ wait_dev() {
 # TX power. Each adapter has its own key (txpower_8812au / _8812cu /
 # _8812eu), OpenIPC scale 1-63 (~0.5 dB per step); the old shared `txpower`
 # key is still read as a fallback. Unset -> a default per card, measured on the
-# bench: 8812CU tops out at level 40 (20 dBm) and the 8812AU fades from heat
-# at 63, so 40 / 55 (OpenIPC uses 20 for both). 8812EU stays
+# bench: 8812CU tops out at level 40 (20 dBm); the 8812AU distorts above 50
+# (MCS 4 lost 0 % at 45, 48 % at 55), so 40 / 45 (OpenIPC: 20 for both). 8812EU stays
 # at 40 (20 dBm): 54 (27 dBm) only with a heatsink, airflow and a BEC.
 #   88XXau (OpenIPC fork): negative mBm = raw power index -> level x -100
 #   88x2cu / 8812eu:       target power in mBm           -> level x 50 (level/2 dBm)
 set_txpower() {
 	case "$driver" in
-		88XXau) key=txpower_8812au; def=55 ;;
+		88XXau) key=txpower_8812au; def=45 ;;
 		88x2cu) key=txpower_8812cu; def=40 ;;
 		8812eu) key=txpower_8812eu; def=40 ;;
 		*) log "txpower: unknown driver '$driver'"; return 1 ;;
@@ -318,12 +318,25 @@ start_osd_telemetry() {
 	start_mavbridge
 }
 
+# Adaptive link: the ground station (PixelPilot, OpenIPC alink_gs) sends its
+# link score to 10.5.0.10:9999 through the wfb tunnel, radio port 160 like
+# OpenIPC. No wfb_tun here: rkfpv takes the tunnel batches on udp 5800 and
+# picks out the UDP packets for port 9999 itself (alink.h).
+start_alink() {
+	[ "$link_control" = "alink" ] || return 0
+	log "adaptive link: tunnel radio port 160 -> udp 5800 (rkfpv)"
+	wfb_rx -K "$wfb_key" -i "$link_id" -p 160 -R 131072 -u 5800 "$wfb_dev" > /dev/null 2>&1 &
+}
+
 start() {
 	wfb_config
 	: "${video_port:=5600}"
 	load_modules || return 1
 	load_interface || return 1
 	stop
+	# rkfpv / rkcam: file gone = adaptive link switched off (alink_run.h).
+	# Before wfb_tx starts, or they still change its MCS
+	if [ "$link_control" = "alink" ]; then : > /tmp/alink.on; else rm -f /tmp/alink.on; fi
 	log "wfb_tx: ch $channel ${width}MHz mcs $mcs_index fec $fec_k/$fec_n udp $video_port"
 	wfb_tx -K "$wfb_key" -M "$mcs_index" -B "$width" -k "$fec_k" -n "$fec_n" \
 		-S "$stbc" -L "$ldpc" -i "$link_id" -u "$video_port" \
@@ -333,6 +346,7 @@ start() {
 	echo "$wfb_dev" > "$dev_file"
 	start_telemetry
 	start_remote
+	start_alink
 }
 
 stop() {
