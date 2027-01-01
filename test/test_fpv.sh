@@ -88,7 +88,7 @@ txp() { # txp <driver> [yaml lines...]  -> mBm wfb.sh would pass to iw
 EOS
 		wfb_dev=wlan0; driver=$1; wfb_yaml "$2"; set_txpower' x "$drv" "$T/w.yaml"
 }
-check "8812au default 55 -> index"   -5500 "$(txp 88XXau)"
+check "8812au default 45 -> index"   -4500 "$(txp 88XXau)"
 check "8812cu default 40 -> 20 dBm"   2000 "$(txp 88x2cu)"
 check "8812eu default 40 -> 20 dBm"   2000 "$(txp 8812eu)"
 check "8812au own key"               -6300 "$(txp 88XXau 'txpower_8812au: 63' 'txpower_8812eu: 10')"

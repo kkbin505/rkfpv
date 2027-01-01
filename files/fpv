@@ -162,7 +162,7 @@ frame_tap_fps|rkfpv||int|1|30|10|video|Camera|Frame tap: pictures per second|fra
 frame_tap_scale|rkfpv||enum|1,2,4||2|video|Camera|Frame tap size: 1 full, 2 half (720p gives 640x360), 4 quarter (320x180, for the Mini)|frame_tap
 channel|wfb|wireless|int|1|196|161|link|Radio|WiFi channel (ground station must match)|
 width|wfb|wireless|enum|20,40||20|link|Radio|Channel width, MHz|
-txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 55; 63 overheats without cooling)|
+txpower_8812au|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812AU TX power: power index 1-63, ~0.5 dB/step, 63 = max (auto = 45; above 50 it distorts: MCS 4 and up break up; 63 overheats without cooling)|
 txpower_8812cu|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812CU / 8822CU TX power: level / 2 = dBm (auto = 40 = 20 dBm, the chip maximum)|
 txpower_8812eu|wfb|wireless|int+auto|1|63|auto|txpower|Radio|RTL8812EU TX power: level / 2 = dBm (auto = 40 = 20 dBm); high levels draw a lot of current|
 mcs_index|wfb|broadcast|int|0|7|2|radio|Radio|Modulation: 0 slowest / longest range ... 7 fastest|

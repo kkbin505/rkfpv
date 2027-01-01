@@ -201,14 +201,14 @@ wait_dev() {
 # TX power. Each adapter has its own key (txpower_8812au / _8812cu /
 # _8812eu), OpenIPC scale 1-63 (~0.5 dB per step); the old shared `txpower`
 # key is still read as a fallback. Unset -> a default per card, measured on the
-# bench: 8812CU tops out at level 40 (20 dBm) and the 8812AU fades from heat
-# at 63, so 40 / 55 (OpenIPC uses 20 for both). 8812EU stays
+# bench: 8812CU tops out at level 40 (20 dBm); the 8812AU distorts above 50
+# (MCS 4 lost 0 % at 45, 48 % at 55), so 40 / 45 (OpenIPC: 20 for both). 8812EU stays
 # at 40 (20 dBm): 54 (27 dBm) only with a heatsink, airflow and a BEC.
 #   88XXau (OpenIPC fork): negative mBm = raw power index -> level x -100
 #   88x2cu / 8812eu:       target power in mBm           -> level x 50 (level/2 dBm)
 set_txpower() {
 	case "$driver" in
-		88XXau) key=txpower_8812au; def=55 ;;
+		88XXau) key=txpower_8812au; def=45 ;;
 		88x2cu) key=txpower_8812cu; def=40 ;;
 		8812eu) key=txpower_8812eu; def=40 ;;
 		*) log "txpower: unknown driver '$driver'"; return 1 ;;
