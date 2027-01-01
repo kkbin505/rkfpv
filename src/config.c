@@ -156,7 +156,7 @@ void config_defaults(rkfpv_config_t *c)
 	c->alink_port = 5800;
 	snprintf(c->alink_profiles, sizeof(c->alink_profiles), "/etc/txprofiles.conf");
 	c->alink_max_bitrate = 0;
-	c->alink_fallback_ms = 1000;
+	c->alink_fallback_ms = 500;
 	c->alink_keyframe = 1;
 	c->alink_signal = 0;
 	c->tx_backoff = 1;

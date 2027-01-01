@@ -198,8 +198,8 @@ static void set_kbps(alink_run_t *r, const rkfpv_config_t *c, int kbps)
 
 static void act(alink_run_t *r, const rkfpv_config_t *c, const alink_action_t *x, uint64_t now)
 {
-	if (x->keyframe)
-		r->ops.idr(r->ops.ctx);
+	if (x->keyframe && !x->change)
+		r->ops.idr(r->ops.ctx, 0);
 	if (!x->change)
 		return;
 	const alink_profile_t *p = &r->a.prof[x->to];
@@ -215,6 +215,8 @@ static void act(alink_run_t *r, const rkfpv_config_t *c, const alink_action_t *x
 	if (apply_radio(r, p) >= 0 && !down)
 		set_kbps(r, c, kbps);
 	r->check_ms = now + ALINK_CHECK_MS;
+	if (x->keyframe)                        /* at the new MCS and bitrate */
+		r->ops.idr(r->ops.ctx, !strcmp(x->why, "fallback"));
 	fprintf(stderr, "alink: %s (snr %d dB, lost %d, fec %d, score %d) -> %d-%d: mcs %d %s gi, fec %d/%d, %d kbps%s\n",
 		x->why ? x->why : "?", r->a.last_snr, r->a.last_lost, r->a.last_fec,
 		r->a.last_score, p->lo, p->hi, p->mcs, p->short_gi ? "short" : "long",

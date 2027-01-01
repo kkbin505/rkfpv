@@ -448,6 +448,16 @@ void alink_tick(alink_t *a, uint64_t now, alink_action_t *act)
 	if (a->paused || !in_fallback(a, now))
 		return;
 	int fb = alink_find(a, 999);
-	if (a->cur != fb)
-		change(a, fb, now, act, "fallback");
+	if (a->cur == fb)
+		return;
+	int mcs = a->cur >= 0 ? a->prof[a->cur].mcs : 0;
+	change(a, fb, now, act, "fallback");
+	/* the ground may have lost the picture and cannot ask: a keyframe, for
+	 * the slower MCS to carry. Not when it was that slow already: with the
+	 * link at its limit a big frame only hurts. */
+	if (a->keyframe && mcs > a->prof[fb].mcs &&
+	    (!a->last_idr_ms || now - a->last_idr_ms >= ALINK_IDR_MIN_MS)) {
+		act->keyframe = 1;
+		a->last_idr_ms = now;
+	}
 }

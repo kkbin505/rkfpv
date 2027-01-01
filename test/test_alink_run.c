@@ -43,7 +43,8 @@ static void *fake_tx(void *arg)
 
 static int kbps, idrs;
 static int set_kbps(void *c, int k) { (void)c; kbps = k; return 0; }
-static void idr(void *c) { (void)c; idrs++; }
+static int idr_mcs, idr_kbps, idr_fb;
+static void idr(void *c, int fb) { (void)c; idrs++; idr_mcs = tx.mcs; idr_kbps = kbps; idr_fb = fb; }
 
 static int udp(int port, int *got)
 {
@@ -176,7 +177,10 @@ int main(int argc, char **argv)
 	/* reports stop: fallback, bitrate down */
 	alink_run_poll(&r, &c, t += 1500);
 	CHECK(tx.mcs == 1 && kbps == 2500);
+	CHECK(idrs == 2 && idr_fb && idr_mcs == 1 && idr_kbps == 2500);  /* after the switch */
 	SHOWS("MCS1 2.5M NO GS");
+	alink_run_poll(&r, &c, t += 1500);
+	CHECK(idrs == 2);                       /* once */
 	/* back, but wfb_tx does not answer: the bitrate must not go up */
 	tx.run = 0;
 	for (int i = 0; i < 20; i++) { report(30, 0, ""); alink_run_poll(&r, &c, t += 100); }

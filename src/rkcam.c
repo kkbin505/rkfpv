@@ -260,14 +260,15 @@ static int alink_kbps(void *ctx, int kbps)
 
 /* the ground lost packets and asks for a keyframe. With intra refresh on,
  * the picture repairs itself within a gop (half a second at most), and a
- * big IDR on a link that just lost packets only adds delay */
-static void alink_idr(void *ctx)
+ * big IDR on a link that just lost packets only adds delay. After a
+ * fallback it is sent all the same: the picture may be gone for longer. */
+static void alink_idr(void *ctx, int fallback)
 {
 	const venc_ref_t *v = ctx;
-	if (v->c->intra_refresh > 0)
+	if (v->c->intra_refresh > 0 && !fallback)
 		return;
 	v->mpi->control(v->ctx, MPP_ENC_SET_IDR_FRAME, NULL);
-	fprintf(stderr, "alink: keyframe requested by the ground station\n");
+	fprintf(stderr, "alink: keyframe%s\n", fallback ? ", no reports" : " requested by the ground station");
 }
 
 static void usage(void)

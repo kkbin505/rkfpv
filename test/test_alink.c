@@ -253,6 +253,7 @@ static void test_controller(void)
 	CHECK(!act.change);
 	alink_tick(&a, last + 1001, &act);
 	CHECK(act.change && act.to == 0 && a.prof[a.cur].lo == 999);
+	CHECK(act.keyframe == (a.prof[act.from].mcs > a.prof[0].mcs));
 	alink_tick(&a, last + 2000, &act);
 	CHECK(!act.change);
 
@@ -468,6 +469,17 @@ static void test_snr(void)
 		alink_on_msg(&a, &m, t += 800, &act);
 		CHECK(!act.change);
 	}
+	/* no reports: a keyframe after a real step down, none from the same MCS */
+	setup_snr(&a);
+	m = rep(24, 0, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	alink_tick(&a, t += 1100, &act);
+	CHECK(act.change && act.to == 0 && act.keyframe);
+	setup_snr(&a);
+	m = rep(8, 0, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	alink_tick(&a, t += 1100, &act);
+	CHECK(act.change && act.to == 0 && !act.keyframe);
 	/* the share is of what is really sent: half the bitrate, half the limit */
 	setup_snr(&a);
 	a.max_kbps = 1900;

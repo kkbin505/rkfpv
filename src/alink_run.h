@@ -19,7 +19,7 @@
 
 typedef struct {
 	int (*set_kbps)(void *ctx, int kbps);   /* 0 = ok; must not force a keyframe */
-	void (*idr)(void *ctx);
+	void (*idr)(void *ctx, int fallback);   /* fallback: our own, not the ground's */
 	void *ctx;
 } alink_ops_t;
 

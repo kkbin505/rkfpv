@@ -532,11 +532,11 @@ static int alink_kbps(void *ctx, int kbps)
 	return venc_set_rc(VENC_CHN, &e, 0);
 }
 
-static void alink_idr(void *ctx)
+static void alink_idr(void *ctx, int fallback)
 {
 	(void)ctx;
 	RK_MPI_VENC_RequestIDR(VENC_CHN, RK_TRUE);
-	fprintf(stderr, "alink: keyframe requested by the ground station\n");
+	fprintf(stderr, "alink: keyframe%s\n", fallback ? ", no reports" : " requested by the ground station");
 }
 
 /* ---- main -------------------------------------------------------------- */
