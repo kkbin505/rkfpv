@@ -15,15 +15,18 @@
  * the controller ignores it and uses the raw fields every sender fills:
  *   snr      best-antenna SNR, dB -> picks the row, as 1000 + 30 * snr
  *            (alink_snr_score); 0 or missing = unknown, the score is used
- *   lost     packets FEC could not repair -> one row down: at once when it is
- *            many, else when it happens again within ALINK_LOSS_AGAIN_MS (a
- *            single short hole is no reason: the uplink itself causes some).
+ *   lost     packets FEC could not repair -> one row down when it is a real
+ *            share of the video: ALINK_LOSS_NOW_PCT in one report, about
+ *            ALINK_LOSS_PCT over ALINK_LOSS_WIN_MS, or some in every report
+ *            for ALINK_LOSS_RUN_MS. A short hole now and then is no reason:
+ *            the uplink and interference cause those at every MCS.
  *            The row left that way is barred for a while, longer each time
  *            it fails again (idea: Open8030's error rule)
  *   fec_rec  packets FEC repaired -> no step up while it is high
  * Senders report counts over their own window (PixelPilot: the last second,
- * every 100 ms), so one loss shows in several reports in a row: losses
- * within ALINK_LOSS_HOLD_MS of the first are the same event.
+ * every 100 ms), so one loss shows in several reports in a row: after a
+ * step, losses are not counted for ALINK_LOSS_HOLD_MS. alink_gs 26.8 counts
+ * per 100 ms instead of per second, ten times less: the run rule is for it.
  * ALINK_SIG_SCORE follows the sender's score as before.
  *
  * The profile table uses alink_drone's txprofiles.conf format, so tables
@@ -110,8 +113,10 @@ typedef struct {
 	double smoothed;
 	int last_score;          /* what picked the row (from SNR or the sender) */
 	int last_snr, last_lost, last_fec;
-	uint64_t loss_ms;        /* start of the last loss event, 0 = none */
-	int loss_stepped;        /* that event has moved a row down */
+	int max_kbps;            /* the caller's bitrate limit, 0 = the row's */
+	double loss_sum;         /* packets lost lately, fading over LOSS_WIN_MS */
+	uint64_t loss_run_ms;    /* every report since then had losses, 0 = no */
+	uint64_t loss_step_ms;   /* last step down for losses, 0 = none */
 	uint64_t bar_until_ms[ALINK_MAX_PROFILES];   /* row failed: not before this */
 	uint32_t bar_ms[ALINK_MAX_PROFILES];         /* how long that was */
 	unsigned long loss_steps;
@@ -128,9 +133,12 @@ typedef struct {
 #define ALINK_SMOOTH_UP 0.1
 #define ALINK_SMOOTH_DOWN 1.0
 #define ALINK_UP_MARGIN_DB 3      /* SNR mode: up only this far into the next row */
-#define ALINK_LOSS_HOLD_MS 1500   /* losses this soon after the first: same event */
-#define ALINK_LOSS_AGAIN_MS 10000 /* a second event within this: step down */
-#define ALINK_LOSS_MANY 50        /* lost per report (= per second): step at once */
+#define ALINK_LOSS_HOLD_MS 1500   /* losses this soon after a step: the old row's */
+#define ALINK_LOSS_WIN_MS 3000
+#define ALINK_LOSS_PCT 2          /* of the video packets, over LOSS_WIN_MS */
+#define ALINK_LOSS_NOW_PCT 20     /* in one report: step at once */
+#define ALINK_LOSS_RUN_MS 1500    /* longer than PixelPilot shows one loss */
+#define ALINK_PKT_BITS 9000       /* a video packet, about */
 #define ALINK_BAR_MS 10000        /* a row that lost packets is barred this long */
 #define ALINK_BAR_MAX_MS 80000    /* doubled per failure up to this */
 #define ALINK_BAR_AGAIN_MS 60000  /* failed this soon after the bar: double it */

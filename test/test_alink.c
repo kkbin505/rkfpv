@@ -381,7 +381,7 @@ static void test_snr(void)
 	CHECK(until_change(&a, rep(24, 0, 0), &t, 110, &act) < 0 && a.cur == 3);
 
 	/* many lost packets: one row down at once, though the SNR is fine */
-	m = rep(24, ALINK_LOSS_MANY, 0);
+	m = rep(24, 90, 0);                      /* of 422 per second */
 	alink_on_msg(&a, &m, t += 100, &act);
 	CHECK(act.change && act.to == 2 && !strcmp(act.why, "lost") && a.loss_steps == 1);
 	/* the same 1 s count again in the next reports: one event, not more steps */
@@ -390,9 +390,9 @@ static void test_snr(void)
 		alink_on_msg(&a, &m, t += 100, &act);
 		CHECK(!act.change);
 	}
-	/* still losing after that: one more row, however few */
-	alink_on_msg(&a, &m, t += 100, &act);
-	CHECK(act.change && act.to == 1 && a.loss_steps == 2);
+	/* a few in every report and it does not end: one more row */
+	n = until_change(&a, m, &t, 30, &act);
+	CHECK(n >= 14 && n <= 17 && act.to == 1 && a.loss_steps == 2);
 	/* the bottom row (MCS 1): loss does not push it into the fallback row */
 	for (int i = 0; i < 20; i++) {
 		alink_on_msg(&a, &m, t += 100, &act);
@@ -423,7 +423,7 @@ static void test_snr(void)
 	 * doubles, up to the limit; the rows below stay in use */
 	uint32_t want = ALINK_BAR_MS;
 	for (int i = 0; i < 6; i++) {
-		m = rep(30, ALINK_LOSS_MANY, 0);
+		m = rep(30, 90, 0);
 		alink_on_msg(&a, &m, t += 2000, &act);
 		CHECK(act.change && act.to == 3 && a.bar_ms[4] == want);
 		uint64_t t0 = t;
@@ -433,9 +433,39 @@ static void test_snr(void)
 	}
 	/* clean for long: a failure counts as the first again */
 	until_change(&a, rep(30, 0, 0), &t, 1000, &act);
-	m = rep(30, ALINK_LOSS_MANY, 0);
+	m = rep(30, 90, 0);
 	alink_on_msg(&a, &m, t += 100, &act);
 	CHECK(act.change && act.to == 3 && a.bar_ms[4] == ALINK_BAR_MS);
+
+	/* as measured at SNR 20: 3 to 9 packets lost once a second or two (200 ms
+	 * statistics, so two reports each). Stays, and may still go up. */
+	setup_snr(&a);
+	m = rep(20, 0, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(a.cur == 3);
+	for (int i = 0; i < 600; i++) {
+		m = rep(i < 300 ? 20 : 30, i % 15 < 2 ? (i % 4 ? 15 : 45) : 0, 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+		CHECK(a.loss_steps == 0);
+	}
+	CHECK(a.cur == 4);
+	/* 5 %, in holes: down within three seconds */
+	n = -1;
+	for (int i = 0; i < 40 && n < 0; i++) {
+		m = rep(30, i % 10 < 2 ? 80 : 0, 0);
+		alink_on_msg(&a, &m, t += 100, &act);
+		if (act.change)
+			n = i;
+	}
+	CHECK(n >= 10 && n <= 30 && act.to == 3 && !strcmp(act.why, "lost"));
+	/* the share is of what is really sent: half the bitrate, half the limit */
+	setup_snr(&a);
+	a.max_kbps = 1900;
+	m = rep(24, 0, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	m = rep(24, 45, 0);
+	alink_on_msg(&a, &m, t += 100, &act);
+	CHECK(act.change && act.to == 2);
 
 	/* no SNR in the report (0 / empty): the sender's score is used */
 	m = rep(0, 0, 0);

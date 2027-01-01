@@ -324,6 +324,7 @@ static void message(alink_run_t *r, const rkfpv_config_t *c, alink_msg_t *m, uin
 	/* our own drops: a slower MCS would only make them worse */
 	if (m->lost > 0 && txcong_recent(&r->cong, now, ALINK_OWN_LOSS_MS))
 		m->lost = 0;
+	r->a.max_kbps = r->kbps ? r->kbps : c->bitrate_kbps;
 	alink_on_msg(&r->a, m, now, &x);
 	act(r, c, &x, now);
 }
