@@ -71,7 +71,11 @@ int main(int argc, char **argv)
 	/* shapes from another program (osd_ext): a box at grid 100,550 150x150 */
 	static osd_ext_t ext;
 	osd_ext_init(&ext);
-	const char *cmd = "box 100 550 150 150\ntext 100 520 TARGET\n";
+	/* and a wire cube, the way pytagpose sends one: 12 projected edges */
+	const char *cmd = "box 100 550 150 150\ntext 100 520 TARGET\n"
+			  "line 300 580 400 580\nline 400 580 400 700\nline 400 700 300 700\nline 300 700 300 580\n"
+			  "line 350 530 450 530\nline 450 530 450 650\nline 450 650 350 650\nline 350 650 350 530\n"
+			  "line 300 580 350 530\nline 400 580 450 530\nline 400 700 450 650\nline 300 700 350 650\n";
 	osd_ext_parse(&ext, cmd, strlen(cmd), now);
 	v.ext = &ext;
 	v.ext_ttl_ms = 500;
@@ -102,6 +106,56 @@ int main(int argc, char **argv)
 	v.now_ms = now + 501;
 	osd_draw_view(o, &v);
 	if (PX(bx, by + 1) != 0) { printf("FAIL: box still there after the ttl\n"); fails++; }
+
+	/* osd_line: 2 px white core in a 1 px black edge, like the box */
+	osd_begin(o);
+	osd_line(o, 100, 600, 300, 600);            /* horizontal */
+	osd_line(o, 500, 300, 500, 100);            /* vertical, drawn upwards */
+	osd_line(o, 600, 100, 800, 300);            /* an X: the two cross at 700,200 */
+	osd_line(o, 600, 300, 800, 100);
+	osd_line(o, -20000, -20000, 20000, 20000);  /* y = x, ends far off screen */
+	osd_line(o, -500, -100, -100, -500);        /* all outside: nothing */
+	osd_line(o, -50, 650, 50, 650);             /* cut at the left edge */
+	osd_commit(o);
+	struct { int x, y, v; const char *what; } lp[] = {
+		{ 200, 598, 0, "above the horizontal line" },
+		{ 200, 599, 2, "horizontal edge, top" },
+		{ 200, 600, 3, "horizontal core" },
+		{ 200, 601, 3, "horizontal core, 2nd px" },
+		{ 200, 602, 2, "horizontal edge, bottom" },
+		{ 200, 603, 0, "below the horizontal line" },
+		{ 99, 600, 2, "horizontal end cap" },
+		{ 98, 600, 0, "past the end cap" },
+		{ 301, 600, 2, "other end cap" },
+		{ 499, 200, 2, "vertical edge, left" },
+		{ 500, 200, 3, "vertical core" },
+		{ 501, 200, 3, "vertical core, 2nd px" },
+		{ 502, 200, 2, "vertical edge, right" },
+		{ 700, 200, 3, "X crossing" },
+		{ 360, 360, 3, "long line through the canvas" },
+		{ 0, 0, 3, "long line at the corner" },
+		{ 0, 650, 3, "line cut at the left edge" },
+		{ 50, 650, 3, "line cut at the left edge, end" },
+		{ 51, 650, 2, "line cut at the left edge, cap" },
+	};
+	for (size_t i = 0; i < sizeof lp / sizeof lp[0]; i++)
+		if (PX(lp[i].x, lp[i].y) != lp[i].v) {
+			printf("FAIL: line %s (%d,%d) = %d, want %d\n", lp[i].what,
+			       lp[i].x, lp[i].y, PX(lp[i].x, lp[i].y), lp[i].v);
+			fails++;
+		}
+	/* where lines cross, neither gets cut by the other's black edge */
+	for (int d = 0; d <= 200; d++)
+		if (PX(600 + d, 100 + d) != 3 || PX(600 + d, 300 - d) != 3) {
+			printf("FAIL: X line broken at step %d\n", d);
+			fails++;
+			break;
+		}
+	int lcount[4] = { 0 };
+	for (int i = 0; i < g_w * g_h; i++)
+		lcount[(g_buf[i / 4] >> ((3 - (i & 3)) * 2)) & 3]++;
+	if (lcount[1]) { printf("FAIL: line left %d pixels with code 1\n", lcount[1]); fails++; }
+
 	v.now_ms = now;
 	osd_draw_view(o, &v);               /* picture with the box again */
 	g_updates = 1;

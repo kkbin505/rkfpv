@@ -206,6 +206,85 @@ void osd_box(osd_t *o, int x, int y, int w, int h)
 		}
 }
 
+/* Liang-Barsky: cut the segment to [lo, hi] in both axes; 0 = nothing left */
+static int clip_segment(double *x0, double *y0, double *x1, double *y1,
+			double xlo, double ylo, double xhi, double yhi)
+{
+	double dx = *x1 - *x0, dy = *y1 - *y0, t0 = 0, t1 = 1;
+	const double p[4] = { -dx, dx, -dy, dy };
+	const double q[4] = { *x0 - xlo, xhi - *x0, *y0 - ylo, yhi - *y0 };
+	for (int i = 0; i < 4; i++) {
+		if (p[i] == 0) {
+			if (q[i] < 0)
+				return 0;       /* parallel to this edge and outside */
+			continue;
+		}
+		double r = q[i] / p[i];
+		if (p[i] < 0) {
+			if (r > t1)
+				return 0;
+			if (r > t0)
+				t0 = r;
+		} else {
+			if (r < t0)
+				return 0;
+			if (r < t1)
+				t1 = r;
+		}
+	}
+	double ax = *x0 + t0 * dx, ay = *y0 + t0 * dy;
+	*x1 = *x0 + t1 * dx;
+	*y1 = *y0 + t1 * dy;
+	*x0 = ax;
+	*y0 = ay;
+	return 1;
+}
+
+static inline int round_px(double v)
+{
+	return v >= 0 ? (int)(v + 0.5) : -(int)(-v + 0.5);
+}
+
+void osd_line(osd_t *o, int x0, int y0, int x1, int y1)
+{
+	if (!o->drawing)
+		return;
+	/* clip first (2 px margin for the edge): a line with its ends far off
+	 * screen costs no more than one across the canvas */
+	double ax = x0, ay = y0, bx = x1, by = y1;
+	if (!clip_segment(&ax, &ay, &bx, &by, -2, -2, o->w + 1, o->h + 1))
+		return;
+	x0 = round_px(ax); y0 = round_px(ay);
+	x1 = round_px(bx); y1 = round_px(by);
+	int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+	int dy = y1 > y0 ? y1 - y0 : y0 - y1, sy = y0 < y1 ? 1 : -1;
+	/* 2 px core: the second pixel across the main direction */
+	int ox = dx >= dy ? 0 : 1, oy = dx >= dy ? 1 : 0;
+	/* white core first, then a 1 px black edge around it that never covers
+	 * white: where lines cross, both stay unbroken */
+	for (int pass = 0; pass < 2; pass++) {
+		int x = x0, y = y0, err = dx - dy;
+		for (;;) {
+			for (int k = 0; k < 2; k++) {
+				int px = x + k * ox, py = y + k * oy;
+				if (pass == 0)
+					put(o, px, py, 3);
+				else {
+					put_edge(o, px - 1, py);
+					put_edge(o, px + 1, py);
+					put_edge(o, px, py - 1);
+					put_edge(o, px, py + 1);
+				}
+			}
+			if (x == x1 && y == y1)
+				break;
+			int e2 = 2 * err;
+			if (e2 > -dy) { err -= dy; x += sx; }
+			if (e2 < dx) { err += dx; y += sy; }
+		}
+	}
+}
+
 void osd_cross(osd_t *o, int cx, int cy, int size)
 {
 	if (!o->drawing)
