@@ -232,7 +232,7 @@ for c in "get" "get bitrate" "schema" "status" "version" "set bitrate 3000" "log
 	echo "$out" | python3 -m json.tool > /dev/null 2>&1 && ok "json: $c" || bad "json: $c -> $out"
 done
 check "json error flag" "False" "$(fpv set bitrate 99999 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ok"])')"
-check "schema has every key" 80 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
+check "schema has every key" 79 "$(fpv schema --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["params"]))')"
 
 # logs with quotes / tabs / backslashes
 printf 'stats: 30.0 fps, 3512 kbps, "x"\tq\\z\n' > "$T/root/userdata/log/rkfpv.log"
@@ -285,9 +285,10 @@ check "version json: installed" "push-update" "$(fpv version --json | python3 -c
 rm -f "$T/root/etc/fpv/version"
 
 # Betaflight blackbox (bblog): settings, status, selftest guards
-fpv set blackbox 1 blackbox_baud 2000000 dvr_osd 0 > /dev/null
-check "blackbox settings written" "dvr_osd = 0|blackbox = 1|blackbox_baud = 2000000" \
-	"$(grep -E '^(dvr_osd|blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
+fpv set blackbox 1 blackbox_baud 2000000 > /dev/null
+check "blackbox settings written" "blackbox = 1|blackbox_baud = 2000000" \
+	"$(grep -E '^(blackbox|blackbox_baud) ' "$T/root/etc/rkfpv.conf" | sed 's/ *#.*//' | tr '\n' '|' | sed 's/|$//')"
+fpv set dvr_osd 1 > /dev/null 2>&1 && bad "dvr_osd still a setting" || ok "no dvr_osd setting: the recording never has the OSD"
 fpv set blackbox_baud 250000 > /dev/null 2>&1 && bad "blackbox_baud 250000 accepted" || ok "blackbox_baud not in the list rejected"
 fpv set blackbox_baud 500000 > /dev/null && ok "blackbox_baud 500000 accepted" || bad "blackbox_baud 500000 rejected"
 fpv set blackbox_baud 2000000 > /dev/null

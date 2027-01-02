@@ -111,7 +111,6 @@ void config_defaults(rkfpv_config_t *c)
 	c->dvr_rc = RC_VBR;     /* quality where the scene needs it; the card has room */
 	c->dvr_bitrate_kbps = 8000;
 	c->dvr_gop = 30;        /* 1 s: fMP4 fragment and seek granularity */
-	c->dvr_osd = 1;
 	c->dvr_trigger = 0;
 	c->dvr_arm_tail = 5;
 	c->blackbox = 0;        /* bblog's keys: rkfpv only accepts them */
@@ -313,7 +312,8 @@ int config_set(rkfpv_config_t *c, const char *key, const char *val)
 	INT_KEY("dvr_buffer_kb", dvr_buffer_kb, 256, 16384);
 	INT_KEY("dvr_bitrate", dvr_bitrate_kbps, 500, 50000);
 	INT_KEY("dvr_gop", dvr_gop, 1, 600);
-	INT_KEY("dvr_osd", dvr_osd, 0, 1);
+	if (!strcmp(key, "dvr_osd"))    /* removed: files from older versions still have it */
+		return 0;
 	INT_KEY("dvr_arm_tail", dvr_arm_tail, 0, 60);
 	INT_KEY("blackbox", blackbox, 0, 1);
 	if (!strcmp(key, "blackbox_baud")) {

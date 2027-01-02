@@ -117,10 +117,10 @@ test/bb_hil.sh
    ```sh
    fpv set blackbox 1 blackbox_baud 1500000
    fpv set dvr 1                       # 要在录像才会保存
-   fpv set dvr_osd 0                   # 录像不烧 OSD（Gyroflow 需要干净画面）
+   fpv set dvr_size 1920x1080          # 录像用自己的编码器：画面里没有 OSD（Gyroflow 需要干净画面）
    fpv restart video
    ```
-   `dvr_osd = 0` 只有录像用单独的编码器时（`dvr_size` 不是 `link`）才有效；录的如果是图传那一路，画面里一定有 OSD。
+   录像用自己的编码器时（`dvr_size` 不是 `link`）画面里不带 OSD；录的如果是图传那一路（`dvr_size = link`），画面里一定有 OSD。
 3. **检查：** 解锁后 `fpv blackbox status` 显示 `logging`；上锁后卡上出现和录像同名的 `.bbl`，可以先在 Blackbox Explorer 里打开看看。
 4. **Gyroflow：** 把 `.bbl` 和同名的 mp4 一起拖进去，`.sync` 里的 `offset_ms` 作为初始偏移，再用光流自动对齐时间。Gyroflow 还需要这颗镜头的标定文件，可以用 DVR 录一段棋盘格，在 Gyroflow 自带的标定工具里生成。
 
