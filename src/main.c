@@ -552,7 +552,6 @@ static void venc_apply_rc(int chn, const enc_params_t *c)
 /* ---- OSD (experiment) --------------------------------------------------- */
 
 #define OSD_LINK_HANDLE 0
-#define OSD_DVR_HANDLE 1
 
 #define TELEM_PORT 14560                /* mavbridge -c copies the FC stream here */
 #define UPLINK_STATUS "/tmp/wfb_uplink.status"
@@ -834,7 +833,7 @@ int main(int argc, char **argv)
 	preview_open(&pv, "127.0.0.1", cfg.preview_port);
 
 	int ret = EXIT_STARTUP, isp_up = 0, vi_up = 0, venc_up = 0, bound = 0, stalled = 0;
-	osd_t *osd_link = NULL, *osd_dvr = NULL;
+	osd_t *osd_link = NULL;
 	int telem_fd = -1, ext_fd = -1;
 	int dvr_vi_up = 0, dvr_venc_up = 0, dvr_bound = 0, dual = 0, cap_started = 0;
 	pthread_t cap_thr, tap_thr;
@@ -986,13 +985,9 @@ int main(int argc, char **argv)
 
 	if (cfg.osd) {
 		osd_link = osd_create(OSD_LINK_HANDLE, VENC_CHN, cfg.width, cfg.height);
-		if (dual && cfg.dvr_osd)
-			osd_dvr = osd_create(OSD_DVR_HANDLE, DVR_VENC, dp.width, dp.height);
-		else if (dual)
-			fprintf(stderr, "osd: not in the recording (dvr_osd = 0)\n");
-		else if (!cfg.dvr_osd && dvr)
-			fprintf(stderr, "osd: dvr_osd = 0 needs the recording's own encoder (dvr_size not link); "
-				"the recording is the radio stream, with its OSD\n");
+		/* never on the recording's own encoder: Gyroflow needs clean pictures */
+		if (dvr && !dual)
+			fprintf(stderr, "osd: the recording is the radio stream (dvr_size = link), with its OSD\n");
 	}
 	uint64_t t_osd = now_us(), osd_worst = 0, temp_ms = 0;
 	int temp_ok = 0, temp_c = 0, fps_x10 = -1;
@@ -1003,13 +998,13 @@ int main(int argc, char **argv)
 	/* the OSD's telemetry; also the arm source for dvr_trigger = arm
 	 * when there is no blackbox */
 	int telem_arm = dvr && cfg.dvr_trigger;  /* with the blackbox: when bblog has no log */
-	telem_fd = (osd_link || osd_dvr || telem_arm) ? telem_open(TELEM_PORT) : -1;
-	if ((osd_link || osd_dvr || telem_arm) && telem_fd < 0)
+	telem_fd = (osd_link || telem_arm) ? telem_open(TELEM_PORT) : -1;
+	if ((osd_link || telem_arm) && telem_fd < 0)
 		fprintf(stderr, "osd: cannot listen on udp %d for telemetry\n", TELEM_PORT);
 	static osd_ext_t ext;           /* ~4 KB: not on the stack */
 	osd_ext_init(&ext);
 	int ext_dirty = 0;
-	if (cfg.osd_ext_port && (osd_link || osd_dvr)) {
+	if (cfg.osd_ext_port && osd_link) {
 		ext_fd = osd_ext_open(cfg.osd_ext_port);
 		if (ext_fd < 0)
 			fprintf(stderr, "osd: cannot listen on 127.0.0.1:%d for external shapes\n",
@@ -1290,7 +1285,7 @@ int main(int argc, char **argv)
 		/* periodic redraw, or soon after new external shapes (tracking boxes
 		 * would lag up to a whole period otherwise) */
 		uint64_t since_osd = now_us() - t_osd;
-		if ((osd_link || osd_dvr) &&
+		if (osd_link &&
 		    (since_osd >= OSD_PERIOD_US || (ext_dirty && since_osd >= OSD_EXT_MIN_US))) {
 			ext_dirty = 0;
 			char ds[300] = "", rec[16] = "";
@@ -1314,16 +1309,11 @@ int main(int argc, char **argv)
 			}
 			osd_view_t v = { &telem, rec, 0, 0, 0, now_ms, temp_ok, temp_c,
 					 &ext, cfg.osd_ext_ttl_ms, cfg.width, cfg.height, fps_x10, cfg.osd_pos };
-			uint64_t d1 = draw_osd(osd_link, &v, now_us);
-			/* the recording's own encoder: its own size */
-			v.vid_w = dp.width;
-			v.vid_h = dp.height;
-			uint64_t d2 = draw_osd(osd_dvr, &v, now_us);
-			if (d1 + d2 > osd_worst) {
-				osd_worst = d1 + d2;
-				fprintf(stderr, "osd: redraw took %llu us (link %llu, dvr %llu) - slowest so far\n",
-					(unsigned long long)(d1 + d2), (unsigned long long)d1,
-					(unsigned long long)d2);
+			uint64_t d = draw_osd(osd_link, &v, now_us);
+			if (d > osd_worst) {
+				osd_worst = d;
+				fprintf(stderr, "osd: redraw took %llu us - slowest so far\n",
+					(unsigned long long)d);
 			}
 			t_osd = now_us();
 		}
@@ -1386,7 +1376,6 @@ out:
 	if (ext_fd >= 0)
 		close(ext_fd);
 	osd_destroy(osd_link);
-	osd_destroy(osd_dvr);
 	if (tap_started) {              /* gives back its picture, removes the file */
 		g_tap_quit = 1;
 		pthread_join(tap_thr, NULL);
