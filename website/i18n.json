@@ -42,6 +42,9 @@
     "upd_release": "Release",
     "upd_video": "Video",
     "upd_pr": "Merged",
+    "nav_guestbook": "Guestbook",
+    "guestbook_title": "Guestbook",
+    "guestbook_desc": "Leave a message for the rkfpv project: hello, ideas, what you're building.",
     "stat_stars": "stars on GitHub",
     "stat_visits": "visits in the last 30 days",
     "stat_downloads": "image downloads"
@@ -89,6 +92,9 @@
     "upd_release": "发布",
     "upd_video": "视频",
     "upd_pr": "合并",
+    "nav_guestbook": "留言",
+    "guestbook_title": "留言板",
+    "guestbook_desc": "给 rkfpv 留言：打招呼、提想法、说说你在做什么。",
     "stat_stars": "个 GitHub 星标",
     "stat_visits": "次访问（近 30 天）",
     "stat_downloads": "次镜像下载"

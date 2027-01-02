@@ -9,5 +9,8 @@
     "qq_group": "",
     "bilibili": "",
     "discord": ""
+  },
+  "guestbook": {
+    "turnstile_sitekey": "1x00000000000000000000AA"
   }
 }

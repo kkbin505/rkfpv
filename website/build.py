@@ -266,6 +266,12 @@ def main():
 
     posts = {lang: load_posts(lang, args.drafts) for lang in LANGS}
     updates = load_updates()
+    # Cloudflare's always-pass test key would reject every real visitor once the real
+    # TURNSTILE_SECRET is set: a production build (Workers Builds sets WORKERS_CI) stops
+    if os.environ.get("WORKERS_CI") and site.get("guestbook", {}).get("turnstile_sitekey", "").startswith(("1x0000", "2x0000", "3x0000")):
+        sys.exit("site.json: guestbook.turnstile_sitekey is still a Cloudflare test key. Put the real Site Key in (README.md, 留言板).")
+    if os.environ.get("WORKERS_CI") and "REPLACE-WITH-D1-DATABASE-ID" in read(os.path.join(HERE, "wrangler.jsonc")):
+        sys.exit("wrangler.jsonc: the guestbook's D1 database_id is still the placeholder. Create the database first (README.md, 留言板).")
     stats = github_stats(site)
     slugs = {lang: {p["slug"] for p in posts[lang]} for lang in LANGS}
 
@@ -293,7 +299,7 @@ def main():
                        description=html.escape(description or t["description"]),
                        og_type=og_type, canonical=url + full, alternates=alternates,
                        other_lang=to["html_lang"], other_lang_url=other_full,
-                       nav_home="", nav_blog="", nav_contact="")
+                       nav_home="", nav_blog="", nav_guestbook="", nav_contact="")
             if nav:
                 ctx[nav] = ' aria-current="page"'
             rel = full.strip("/")
@@ -330,6 +336,8 @@ def main():
             page(f'/blog/{p["slug"]}/', f'{p["title"]} · rkfpv', body, "nav_blog",
                  description=p["summary"] or None, og_type="article", other_path=other_path)
 
+        page("/guestbook/", f'{t["guestbook_title"]} · rkfpv', render(tpl("guestbook.html"), common), "nav_guestbook",
+             description=t["guestbook_desc"])
         page("/contact/", f'{t["contact_title"]} · rkfpv', render(tpl("contact.html"), common), "nav_contact",
              description=t["contact_desc"])
         page("/404.html", f'{t["notfound_title"]} · rkfpv', render(tpl("404.html"), common), None)
@@ -338,7 +346,7 @@ def main():
     write(os.path.join(out, "sitemap.xml"),
           '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
           + "".join(f'<url><loc>{url}{u}</loc></url>' for u in sitemap) + "</urlset>\n")
-    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: {url}/sitemap.xml\n')
+    write(os.path.join(out, "robots.txt"), f'User-agent: *\nAllow: /\nDisallow: /guestbook/admin/\nDisallow: /api/\nSitemap: {url}/sitemap.xml\n')
 
     if args.base:
         prefix_links(out, "/" + args.base.strip("/"))

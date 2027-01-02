@@ -1,5 +1,5 @@
-// Cloudflare Workers: serves dist/ that build.py makes, and worker.js for /api/*
-// (the homepage's visit count; its secrets are listed there).
+// Cloudflare Workers: serves dist/ that build.py makes, plus worker.js for /api/*
+// (the guestbook and the homepage's visit count; secrets are listed in worker.js).
 // Dashboard: Workers & Pages -> Create -> Import a repository, root directory "website". See README.md.
 {
   "name": "rkfpv",
@@ -8,12 +8,18 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    // only these reach worker.js; every page is served straight from dist/
+    // only these reach worker.js; every page and file is served straight from dist/
     "run_worker_first": ["/api/*"],
     // /blog/x -> /blog/x/ ; unknown paths get the nearest 404.html (/zh/... -> /zh/404.html)
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page"
   },
+  // guestbook messages. Create once: npx wrangler d1 create rkfpv-guestbook, put its id here.
+  // The table is created by worker.js on first use. Secrets (npx wrangler secret put ...):
+  // TURNSTILE_SECRET, ADMIN_TOKEN. See README.md "留言板".
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rkfpv-guestbook", "database_id": "REPLACE-WITH-D1-DATABASE-ID" }
+  ],
   // needed by `npx wrangler preview` (the Preview command for non-production branches); may stay empty
   "previews": {}
 }

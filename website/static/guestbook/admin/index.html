@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>留言审核 · Guestbook review · rkfpv</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+<style>
+  body { background: var(--bg-alt); }
+  .adm { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  .adm h1 { font-size: 26px; margin: 0 0 20px; }
+  .adm-login, .adm-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 20px; }
+  .adm input, .adm textarea { font: inherit; padding: 8px 10px; border: 1px solid #d6d6d6; border-radius: 8px; }
+  .adm-login input { flex: 1; min-width: 220px; }
+  .adm-tabs button { font: inherit; border: 1px solid #d6d6d6; background: #fff; padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+  .adm-tabs button.on { background: var(--ink, #222); color: #fff; border-color: var(--ink, #222); }
+  .adm-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+  .adm-item { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .adm-meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; }
+  .adm-meta b { color: var(--text); font-size: 15px; }
+  .adm-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; }
+  .adm-item textarea { width: 100%; box-sizing: border-box; min-height: 60px; margin-bottom: 8px; }
+  .adm-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .adm-acts button { font: inherit; font-size: 14px; padding: 5px 12px; border-radius: 8px; border: 1px solid #d6d6d6; background: #fff; cursor: pointer; }
+  .adm-acts .ok { background: #0a7a1e; color: #fff; border-color: #0a7a1e; }
+  .adm-acts .bad { color: #c62828; border-color: #e6b3b3; }
+  .adm-msg { color: var(--muted); }
+  .adm-flood { color: #c62828; font-weight: 600; }
+  #purge { color: #c62828; border-color: #e6b3b3; }
+  .adm [hidden] { display: none; }
+  #more { margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="adm">
+  <h1>留言审核 · Guestbook review</h1>
+  <form class="adm-login" id="login">
+    <input type="password" id="tok" placeholder="ADMIN_TOKEN" autocomplete="current-password">
+    <button class="btn btn-sm" type="submit">登录 · Sign in</button>
+  </form>
+  <div class="adm-bar adm-tabs" id="tabs" hidden>
+    <button data-s="pending">待审核 · Pending</button>
+    <button data-s="approved">已发布 · Published</button>
+    <button data-s="hidden">已隐藏 · Hidden</button>
+    <button id="logout" type="button">退出 · Sign out</button>
+    <button id="purge" type="button" hidden>删除全部待审核 · Delete all pending</button>
+  </div>
+  <p class="adm-msg" id="msg"></p>
+  <ul class="adm-list" id="list"></ul>
+  <button class="btn ghost btn-sm" id="more" type="button" hidden>更早的 · Older</button>
+</div>
+<script>
+(function () {
+  // the token stays in this tab only (sessionStorage), never in the page or a cookie
+  var KEY = "rkfpv-gb-admin", status = "pending";
+  var $ = function (id) { return document.getElementById(id); };
+  function tok() { return sessionStorage.getItem(KEY) || ""; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function api(method, body, q) {
+    return fetch("/api/guestbook/admin" + (q || ""), {
+      method: method,
+      headers: { "Authorization": "Bearer " + tok(), "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: "http " + r.status }; }); });
+  }
+  function show(signedIn) { $("login").hidden = signedIn; $("tabs").hidden = !signedIn; if (!signedIn) { $("list").textContent = ""; $("more").hidden = true; } }
+  function act(id, action, reply) {
+    api("POST", { id: id, action: action, reply: reply }).then(function (d) {
+      if (!d.ok) { $("msg").textContent = "失败 · Failed: " + d.error; return; }
+      load();
+    });
+  }
+  var oldest = 0;
+  function load(older) {
+    if (!older) oldest = 0;
+    $("msg").textContent = "…";
+    api("GET", null, "?status=" + status + (oldest ? "&before=" + oldest : "")).then(function (d) {
+      if (!d.ok) {
+        $("msg").textContent = d.error === "auth" ? "密码不对 · Wrong token" : "错误 · Error: " + d.error;
+        if (d.error === "auth") { sessionStorage.removeItem(KEY); show(false); }
+        return;
+      }
+      show(true);
+      var c = d.counts || {};
+      document.querySelectorAll("#tabs [data-s]").forEach(function (b) {
+        b.classList.toggle("on", b.dataset.s === status);
+        b.textContent = b.textContent.replace(/ \(\d+\)$/, "") + " (" + (c[b.dataset.s] || 0) + ")";
+      });
+      var list = $("list");
+      if (!older) list.textContent = "";
+      $("msg").textContent = d.messages.length || older ? "" : "没有留言 · Nothing here";
+      $("more").hidden = !d.more;
+      $("purge").hidden = status !== "pending" || !c.pending;
+      d.messages.forEach(function (m) {
+        oldest = m.id;
+        var li = el("li", "adm-item"), meta = el("div", "adm-meta");
+        meta.appendChild(el("b", null, m.name));
+        meta.appendChild(el("span", null, new Date(m.created * 1000).toLocaleString()));
+        meta.appendChild(el("span", null, m.lang));
+        if (m.status === "pending" && m.sender > 1) meta.appendChild(el("span", "adm-flood", "同一访客 " + m.sender + " 条 · " + m.sender + " from this visitor"));
+        if (m.contact) meta.appendChild(el("span", null, "✉ " + m.contact));
+        li.appendChild(meta);
+        li.appendChild(el("p", "adm-text", m.message));
+        var ta = el("textarea"); ta.placeholder = "回复（选填，发布时一起显示）· Reply (optional)"; ta.value = m.reply || "";
+        li.appendChild(ta);
+        var acts = el("div", "adm-acts");
+        function btn(label, cls, fn) { var b = el("button", cls, label); b.type = "button"; b.onclick = fn; acts.appendChild(b); }
+        if (m.status !== "approved") btn("发布 · Publish", "ok", function () { act(m.id, "approve"); });
+        btn("保存回复并发布 · Save reply & publish", "", function () { act(m.id, "reply", ta.value); });
+        if (m.status !== "hidden") btn("隐藏 · Hide", "", function () { act(m.id, "hide"); });
+        btn("删除 · Delete", "bad", function () { if (confirm("删除这条留言？ Delete this message?")) act(m.id, "delete"); });
+        if (m.status === "pending" && m.sender > 1) btn("删除这位访客的 " + m.sender + " 条 · Delete all " + m.sender + " from this visitor", "bad", function () {
+          if (confirm("删除这位访客的全部待审核留言？ Delete every pending message from this visitor?")) act(m.id, "delete_sender");
+        });
+        li.appendChild(acts);
+        list.appendChild(li);
+      });
+    }).catch(function () { $("msg").textContent = "连不上 · Can't reach the API"; });
+  }
+  $("login").addEventListener("submit", function (e) { e.preventDefault(); sessionStorage.setItem(KEY, $("tok").value.trim()); $("tok").value = ""; load(); });
+  $("more").addEventListener("click", function () { load(true); });
+  $("purge").addEventListener("click", function () {
+    var n = prompt("删除全部待审核留言？输入 DELETE 确认 · Delete ALL pending messages? Type DELETE to confirm");
+    if (n === "DELETE") api("POST", { action: "delete_pending" }).then(function (d) {
+      $("msg").textContent = d.ok ? "" : "失败 · Failed: " + d.error; load();
+    });
+  });
+  $("logout").addEventListener("click", function () { sessionStorage.removeItem(KEY); show(false); $("msg").textContent = ""; });
+  document.querySelectorAll("#tabs [data-s]").forEach(function (b) { b.addEventListener("click", function () { status = b.dataset.s; load(); }); });
+  if (tok()) load(); else show(false);
+})();
+</script>
+</body>
+</html>
