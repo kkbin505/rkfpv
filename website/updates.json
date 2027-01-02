@@ -1,5 +1,21 @@
 [
   {
+    "date": "2026-12-23",
+    "type": "video",
+    "url": "https://youtu.be/pAk4D0hC288",
+    "image": "/img/updates/rkfpv-flight.jpg",
+    "en": {
+      "title": "rkfpv: an HD air unit on the RV1103, flight test",
+      "text": "What rkfpv is, the hardware on the whoop, and a real flight with my own firmware on the Luckfox Pico Mini: wfb-ng link, onboard 1080p DVR, 60 fps mode.",
+      "link": "Watch on YouTube"
+    },
+    "zh": {
+      "title": "rkfpv：1103 高清图传，实机试飞",
+      "text": "介绍 rkfpv 是什么、小飞机上的硬件，以及自研固件在 Luckfox Pico Mini 上的实机试飞：wfb-ng 链路、板载 1080p 录像、60 帧模式。",
+      "link": "YouTube 观看"
+    }
+  },
+  {
     "date": "2026-12-20",
     "type": "video",
     "url": "https://youtu.be/k6Tk9y6QGR4",
